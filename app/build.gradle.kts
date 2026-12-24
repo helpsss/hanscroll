@@ -133,7 +133,7 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.hanlp)
   implementation(libs.commons.compress)
-  implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+  implementation("com.k2fsa.sherpa:sherpa-onnx:2.0.4@aar")
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
