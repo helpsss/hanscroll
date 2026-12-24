@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.dictionary.PinyinUtils
+import com.example.data.local.PinyinColorConfig
 import com.example.ui.theme.Tone1Dark
 import com.example.ui.theme.Tone1Light
 import com.example.ui.theme.Tone2Dark
@@ -96,7 +98,9 @@ fun HskBadge(
     }
 }
 
-fun toneColorFor(tone: Int, isDark: Boolean): Color = if (isDark) {
+val LocalPinyinColors = compositionLocalOf { PinyinColorConfig() }
+
+fun defaultToneColorFor(tone: Int, isDark: Boolean): Color = if (isDark) {
     when (tone) {
         1 -> Tone1Dark
         2 -> Tone2Dark
@@ -114,15 +118,37 @@ fun toneColorFor(tone: Int, isDark: Boolean): Color = if (isDark) {
     }
 }
 
+fun toneColorFor(
+    tone: Int,
+    isDark: Boolean,
+    config: PinyinColorConfig = PinyinColorConfig()
+): Color {
+    val custom = config.customToneArgb(tone)
+    return if (custom != 0L) Color(custom.toInt()) else defaultToneColorFor(tone, isDark)
+}
+
+fun resolvedSolidPinyinColor(
+    config: PinyinColorConfig,
+    fallbackColor: Color
+): Color = if (config.solidColorArgb != 0L) Color(config.solidColorArgb.toInt()) else fallbackColor
+
 fun buildToneColoredPinyin(
     pinyin: String,
     useToneColors: Boolean,
     isDark: Boolean,
-    fallbackColor: Color
+    fallbackColor: Color,
+    config: PinyinColorConfig = PinyinColorConfig()
 ): AnnotatedString {
-    if (!useToneColors) return AnnotatedString(pinyin)
     val trimmed = pinyin.trim()
     if (trimmed.isEmpty()) return AnnotatedString("")
+    if (!useToneColors) {
+        val solid = resolvedSolidPinyinColor(config, fallbackColor)
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = solid)) {
+                append(trimmed)
+            }
+        }
+    }
     return buildAnnotatedString {
         var i = 0
         val n = trimmed.length
@@ -136,9 +162,67 @@ fun buildToneColoredPinyin(
                 first = false
                 val syllable = trimmed.substring(start, i)
                 val tone = PinyinUtils.toneOfSyllable(syllable)
-                val color = if (tone in 1..4) toneColorFor(tone, isDark) else fallbackColor
+                val customTone5 = config.tone5Argb != 0L
+                val color = if (tone in 1..4 || customTone5) {
+                    toneColorFor(tone, isDark, config)
+                } else {
+                    fallbackColor
+                }
                 withStyle(SpanStyle(color = color)) {
                     append(syllable)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Colors each Hanzi character with the exact same color as its matching pinyin syllable
+ * (or the user's custom solid pinyin color when tone coloring is off).
+ */
+fun buildToneColoredHanzi(
+    hanzi: String,
+    pinyin: String,
+    useToneColors: Boolean,
+    isDark: Boolean,
+    fallbackColor: Color,
+    config: PinyinColorConfig = PinyinColorConfig()
+): AnnotatedString {
+    if (hanzi.isEmpty()) return AnnotatedString("")
+    if (!useToneColors) {
+        val solid = resolvedSolidPinyinColor(config, fallbackColor)
+        return buildAnnotatedString {
+            withStyle(SpanStyle(color = solid)) {
+                append(hanzi)
+            }
+        }
+    }
+    val syllables = pinyin.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return buildAnnotatedString {
+        var sylIdx = 0
+        for (ch in hanzi) {
+            if (PinyinUtils.isCjkChar(ch)) {
+                val syl = syllables.getOrNull(sylIdx) ?: syllables.lastOrNull()
+                if (syl != null) {
+                    val tone = PinyinUtils.toneOfSyllable(syl)
+                    val customTone5 = config.tone5Argb != 0L
+                    val color = if (tone in 1..4 || customTone5) {
+                        toneColorFor(tone, isDark, config)
+                    } else {
+                        fallbackColor
+                    }
+                    withStyle(SpanStyle(color = color)) {
+                        append(ch)
+                    }
+                } else {
+                    withStyle(SpanStyle(color = fallbackColor)) {
+                        append(ch)
+                    }
+                }
+                sylIdx++
+            } else {
+                withStyle(SpanStyle(color = fallbackColor)) {
+                    append(ch)
                 }
             }
         }
@@ -155,11 +239,37 @@ fun ToneColoredPinyinText(
     modifier: Modifier = Modifier,
     maxLines: Int = 2
 ) {
+    val config = LocalPinyinColors.current
+    val resolvedColor = if (useToneColors) fallbackColor else resolvedSolidPinyinColor(config, fallbackColor)
     Text(
-        text = buildToneColoredPinyin(pinyin, useToneColors, isDark, fallbackColor),
+        text = buildToneColoredPinyin(pinyin, useToneColors, isDark, fallbackColor, config),
         style = style,
-        color = fallbackColor,
+        color = resolvedColor,
         maxLines = maxLines,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun ToneColoredHanziText(
+    hanzi: String,
+    pinyin: String,
+    style: TextStyle,
+    useToneColors: Boolean,
+    isDark: Boolean,
+    fallbackColor: Color,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 2,
+    textAlign: androidx.compose.ui.text.style.TextAlign? = null
+) {
+    val config = LocalPinyinColors.current
+    val resolvedColor = if (useToneColors) fallbackColor else resolvedSolidPinyinColor(config, fallbackColor)
+    Text(
+        text = buildToneColoredHanzi(hanzi, pinyin, useToneColors, isDark, fallbackColor, config),
+        style = style,
+        color = resolvedColor,
+        maxLines = maxLines,
+        textAlign = textAlign,
         modifier = modifier
     )
 }

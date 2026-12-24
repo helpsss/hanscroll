@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.AppDarkMode
 import com.example.data.local.PinyinMode
+import com.example.ui.components.PinyinColorPickerSection
 
 @Composable
 fun SettingsScreen(
@@ -158,11 +159,6 @@ fun SettingsScreen(
                             }
                         }
                         SettingsSwitchRow(
-                            label = "Tone-colored pinyin",
-                            checked = uiState.settings.toneColorPinyin,
-                            onCheckedChange = viewModel::setToneColorPinyin
-                        )
-                        SettingsSwitchRow(
                             label = "HSK level underlines",
                             checked = uiState.settings.showHskUnderlines,
                             onCheckedChange = viewModel::setShowHskUnderlines
@@ -191,6 +187,22 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                // Custom Pinyin Colour (applies to Reader, Flashcards, Dictionary)
+                item(key = "pinyin_colors_card") {
+                    val isDark = MaterialTheme.colorScheme.background.red < 0.3f
+                    SettingsCard(title = "Pinyin & Revealed Hanzi Colour") {
+                        PinyinColorPickerSection(
+                            useToneColors = uiState.settings.toneColorPinyin,
+                            colors = uiState.settings.pinyinColors,
+                            isDark = isDark,
+                            onToggleToneColors = viewModel::setToneColorPinyin,
+                            onSelectSolidColor = viewModel::setPinyinSolidColor,
+                            onSelectToneColor = viewModel::setPinyinToneColor,
+                            onResetColors = viewModel::resetPinyinColors
+                        )
                     }
                 }
 

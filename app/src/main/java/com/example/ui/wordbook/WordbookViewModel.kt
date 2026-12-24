@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.ChineseTtsManager
 import com.example.data.dictionary.ChineseDictionary
+import com.example.data.dictionary.ExampleSentenceProvider
 import com.example.data.local.CardState
 import com.example.data.local.DeckIds
 import com.example.data.local.FlashcardDeckEntity
@@ -13,6 +14,7 @@ import com.example.data.local.ReaderSettings
 import com.example.data.local.ReviewLogEntity
 import com.example.data.local.SavedWordEntity
 import com.example.data.local.WordStatus
+import com.example.data.remote.SentenceTranslator
 import com.example.data.repository.HanScrollRepository
 import com.example.data.repository.ReviewUndoSnapshot
 import com.example.data.srs.FsrsRating
@@ -23,9 +25,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
+
+data class CardAutoFillResult(
+    val pinyin: String,
+    val definition: String,
+    val hskLevel: Int,
+    val exampleChinese: String,
+    val examplePinyin: String,
+    val exampleTranslation: String,
+    val statusNote: String
+)
 
 enum class WordbookTab(val label: String) {
     DECKS("Decks"),
@@ -114,7 +127,8 @@ private data class LocalWordbookState(
 class WordbookViewModel(
     private val repository: HanScrollRepository,
     private val preferences: PreferencesRepository,
-    private val ttsManager: ChineseTtsManager
+    private val ttsManager: ChineseTtsManager,
+    private val sentenceTranslator: SentenceTranslator? = null
 ) : ViewModel() {
 
     private val _activeTab = MutableStateFlow(WordbookTab.DECKS)
@@ -535,29 +549,95 @@ class WordbookViewModel(
         }
     }
 
+    suspend fun autoFillFromHanzi(hanzi: String): CardAutoFillResult {
+        val clean = hanzi.trim()
+        if (clean.isEmpty()) {
+            return CardAutoFillResult("", "", 0, "", "", "", "Enter Hanzi first.")
+        }
+        val notes = mutableListOf<String>()
+        val entry = ChineseDictionary.lookup(clean)
+        val resolvedPinyin = entry?.pinyin?.takeIf { it.isNotBlank() }
+            ?: ChineseDictionary.fallbackPinyin(clean)
+        val hsk = entry?.hskLevel ?: 0
+
+        var resolvedDef = entry?.definition?.trim().orEmpty()
+        if (resolvedDef.isNotEmpty()) {
+            notes.add("Dictionary")
+        } else if (sentenceTranslator != null) {
+            sentenceTranslator.translateToEnglish(clean, kind = "word").onSuccess { tr ->
+                resolvedDef = tr.trim()
+                notes.add("Translated")
+            }.onFailure {
+                notes.add("Offline — meaning unavailable")
+            }
+        }
+
+        val libraryBodies = try {
+            repository.articles.first().take(12).map { it.body }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val example = ExampleSentenceProvider.primaryExampleFor(
+            hanzi = clean,
+            pinyin = resolvedPinyin,
+            definition = resolvedDef,
+            hskLevel = hsk,
+            libraryBodies = libraryBodies
+        )
+        var exEn = example.english.trim()
+        if (exEn.isEmpty() && example.chinese.isNotBlank() && sentenceTranslator != null) {
+            sentenceTranslator.translateToEnglish(example.chinese, kind = "sentence").onSuccess { tr ->
+                exEn = tr.trim()
+                if (!notes.contains("Translated")) notes.add("Example translated")
+            }
+        }
+        val status = if (notes.isEmpty()) "Auto-generated" else notes.joinToString(" · ")
+        return CardAutoFillResult(
+            pinyin = resolvedPinyin,
+            definition = resolvedDef,
+            hskLevel = hsk,
+            exampleChinese = example.chinese,
+            examplePinyin = example.pinyin,
+            exampleTranslation = exEn,
+            statusNote = status
+        )
+    }
+
     fun addCustomWord(
         hanzi: String,
         pinyin: String,
         definition: String,
         hskLevel: Int,
         example: String,
+        examplePinyin: String = "",
         exampleTranslation: String,
         note: String,
         deckId: String
     ) {
-        if (hanzi.isBlank()) return
+        val clean = hanzi.trim()
+        if (clean.isEmpty()) return
         viewModelScope.launch {
+            val needsAuto = pinyin.isBlank() || definition.isBlank() || example.isBlank()
+            val auto = if (needsAuto) autoFillFromHanzi(clean) else null
+            val finalPinyin = pinyin.trim().ifBlank { auto?.pinyin.orEmpty() }
+            val finalDef = definition.trim().ifBlank { auto?.definition.orEmpty() }
+            val finalHsk = if (hskLevel > 0) hskLevel else (auto?.hskLevel ?: 0)
+            val finalEx = example.trim().ifBlank { auto?.exampleChinese.orEmpty() }
+            val finalExPy = examplePinyin.trim().ifBlank { auto?.examplePinyin.orEmpty() }
+            val finalExEn = exampleTranslation.trim().ifBlank { auto?.exampleTranslation.orEmpty() }
+
             repository.saveWord(
-                hanzi = hanzi,
-                pinyin = pinyin,
-                definition = definition,
-                hskLevel = hskLevel,
-                contextSentence = example,
-                exampleTranslation = exampleTranslation,
+                hanzi = clean,
+                pinyin = finalPinyin,
+                definition = finalDef,
+                hskLevel = finalHsk,
+                contextSentence = finalEx,
+                examplePinyin = finalExPy,
+                exampleTranslation = finalExEn,
                 personalNote = note,
                 deckId = deckId
             )
-            _statusBanner.value = "Saved \"$hanzi\" to flashcards."
+            _statusBanner.value = "Saved \"$clean\" to flashcards."
         }
     }
 

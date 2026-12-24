@@ -61,9 +61,9 @@ data class SelectedSentenceDetail(
 
 private data class SegmentedChapterData(
     val articleId: Long = -1L,
-    val titleTokens: List<TextToken> = emptyList(),
-    val bookTitleTokens: List<TextToken> = emptyList(),
-    val paragraphs: List<List<TextToken>> = emptyList(),
+    val titleParagraph: PreparedParagraph? = null,
+    val bookTitleParagraph: PreparedParagraph? = null,
+    val paragraphs: List<PreparedParagraph> = emptyList(),
     val sentences: List<String> = emptyList(),
     val savedWordsMap: Map<String, SavedWordEntity> = emptyMap(),
     val resolvedPrevUrl: String = "",
@@ -73,9 +73,9 @@ private data class SegmentedChapterData(
 
 data class ReaderUiState(
     val article: ArticleEntity? = null,
-    val titleTokens: List<TextToken> = emptyList(),
-    val bookTitleTokens: List<TextToken> = emptyList(),
-    val paragraphs: List<List<TextToken>> = emptyList(),
+    val titleParagraph: PreparedParagraph? = null,
+    val bookTitleParagraph: PreparedParagraph? = null,
+    val paragraphs: List<PreparedParagraph> = emptyList(),
     val sentences: List<String> = emptyList(),
     val prevChapterUrl: String = "",
     val nextChapterUrl: String = "",
@@ -128,26 +128,28 @@ class ReaderViewModel(
             SegmentedChapterData(savedWordsMap = savedMap)
         } else {
             val detectedNames = ChineseDictionary.detectCharacterNames(article.title + "\n" + article.body)
-            val titleTokens = if (article.title.any { PinyinUtils.isCjkChar(it) }) {
-                ChineseDictionary.segmentParagraph(
+            val titleParagraph = if (article.title.any { PinyinUtils.isCjkChar(it) }) {
+                val toks = ChineseDictionary.segmentParagraph(
                     paragraph = article.title,
                     savedWords = savedMap,
                     sentenceOffset = TITLE_SENTENCE_INDEX,
                     detectedNames = detectedNames
                 ).first.map { it.copy(sentenceIndex = TITLE_SENTENCE_INDEX) }
-            } else emptyList()
+                PreparedParagraph.from(toks)
+            } else null
 
-            val bookTitleTokens = if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
-                ChineseDictionary.segmentParagraph(
+            val bookTitleParagraph = if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
+                val toks = ChineseDictionary.segmentParagraph(
                     paragraph = article.englishTitle,
                     savedWords = savedMap,
                     sentenceOffset = BOOK_TITLE_SENTENCE_INDEX,
                     detectedNames = detectedNames
                 ).first.map { it.copy(sentenceIndex = BOOK_TITLE_SENTENCE_INDEX) }
-            } else emptyList()
+                PreparedParagraph.from(toks)
+            } else null
 
             val rawParagraphs = PinyinUtils.splitParagraphs(article.body)
-            val segmentedParagraphs = ArrayList<List<TextToken>>(rawParagraphs.size)
+            val preparedParagraphs = ArrayList<PreparedParagraph>(rawParagraphs.size)
             var offset = 0
             for (para in rawParagraphs) {
                 val (tokens, nextOffset) = ChineseDictionary.segmentParagraph(
@@ -156,7 +158,7 @@ class ReaderViewModel(
                     sentenceOffset = offset,
                     detectedNames = detectedNames
                 )
-                segmentedParagraphs.add(tokens)
+                preparedParagraphs.add(PreparedParagraph.from(tokens))
                 offset = nextOffset
             }
 
@@ -165,9 +167,9 @@ class ReaderViewModel(
 
             SegmentedChapterData(
                 articleId = article.id,
-                titleTokens = titleTokens,
-                bookTitleTokens = bookTitleTokens,
-                paragraphs = segmentedParagraphs,
+                titleParagraph = titleParagraph,
+                bookTitleParagraph = bookTitleParagraph,
+                paragraphs = preparedParagraphs,
                 sentences = allSentences,
                 savedWordsMap = savedMap,
                 resolvedPrevUrl = prevUrl,
@@ -200,8 +202,8 @@ class ReaderViewModel(
 
         ReaderUiState(
             article = article,
-            titleTokens = segmented.titleTokens,
-            bookTitleTokens = segmented.bookTitleTokens,
+            titleParagraph = segmented.titleParagraph,
+            bookTitleParagraph = segmented.bookTitleParagraph,
             paragraphs = segmented.paragraphs,
             sentences = segmented.sentences,
             prevChapterUrl = segmented.resolvedPrevUrl.ifBlank { article?.prevChapterUrl.orEmpty() },
@@ -271,7 +273,8 @@ class ReaderViewModel(
             val wordText = token.text
             val sentenceIdx = token.sentenceIndex
             wordLookupJob = viewModelScope.launch {
-                val result = sentenceTranslator.translateToEnglish(wordText)
+                val cached = sentenceTranslator.getCached(wordText)
+                val result = if (cached != null) Result.success(cached) else sentenceTranslator.translateToEnglish(wordText, kind = "word")
                 val current = _selectedWord.value ?: return@launch
                 if (current.hanzi != wordText || current.sentenceIndex != sentenceIdx) return@launch
                 result.fold(
@@ -355,7 +358,8 @@ class ReaderViewModel(
         )
 
         translateJob = viewModelScope.launch {
-            val result = sentenceTranslator.translateToEnglish(sentenceText)
+            val cached = sentenceTranslator.getCached(sentenceText)
+            val result = if (cached != null) Result.success(cached) else sentenceTranslator.translateToEnglish(sentenceText, kind = "sentence")
             val current = _selectedSentence.value ?: return@launch
             if (current.sentenceIndex != token.sentenceIndex) return@launch
             result.fold(
@@ -536,6 +540,18 @@ class ReaderViewModel(
 
     fun updateToneColorPinyin(enabled: Boolean) {
         viewModelScope.launch { preferences.updateToneColorPinyin(enabled) }
+    }
+
+    fun updatePinyinSolidColor(argb: Long) {
+        viewModelScope.launch { preferences.updatePinyinSolidColor(argb) }
+    }
+
+    fun updatePinyinToneColor(tone: Int, argb: Long) {
+        viewModelScope.launch { preferences.updatePinyinToneColor(tone, argb) }
+    }
+
+    fun resetPinyinColors() {
+        viewModelScope.launch { preferences.resetPinyinColors() }
     }
 
     fun updateSpacedWords(enabled: Boolean) {

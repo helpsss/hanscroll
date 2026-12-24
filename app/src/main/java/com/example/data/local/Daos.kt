@@ -198,3 +198,15 @@ interface DailyStatsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(stats: DailyStatsEntity)
 }
+
+@Dao
+interface TranslationCacheDao {
+    @Query("SELECT * FROM translation_cache WHERE sourceText = :sourceText LIMIT 1")
+    suspend fun get(sourceText: String): TranslationCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: TranslationCacheEntity)
+
+    @Query("SELECT COUNT(*) FROM translation_cache")
+    suspend fun count(): Int
+}

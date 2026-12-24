@@ -19,24 +19,62 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class LibrarySection(val label: String) {
+    LOCAL("Local"),
+    ONLINE("Online")
+}
+
 enum class LibraryFilter(val label: String) {
     ALL("All"),
     HSK_1_2("HSK 1–2"),
     HSK_3_4("HSK 3–4"),
     HSK_5_6("HSK 5–6"),
-    IMPORTED("Imported"),
-    BOOKMARKED("Saved")
+    PASTED("Pasted"),
+    BOOKMARKED("Starred")
+}
+
+fun isOnlineArticle(article: ArticleEntity): Boolean =
+    article.sourceUrl.isNotBlank() || article.seriesId != null
+
+fun onlineSourceLabel(article: ArticleEntity): String {
+    val url = article.sourceUrl.lowercase()
+    return when {
+        url.contains("qidian") -> "Qidian"
+        url.contains("69shu") || url.contains("69shuba") -> "69shu"
+        url.contains("biquge") -> "Biquge"
+        url.contains("zongheng") -> "Zongheng"
+        url.contains("jjwxc") -> "JJWXC"
+        url.contains("zhihu") -> "Zhihu"
+        url.contains("baike") -> "Baike"
+        url.contains("wikipedia") -> "Wiki"
+        article.sourceUrl.isNotBlank() -> try {
+            android.net.Uri.parse(article.sourceUrl).host
+                ?.removePrefix("www.")
+                ?.removePrefix("m.")
+                ?.takeIf { it.isNotBlank() } ?: "Web"
+        } catch (_: Exception) {
+            "Web"
+        }
+        article.seriesId != null -> "Series"
+        else -> "Local"
+    }
 }
 
 data class LibraryUiState(
     val articles: List<ArticleEntity> = emptyList(),
+    val localArticles: List<ArticleEntity> = emptyList(),
+    val onlineArticles: List<ArticleEntity> = emptyList(),
     val filteredArticles: List<ArticleEntity> = emptyList(),
     val series: List<SeriesEntity> = emptyList(),
+    val filteredSeries: List<SeriesEntity> = emptyList(),
     val selectedSeries: SeriesEntity? = null,
     val selectedSeriesChapters: List<SeriesChapterEntity> = emptyList(),
     val downloadProgress: SeriesDownloadProgress? = null,
     val continueArticle: ArticleEntity? = null,
+    val selectedSection: LibrarySection = LibrarySection.LOCAL,
     val selectedFilter: LibraryFilter = LibraryFilter.ALL,
+    val localCount: Int = 0,
+    val onlineCount: Int = 0,
     val searchQuery: String = "",
     val savedWordCount: Int = 0,
     val isFetchingUrl: Boolean = false,
@@ -51,6 +89,7 @@ class LibraryViewModel(
     private val seriesDownloader: SeriesDownloader
 ) : ViewModel() {
 
+    private val _selectedSection = MutableStateFlow(LibrarySection.LOCAL)
     private val _selectedFilter = MutableStateFlow(LibraryFilter.ALL)
     private val _searchQuery = MutableStateFlow("")
     private val _isFetchingUrl = MutableStateFlow(false)
@@ -78,53 +117,91 @@ class LibraryViewModel(
         val downloadProgress: SeriesDownloadProgress?
     )
 
+    private data class QueryState(
+        val section: LibrarySection,
+        val filter: LibraryFilter,
+        val query: String
+    )
+
+    private val _queryState = combine(
+        _selectedSection,
+        _selectedFilter,
+        _searchQuery
+    ) { section, filter, query ->
+        QueryState(section, filter, query)
+    }
+
     val uiState: StateFlow<LibraryUiState> = combine(
         repository.articles,
         repository.savedWords,
-        _selectedFilter,
-        _searchQuery,
+        _queryState,
         combine(_isFetchingUrl, _fetchError, _fetchedPreview) { f, e, p -> Triple(f, e, p) },
-    ) { articles, savedWords, filter, query, fetchState ->
-        val trimmed = query.trim().lowercase()
-        val filtered = articles.filter { article ->
-            val matchesFilter = when (filter) {
+        _seriesBundle
+    ) { articles, savedWords, qs, fetchState, sb ->
+        val localList = articles.filter { !isOnlineArticle(it) }
+        val onlineList = articles.filter { isOnlineArticle(it) }
+        val standaloneOnlineCount = onlineList.count { it.seriesId == null }
+        val trimmed = qs.query.trim().lowercase()
+
+        val sectionBase = when (qs.section) {
+            LibrarySection.LOCAL -> localList
+            LibrarySection.ONLINE -> onlineList
+        }
+
+        val filtered = sectionBase.filter { article ->
+            val matchesFilter = when (qs.filter) {
                 LibraryFilter.ALL -> true
                 LibraryFilter.HSK_1_2 -> article.hskLevel in 1..2
                 LibraryFilter.HSK_3_4 -> article.hskLevel in 3..4
                 LibraryFilter.HSK_5_6 -> article.hskLevel in 5..6
-                LibraryFilter.IMPORTED -> article.isImported
+                LibraryFilter.PASTED -> article.isImported && !isOnlineArticle(article)
                 LibraryFilter.BOOKMARKED -> article.isBookmarked
             }
             val matchesQuery = trimmed.isEmpty() ||
                 article.title.lowercase().contains(trimmed) ||
                 article.englishTitle.lowercase().contains(trimmed) ||
                 article.author.lowercase().contains(trimmed) ||
-                article.category.lowercase().contains(trimmed)
+                article.category.lowercase().contains(trimmed) ||
+                onlineSourceLabel(article).lowercase().contains(trimmed)
             matchesFilter && matchesQuery
+        }
+
+        val filteredSeries = if (trimmed.isEmpty()) {
+            sb.series
+        } else {
+            sb.series.filter { s ->
+                s.title.lowercase().contains(trimmed) ||
+                    s.author.lowercase().contains(trimmed) ||
+                    s.siteName.lowercase().contains(trimmed)
+            }
         }
 
         val continueItem = articles
             .filter { it.lastReadAt > 0L }
             .maxByOrNull { it.lastReadAt }
+            ?: localList.firstOrNull()
             ?: articles.firstOrNull()
 
         LibraryUiState(
             articles = articles,
+            localArticles = localList,
+            onlineArticles = onlineList,
             filteredArticles = filtered,
+            series = sb.series,
+            filteredSeries = filteredSeries,
+            selectedSeries = sb.selectedSeries,
+            selectedSeriesChapters = sb.chapters,
+            downloadProgress = sb.downloadProgress,
             continueArticle = continueItem,
-            selectedFilter = filter,
-            searchQuery = query,
+            selectedSection = qs.section,
+            selectedFilter = qs.filter,
+            localCount = localList.size,
+            onlineCount = sb.series.size + standaloneOnlineCount,
+            searchQuery = qs.query,
             savedWordCount = savedWords.size,
             isFetchingUrl = fetchState.first,
             fetchError = fetchState.second,
             fetchedPreview = fetchState.third
-        )
-    }.combine(_seriesBundle) { base, sb ->
-        base.copy(
-            series = sb.series,
-            selectedSeries = sb.selectedSeries,
-            selectedSeriesChapters = sb.chapters,
-            downloadProgress = sb.downloadProgress
         )
     }.stateIn(
         scope = viewModelScope,
@@ -135,6 +212,13 @@ class LibraryViewModel(
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
+        }
+    }
+
+    fun selectSection(section: LibrarySection) {
+        _selectedSection.value = section
+        if (section == LibrarySection.ONLINE && _selectedFilter.value == LibraryFilter.PASTED) {
+            _selectedFilter.value = LibraryFilter.ALL
         }
     }
 

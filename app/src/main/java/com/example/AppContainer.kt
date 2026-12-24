@@ -15,7 +15,7 @@ class AppContainer(context: Context) {
 
     val preferences = PreferencesRepository(appContext)
     val articleFetcher = ArticleFetcher()
-    val sentenceTranslator = SentenceTranslator()
+    val sentenceTranslator = SentenceTranslator(database.translationCacheDao())
     val ttsManager = ChineseTtsManager(appContext)
     val repository = HanScrollRepository(
         articleDao = database.articleDao(),

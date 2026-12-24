@@ -112,39 +112,41 @@ fun WordbookScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = "Flashcards",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "${uiState.allWords.size} cards · ${uiState.studyQueue.size} queued · FSRS-5",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            val exportIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "HanScroll Anki Export")
-                                putExtra(Intent.EXTRA_TEXT, viewModel.exportText())
-                            }
-                            context.startActivity(Intent.createChooser(exportIntent, "Export Anki TSV"))
-                        },
-                        modifier = Modifier.testTag("export_wordbook_button")
+                if (uiState.activeTab != WordbookTab.REVIEW) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Share,
-                            contentDescription = "Export flashcards to Anki TSV",
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
+                        Column {
+                            Text(
+                                text = "Flashcards",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "${uiState.allWords.size} cards · ${uiState.studyQueue.size} queued",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val exportIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "HanScroll Anki Export")
+                                    putExtra(Intent.EXTRA_TEXT, viewModel.exportText())
+                                }
+                                context.startActivity(Intent.createChooser(exportIntent, "Export Anki TSV"))
+                            },
+                            modifier = Modifier.testTag("export_wordbook_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Share,
+                                contentDescription = "Export flashcards to Anki TSV",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
                     }
                 }
 
@@ -229,6 +231,7 @@ fun WordbookScreen(
                         studyMode = uiState.settings.flashcardStudyMode,
                         autoPlayAudio = uiState.settings.flashcardAutoPlayAudio,
                         showExampleOnFront = uiState.settings.flashcardShowExampleOnFront,
+                        useToneColors = uiState.settings.toneColorPinyin,
                         onSpeak = viewModel::speak,
                         onGrade = viewModel::gradeCardFsrs,
                         onUndo = viewModel::undoLastReview,
@@ -346,6 +349,7 @@ fun WordbookScreen(
                                     SavedWordCard(
                                         word = word,
                                         isDark = isDark,
+                                        useToneColors = uiState.settings.toneColorPinyin,
                                         onTap = { statsCard = word },
                                         onEdit = { editingCard = word },
                                         onToggleSuspend = { viewModel.toggleSuspendCard(word) },
@@ -364,9 +368,10 @@ fun WordbookScreen(
     if (showAddDialog) {
         AddCustomWordDialog(
             decks = uiState.decks.map { it.deck },
+            onAutoFill = viewModel::autoFillFromHanzi,
             onDismiss = { showAddDialog = false },
-            onAdd = { hanzi, pinyin, def, hsk, example, exampleEn, note, deckId ->
-                viewModel.addCustomWord(hanzi, pinyin, def, hsk, example, exampleEn, note, deckId)
+            onAdd = { hanzi, pinyin, def, hsk, example, examplePy, exampleEn, note, deckId ->
+                viewModel.addCustomWord(hanzi, pinyin, def, hsk, example, examplePy, exampleEn, note, deckId)
                 showAddDialog = false
             }
         )
@@ -409,6 +414,7 @@ fun WordbookScreen(
         CardEditorDialog(
             card = card,
             decks = uiState.decks.map { it.deck },
+            onAutoFill = viewModel::autoFillFromHanzi,
             onDismiss = { editingCard = null },
             onSave = { pinyin, def, ex, exPy, exEn, note, deckId ->
                 viewModel.updateCard(card.hanzi, pinyin, def, ex, exPy, exEn, note, deckId)
@@ -429,6 +435,7 @@ fun WordbookScreen(
 private fun SavedWordCard(
     word: SavedWordEntity,
     isDark: Boolean,
+    useToneColors: Boolean,
     onTap: () -> Unit,
     onEdit: () -> Unit,
     onToggleSuspend: () -> Unit,
@@ -474,7 +481,7 @@ private fun SavedWordCard(
                         ToneColoredPinyinText(
                             pinyin = word.pinyin,
                             style = MaterialTheme.typography.titleSmall,
-                            useToneColors = true,
+                            useToneColors = useToneColors,
                             isDark = isDark,
                             fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1

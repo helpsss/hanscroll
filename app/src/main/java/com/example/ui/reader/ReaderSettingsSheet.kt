@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -29,10 +31,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.PinyinMode
 import com.example.data.local.ReaderSettings
+import com.example.ui.components.PinyinColorPickerSection
 import com.example.ui.theme.InkReaderPalette
 import com.example.ui.theme.JadeReaderPalette
 import com.example.ui.theme.PaperReaderPalette
 import com.example.ui.theme.PureReaderPalette
+import com.example.ui.theme.readerPaletteFor
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,11 +48,15 @@ fun ReaderSettingsSheet(
     onPinyinModeChange: (PinyinMode) -> Unit,
     onToggleHskUnderlines: (Boolean) -> Unit,
     onToggleToneColors: (Boolean) -> Unit,
+    onSelectSolidPinyinColor: (Long) -> Unit,
+    onSelectTonePinyinColor: (Int, Long) -> Unit,
+    onResetPinyinColors: () -> Unit,
     onToggleSpacedWords: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val themes = listOf(PaperReaderPalette, PureReaderPalette, JadeReaderPalette, InkReaderPalette)
+    val activePalette = readerPaletteFor(settings.readerThemeId)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -59,6 +67,7 @@ fun ReaderSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp)
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -157,8 +166,18 @@ fun ReaderSettingsSheet(
                 }
             }
 
+            // Custom Pinyin Colour Picker
+            PinyinColorPickerSection(
+                useToneColors = settings.toneColorPinyin,
+                colors = settings.pinyinColors,
+                isDark = activePalette.isDark,
+                onToggleToneColors = onToggleToneColors,
+                onSelectSolidColor = onSelectSolidPinyinColor,
+                onSelectToneColor = onSelectTonePinyinColor,
+                onResetColors = onResetPinyinColors
+            )
+
             // Toggles
-            ToggleRow("Tone-colored pinyin", settings.toneColorPinyin, onToggleToneColors)
             ToggleRow("HSK level underlines", settings.showHskUnderlines, onToggleHskUnderlines)
             ToggleRow("Extra word spacing", settings.spacedWords, onToggleSpacedWords)
         }

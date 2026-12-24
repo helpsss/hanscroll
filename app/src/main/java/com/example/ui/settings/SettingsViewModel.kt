@@ -91,6 +91,18 @@ class SettingsViewModel(
         viewModelScope.launch { preferences.updateToneColorPinyin(enabled) }
     }
 
+    fun setPinyinSolidColor(argb: Long) {
+        viewModelScope.launch { preferences.updatePinyinSolidColor(argb) }
+    }
+
+    fun setPinyinToneColor(tone: Int, argb: Long) {
+        viewModelScope.launch { preferences.updatePinyinToneColor(tone, argb) }
+    }
+
+    fun resetPinyinColors() {
+        viewModelScope.launch { preferences.resetPinyinColors() }
+    }
+
     fun testMandarinVoice() {
         ttsManager.setSpeechRate(uiState.value.settings.ttsSpeechRate)
         ttsManager.speakWord("欢迎使用汉卷阅读，祝你阅读愉快。")

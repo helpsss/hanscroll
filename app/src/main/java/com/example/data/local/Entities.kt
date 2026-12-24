@@ -145,3 +145,11 @@ data class DailyStatsEntity(
     val reviewsCompleted: Int = 0,
     val minutesRead: Int = 0
 )
+
+@Entity(tableName = "translation_cache")
+data class TranslationCacheEntity(
+    @PrimaryKey val sourceText: String,
+    val translatedText: String,
+    val kind: String = "word",
+    val updatedAt: Long = System.currentTimeMillis()
+)

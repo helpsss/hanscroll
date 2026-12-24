@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +34,31 @@ enum class FlashcardStudyMode(val label: String, val shortLabel: String) {
     LISTENING("Audio → Meaning", "Listen")
 }
 
+/**
+ * User-customizable pinyin color configuration.
+ * A value of 0L means "use the default theme-aware color".
+ */
+data class PinyinColorConfig(
+    val solidColorArgb: Long = 0L,
+    val tone1Argb: Long = 0L,
+    val tone2Argb: Long = 0L,
+    val tone3Argb: Long = 0L,
+    val tone4Argb: Long = 0L,
+    val tone5Argb: Long = 0L
+) {
+    fun customToneArgb(tone: Int): Long = when (tone) {
+        1 -> tone1Argb
+        2 -> tone2Argb
+        3 -> tone3Argb
+        4 -> tone4Argb
+        else -> tone5Argb
+    }
+
+    val hasAnyCustomColor: Boolean
+        get() = solidColorArgb != 0L || tone1Argb != 0L || tone2Argb != 0L ||
+            tone3Argb != 0L || tone4Argb != 0L || tone5Argb != 0L
+}
+
 data class ReaderSettings(
     val readerThemeId: String = "PAPER",
     val fontSizeSp: Float = 22f,
@@ -40,6 +66,7 @@ data class ReaderSettings(
     val pinyinMode: PinyinMode = PinyinMode.ALWAYS,
     val showHskUnderlines: Boolean = true,
     val toneColorPinyin: Boolean = true,
+    val pinyinColors: PinyinColorConfig = PinyinColorConfig(),
     val spacedWords: Boolean = false,
     val ttsSpeechRate: Float = 0.95f,
     val dailyGoalWords: Int = 10,
@@ -53,6 +80,15 @@ data class ReaderSettings(
 )
 
 class PreferencesRepository(private val context: Context) {
+    private val syncPrefs by lazy {
+        context.getSharedPreferences("hanscroll_theme_sync", Context.MODE_PRIVATE)
+    }
+
+    fun getCachedAppDarkMode(): AppDarkMode {
+        val raw = syncPrefs.getString("app_dark_mode", null) ?: return AppDarkMode.SYSTEM
+        return AppDarkMode.entries.firstOrNull { it.name == raw } ?: AppDarkMode.SYSTEM
+    }
+
     private object Keys {
         val READER_THEME = stringPreferencesKey("reader_theme")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
@@ -70,6 +106,12 @@ class PreferencesRepository(private val context: Context) {
         val FC_EXAMPLE_FRONT = booleanPreferencesKey("fc_example_front")
         val FC_NEW_PER_DAY = intPreferencesKey("fc_new_per_day")
         val FC_MAX_REVIEWS = intPreferencesKey("fc_max_reviews")
+        val PINYIN_SOLID_ARGB = longPreferencesKey("pinyin_solid_argb")
+        val PINYIN_TONE1_ARGB = longPreferencesKey("pinyin_tone1_argb")
+        val PINYIN_TONE2_ARGB = longPreferencesKey("pinyin_tone2_argb")
+        val PINYIN_TONE3_ARGB = longPreferencesKey("pinyin_tone3_argb")
+        val PINYIN_TONE4_ARGB = longPreferencesKey("pinyin_tone4_argb")
+        val PINYIN_TONE5_ARGB = longPreferencesKey("pinyin_tone5_argb")
     }
 
     val settings: Flow<ReaderSettings> = context.dataStore.data.map { prefs ->
@@ -92,6 +134,14 @@ class PreferencesRepository(private val context: Context) {
             pinyinMode = pinyinMode,
             showHskUnderlines = prefs[Keys.SHOW_HSK_UNDERLINES] ?: true,
             toneColorPinyin = prefs[Keys.TONE_COLOR_PINYIN] ?: true,
+            pinyinColors = PinyinColorConfig(
+                solidColorArgb = prefs[Keys.PINYIN_SOLID_ARGB] ?: 0L,
+                tone1Argb = prefs[Keys.PINYIN_TONE1_ARGB] ?: 0L,
+                tone2Argb = prefs[Keys.PINYIN_TONE2_ARGB] ?: 0L,
+                tone3Argb = prefs[Keys.PINYIN_TONE3_ARGB] ?: 0L,
+                tone4Argb = prefs[Keys.PINYIN_TONE4_ARGB] ?: 0L,
+                tone5Argb = prefs[Keys.PINYIN_TONE5_ARGB] ?: 0L
+            ),
             spacedWords = prefs[Keys.SPACED_WORDS] ?: false,
             ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 0.95f).coerceIn(0.6f, 1.8f),
             dailyGoalWords = (prefs[Keys.DAILY_GOAL_WORDS] ?: 10).coerceIn(5, 100),
@@ -142,6 +192,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateAppDarkMode(mode: AppDarkMode) {
+        syncPrefs.edit().putString("app_dark_mode", mode.name).apply()
         context.dataStore.edit { it[Keys.APP_DARK_MODE] = mode.name }
     }
 
@@ -167,5 +218,31 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun updateFlashcardMaxReviewsPerDay(limit: Int) {
         context.dataStore.edit { it[Keys.FC_MAX_REVIEWS] = limit.coerceIn(20, 500) }
+    }
+
+    suspend fun updatePinyinSolidColor(argb: Long) {
+        context.dataStore.edit { it[Keys.PINYIN_SOLID_ARGB] = argb }
+    }
+
+    suspend fun updatePinyinToneColor(tone: Int, argb: Long) {
+        val key = when (tone) {
+            1 -> Keys.PINYIN_TONE1_ARGB
+            2 -> Keys.PINYIN_TONE2_ARGB
+            3 -> Keys.PINYIN_TONE3_ARGB
+            4 -> Keys.PINYIN_TONE4_ARGB
+            else -> Keys.PINYIN_TONE5_ARGB
+        }
+        context.dataStore.edit { it[key] = argb }
+    }
+
+    suspend fun resetPinyinColors() {
+        context.dataStore.edit {
+            it.remove(Keys.PINYIN_SOLID_ARGB)
+            it.remove(Keys.PINYIN_TONE1_ARGB)
+            it.remove(Keys.PINYIN_TONE2_ARGB)
+            it.remove(Keys.PINYIN_TONE3_ARGB)
+            it.remove(Keys.PINYIN_TONE4_ARGB)
+            it.remove(Keys.PINYIN_TONE5_ARGB)
+        }
     }
 }

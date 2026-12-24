@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -67,7 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -109,8 +110,48 @@ fun ReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showFullEditSheet by remember { mutableStateOf(false) }
 
-    var rootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val rootCoordsRef = remember { CoordsRef() }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var readerWidthPx by remember { mutableStateOf(0f) }
+    val horizontalPaddingPx = with(density) { 44.dp.toPx() }
+    val scaledDensity = density.fontScale * density.density
+
+    val bodyPaintSet = remember(uiState.settings.fontSizeSp, density.density, density.fontScale, palette.isDark, uiState.settings.pinyinColors) {
+        val pySp = (uiState.settings.fontSizeSp * 0.42f).coerceIn(9.5f, 14f)
+        ReaderPaintSet(
+            density = density.density,
+            scaledDensity = scaledDensity,
+            bodyFontSizeSp = uiState.settings.fontSizeSp,
+            pinyinFontSizeSp = pySp,
+            isDark = palette.isDark,
+            pinyinColors = uiState.settings.pinyinColors
+        )
+    }
+    val titlePaintSet = remember(uiState.settings.fontSizeSp, density.density, density.fontScale, palette.isDark, uiState.settings.pinyinColors) {
+        val tSp = (uiState.settings.fontSizeSp + 8f).coerceAtMost(34f)
+        val pySp = (tSp * 0.40f).coerceIn(10f, 14f)
+        ReaderPaintSet(
+            density = density.density,
+            scaledDensity = scaledDensity,
+            bodyFontSizeSp = tSp,
+            pinyinFontSizeSp = pySp,
+            isDark = palette.isDark,
+            pinyinColors = uiState.settings.pinyinColors
+        ).apply {
+            hanziPaint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            savedHanziPaint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+    }
+    val bookTitlePaintSet = remember(density.density, density.fontScale, palette.isDark, uiState.settings.pinyinColors) {
+        ReaderPaintSet(
+            density = density.density,
+            scaledDensity = scaledDensity,
+            bodyFontSizeSp = 17f,
+            pinyinFontSizeSp = 10f,
+            isDark = palette.isDark,
+            pinyinColors = uiState.settings.pinyinColors
+        )
+    }
 
     val listState = rememberLazyListState()
     var restoredInitialScroll by remember { mutableStateOf(false) }
@@ -127,9 +168,11 @@ fun ReaderScreen(
         }
     }
 
-    // Dismiss floating anchored popovers when the user scrolls so they never detach from their word
+    // Dismiss floating anchored popovers when the user scrolls (only when one is open)
     LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress && !showFullEditSheet) {
+        if (listState.isScrollInProgress && !showFullEditSheet &&
+            (uiState.selectedWord != null || uiState.selectedSentence != null)
+        ) {
             viewModel.dismissAllPopups()
         }
     }
@@ -159,16 +202,7 @@ fun ReaderScreen(
         }
     }
 
-    val scrollPercent by remember {
-        derivedStateOf {
-            val total = uiState.paragraphs.size
-            if (total <= 0) 0 else {
-                val visible = listState.firstVisibleItemIndex
-                val pct = ((visible.toFloat()) / total.toFloat() * 100f).toInt()
-                pct.coerceIn(0, 100)
-            }
-        }
-    }
+    // Track scrollPercent inside its own child composable to avoid recomposing the whole ReaderScreen
 
     val hasChapterNav = uiState.prevChapterUrl.isNotBlank() ||
         uiState.nextChapterUrl.isNotBlank() ||
@@ -190,7 +224,7 @@ fun ReaderScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background)
-            .onGloballyPositioned { rootCoordinates = it }
+            .onGloballyPositioned { rootCoordsRef.coords = it }
             .onSizeChanged { rootSize = it }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -232,7 +266,13 @@ fun ReaderScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 680.dp),
+                        .widthIn(max = 680.dp)
+                        .onSizeChanged { size ->
+                            val inner = (size.width.toFloat() - horizontalPaddingPx).coerceAtLeast(1f)
+                            if (kotlin.math.abs(inner - readerWidthPx) > 1f) {
+                                readerWidthPx = inner
+                            }
+                        },
                     contentPadding = PaddingValues(
                         top = 104.dp,
                         bottom = if (showAudioBar) 148.dp else 116.dp,
@@ -260,21 +300,23 @@ fun ReaderScreen(
                                     color = palette.secondaryText
                                 )
                             }
-                            if (uiState.titleTokens.isNotEmpty()) {
+                            val effectiveWidthPx = if (readerWidthPx > 1f) readerWidthPx else (rootSize.width.toFloat() - horizontalPaddingPx).coerceAtLeast(1f)
+                            if (uiState.titleParagraph != null) {
                                 RubyTextParagraph(
-                                    tokens = uiState.titleTokens,
+                                    paragraph = uiState.titleParagraph!!,
+                                    maxWidthPx = effectiveWidthPx,
+                                    paintSet = titlePaintSet,
                                     settings = uiState.settings,
                                     palette = palette,
                                     activeSentenceIndex = uiState.ttsState.activeSentenceIndex,
                                     selectedHanzi = uiState.selectedWord?.hanzi,
                                     selectedSentenceIndex = uiState.selectedWord?.sentenceIndex,
                                     translatedSentenceIndex = uiState.selectedSentence?.sentenceIndex,
-                                    rootCoordinatesProvider = { rootCoordinates },
-                                    onWordTap = { token, rect -> viewModel.onWordTapped(token, rect) },
-                                    onSentenceDoubleTap = { token, rect -> viewModel.onSentenceDoubleTapped(token, rect) },
-                                    fontSizeOverrideSp = (uiState.settings.fontSizeSp + 8f).coerceAtMost(34f),
-                                    fontWeightOverride = FontWeight.Bold,
+                                    rootCoordsRef = rootCoordsRef,
+                                    onWordTap = viewModel::onWordTapped,
+                                    onSentenceDoubleTap = viewModel::onSentenceDoubleTapped,
                                     textColorOverride = palette.text,
+                                    isTitle = true,
                                     modifier = Modifier.testTag("reader_title_interactive")
                                 )
                             } else {
@@ -285,21 +327,23 @@ fun ReaderScreen(
                                     color = palette.text
                                 )
                             }
-                            if (uiState.bookTitleTokens.isNotEmpty()) {
+                            if (uiState.bookTitleParagraph != null) {
                                 RubyTextParagraph(
-                                    tokens = uiState.bookTitleTokens,
+                                    paragraph = uiState.bookTitleParagraph!!,
+                                    maxWidthPx = effectiveWidthPx,
+                                    paintSet = bookTitlePaintSet,
                                     settings = uiState.settings,
                                     palette = palette,
                                     activeSentenceIndex = uiState.ttsState.activeSentenceIndex,
                                     selectedHanzi = uiState.selectedWord?.hanzi,
                                     selectedSentenceIndex = uiState.selectedWord?.sentenceIndex,
                                     translatedSentenceIndex = uiState.selectedSentence?.sentenceIndex,
-                                    rootCoordinatesProvider = { rootCoordinates },
-                                    onWordTap = { token, rect -> viewModel.onWordTapped(token, rect) },
-                                    onSentenceDoubleTap = { token, rect -> viewModel.onSentenceDoubleTapped(token, rect) },
-                                    fontSizeOverrideSp = 17f,
+                                    rootCoordsRef = rootCoordsRef,
+                                    onWordTap = viewModel::onWordTapped,
+                                    onSentenceDoubleTap = viewModel::onSentenceDoubleTapped,
                                     textColorOverride = palette.secondaryText,
                                     forceHidePinyin = true,
+                                    isTitle = true,
                                     modifier = Modifier.testTag("reader_book_title_interactive")
                                 )
                             } else if (article.englishTitle.isNotBlank()) {
@@ -329,16 +373,19 @@ fun ReaderScreen(
                         items = uiState.paragraphs,
                         key = { idx, _ -> "para_$idx" },
                         contentType = { _, _ -> "paragraph" }
-                    ) { _, tokens ->
+                    ) { _, preparedPara ->
+                        val effectiveWidthPx = if (readerWidthPx > 1f) readerWidthPx else (rootSize.width.toFloat() - horizontalPaddingPx).coerceAtLeast(1f)
                         RubyTextParagraph(
-                            tokens = tokens,
+                            paragraph = preparedPara,
+                            maxWidthPx = effectiveWidthPx,
+                            paintSet = bodyPaintSet,
                             settings = uiState.settings,
                             palette = palette,
                             activeSentenceIndex = uiState.ttsState.activeSentenceIndex,
                             selectedHanzi = uiState.selectedWord?.hanzi,
                             selectedSentenceIndex = uiState.selectedWord?.sentenceIndex,
                             translatedSentenceIndex = uiState.selectedSentence?.sentenceIndex,
-                            rootCoordinatesProvider = { rootCoordinates },
+                            rootCoordsRef = rootCoordsRef,
                             onWordTap = viewModel::onWordTapped,
                             onSentenceDoubleTap = viewModel::onSentenceDoubleTapped
                         )
@@ -469,12 +516,10 @@ fun ReaderScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = "$scrollPercent% · Tap word · Double-tap sentence",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                ScrollPercentLabel(
+                                    listState = listState,
+                                    totalParagraphs = uiState.paragraphs.size,
+                                    color = palette.secondaryText
                                 )
                             }
                             IconButton(
@@ -508,11 +553,9 @@ fun ReaderScreen(
                                 )
                             }
                         }
-                        LinearProgressIndicator(
-                            progress = { scrollPercent / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp),
+                        ScrollProgressBar(
+                            listState = listState,
+                            totalParagraphs = uiState.paragraphs.size,
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = palette.secondaryText.copy(alpha = 0.14f)
                         )
@@ -778,8 +821,59 @@ fun ReaderScreen(
             onPinyinModeChange = viewModel::updatePinyinMode,
             onToggleHskUnderlines = viewModel::updateShowHskUnderlines,
             onToggleToneColors = viewModel::updateToneColorPinyin,
+            onSelectSolidPinyinColor = viewModel::updatePinyinSolidColor,
+            onSelectTonePinyinColor = viewModel::updatePinyinToneColor,
+            onResetPinyinColors = viewModel::resetPinyinColors,
             onToggleSpacedWords = viewModel::updateSpacedWords,
             onDismiss = { showSettingsSheet = false }
         )
     }
 }
+
+private fun computeScrollPercent(listState: LazyListState, totalParagraphs: Int): Int {
+    if (totalParagraphs <= 0) return 0
+    if (!listState.canScrollForward && listState.firstVisibleItemIndex > 0) return 100
+    val paraIdx = (listState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+    return (((paraIdx + 1).toFloat() / totalParagraphs.toFloat()) * 100f)
+        .toInt()
+        .coerceIn(0, 100)
+}
+
+@Composable
+private fun ScrollPercentLabel(
+    listState: LazyListState,
+    totalParagraphs: Int,
+    color: Color
+) {
+    val percent by remember(listState, totalParagraphs) {
+        derivedStateOf { computeScrollPercent(listState, totalParagraphs) }
+    }
+    Text(
+        text = "$percent% · $totalParagraphs paragraphs",
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun ScrollProgressBar(
+    listState: LazyListState,
+    totalParagraphs: Int,
+    color: Color,
+    trackColor: Color
+) {
+    val percent by remember(listState, totalParagraphs) {
+        derivedStateOf { computeScrollPercent(listState, totalParagraphs) }
+    }
+    LinearProgressIndicator(
+        progress = { percent / 100f },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp),
+        color = color,
+        trackColor = trackColor
+    )
+}
+

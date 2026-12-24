@@ -29,12 +29,14 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -46,8 +48,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.AppContainer
 import com.example.R
+import com.example.data.local.ReaderSettings
 import com.example.ui.browser.BrowserScreen
 import com.example.ui.browser.BrowserViewModel
+import com.example.ui.components.LocalPinyinColors
 import com.example.ui.dictionary.DictionaryScreen
 import com.example.ui.dictionary.DictionaryViewModel
 import com.example.ui.library.LibraryScreen
@@ -126,6 +130,7 @@ fun HanScrollApp(container: AppContainer) {
     val currentRoute = backStackEntry?.destination?.route
     val showTopLevelNav = currentRoute in topDestinations.map { it.route } ||
         currentRoute?.startsWith("browser") == true
+    val appSettings by container.preferences.settings.collectAsStateWithLifecycle(initialValue = ReaderSettings())
 
     val navigateTab: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -135,7 +140,8 @@ fun HanScrollApp(container: AppContainer) {
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalPinyinColors provides appSettings.pinyinColors) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
         Scaffold(
@@ -275,7 +281,8 @@ fun HanScrollApp(container: AppContainer) {
                                     WordbookViewModel(
                                         container.repository,
                                         container.preferences,
-                                        container.ttsManager
+                                        container.ttsManager,
+                                        container.sentenceTranslator
                                     )
                                 }
                             }
@@ -333,5 +340,6 @@ fun HanScrollApp(container: AppContainer) {
                 }
             }
         }
+    }
     }
 }

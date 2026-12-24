@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SeriesEntity::class,
         SeriesChapterEntity::class,
         FlashcardDeckEntity::class,
-        ReviewLogEntity::class
+        ReviewLogEntity::class,
+        TranslationCacheEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -28,6 +29,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun seriesChapterDao(): SeriesChapterDao
     abstract fun flashcardDeckDao(): FlashcardDeckDao
     abstract fun reviewLogDao(): ReviewLogDao
+    abstract fun translationCacheDao(): TranslationCacheDao
 
     companion object {
         @Volatile
@@ -154,6 +156,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `translation_cache` (
+                        `sourceText` TEXT PRIMARY KEY NOT NULL,
+                        `translatedText` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -161,7 +178,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "hanscroll_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
