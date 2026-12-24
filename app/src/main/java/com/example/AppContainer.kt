@@ -22,7 +22,9 @@ class AppContainer(context: Context) {
         savedWordDao = database.savedWordDao(),
         dailyStatsDao = database.dailyStatsDao(),
         seriesDao = database.seriesDao(),
-        seriesChapterDao = database.seriesChapterDao()
+        seriesChapterDao = database.seriesChapterDao(),
+        deckDao = database.flashcardDeckDao(),
+        reviewLogDao = database.reviewLogDao()
     )
     val seriesDownloader = SeriesDownloader(
         repository = repository,

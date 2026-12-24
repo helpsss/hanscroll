@@ -1,10 +1,18 @@
 package com.example.data.repository
 
+import com.example.data.dictionary.ChineseDictionary
+import com.example.data.dictionary.ExampleSentenceProvider
 import com.example.data.dictionary.PinyinUtils
 import com.example.data.local.ArticleDao
 import com.example.data.local.ArticleEntity
+import com.example.data.local.CardState
 import com.example.data.local.DailyStatsDao
 import com.example.data.local.DailyStatsEntity
+import com.example.data.local.DeckIds
+import com.example.data.local.FlashcardDeckDao
+import com.example.data.local.FlashcardDeckEntity
+import com.example.data.local.ReviewLogDao
+import com.example.data.local.ReviewLogEntity
 import com.example.data.local.SavedWordDao
 import com.example.data.local.SavedWordEntity
 import com.example.data.local.SeriesChapterDao
@@ -13,11 +21,15 @@ import com.example.data.local.SeriesDao
 import com.example.data.local.SeriesEntity
 import com.example.data.local.StarterLibrary
 import com.example.data.local.WordStatus
+import com.example.data.srs.FsrsRating
+import com.example.data.srs.FsrsScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 data class ParsedChapterItem(
     val title: String,
@@ -29,28 +41,64 @@ enum class ReviewGrade(val label: String, val quality: Int) {
     AGAIN("Again", 1),
     HARD("Hard", 3),
     GOOD("Good", 4),
-    EASY("Easy", 5)
+    EASY("Easy", 5);
+
+    fun toFsrs(): FsrsRating = when (this) {
+        AGAIN -> FsrsRating.AGAIN
+        HARD -> FsrsRating.HARD
+        GOOD -> FsrsRating.GOOD
+        EASY -> FsrsRating.EASY
+    }
 }
+
+data class ReviewUndoSnapshot(
+    val previousCard: SavedWordEntity,
+    val reviewLogId: Long
+)
 
 class HanScrollRepository(
     private val articleDao: ArticleDao,
     private val savedWordDao: SavedWordDao,
     private val dailyStatsDao: DailyStatsDao,
     private val seriesDao: SeriesDao,
-    private val seriesChapterDao: SeriesChapterDao
+    private val seriesChapterDao: SeriesChapterDao,
+    private val deckDao: FlashcardDeckDao,
+    private val reviewLogDao: ReviewLogDao
 ) {
     val articles: Flow<List<ArticleEntity>> = articleDao.observeAll()
     val series: Flow<List<SeriesEntity>> = seriesDao.observeAll()
     val savedWords: Flow<List<SavedWordEntity>> = savedWordDao.observeAll()
+    val decks: Flow<List<FlashcardDeckEntity>> = deckDao.observeAll()
     val recentStats: Flow<List<DailyStatsEntity>> = dailyStatsDao.observeRecent()
+    val recentReviewLogs: Flow<List<ReviewLogEntity>> =
+        reviewLogDao.observeSince(System.currentTimeMillis() - 30L * 86_400_000L)
 
     fun observeArticle(id: Long): Flow<ArticleEntity?> = articleDao.observeById(id)
     fun observeSeriesChapters(seriesId: Long): Flow<List<SeriesChapterEntity>> =
         seriesChapterDao.observeForSeries(seriesId)
 
+    suspend fun getRecentArticleBodies(): List<String> = withContext(Dispatchers.IO) {
+        articleDao.getRecentBodies()
+    }
+
     suspend fun ensureSeeded() {
         if (articleDao.count() == 0) {
             articleDao.insertAll(StarterLibrary.starterArticles())
+        }
+        if (deckDao.getById(DeckIds.SAVED) == null) {
+            deckDao.upsert(
+                FlashcardDeckEntity(
+                    id = DeckIds.SAVED,
+                    name = "Reading & Saved",
+                    description = "Words tapped while reading or saved from the dictionary",
+                    hskLevel = 0,
+                    newCardsPerDay = 20,
+                    maxReviewsPerDay = 100,
+                    desiredRetention = 0.90f,
+                    isInstalled = true,
+                    sortOrder = 0
+                )
+            )
         }
         if (savedWordDao.count() == 0) {
             savedWordDao.insertIgnoreAll(StarterLibrary.starterSavedWords())
@@ -314,46 +362,168 @@ class HanScrollRepository(
         articleDao.deleteById(articleId)
     }
 
+    // -------------------------------------------------------------------------
+    // Flashcard Decks & HSK Bulk Import
+    // -------------------------------------------------------------------------
+
+    suspend fun addHskDeck(level: Int, newCardsPerDay: Int = 20): Int = withContext(Dispatchers.Default) {
+        val safeLevel = level.coerceIn(1, 6)
+        val deckId = DeckIds.hsk(safeLevel)
+        val entries = ChineseDictionary.entriesByHsk(safeLevel)
+        val descriptions = mapOf(
+            1 to "Essential everyday foundation words",
+            2 to "Daily conversation & core reading verbs",
+            3 to "Intermediate stories & expressions",
+            4 to "Fluency vocabulary for web novels & news",
+            5 to "Advanced literary & narrative terms",
+            6 to "Mastery vocabulary & formal idioms"
+        )
+        deckDao.upsert(
+            FlashcardDeckEntity(
+                id = deckId,
+                name = "HSK $safeLevel",
+                description = descriptions[safeLevel] ?: "HSK Level $safeLevel vocabulary",
+                hskLevel = safeLevel,
+                newCardsPerDay = newCardsPerDay.coerceIn(5, 200),
+                maxReviewsPerDay = 150,
+                desiredRetention = 0.90f,
+                isInstalled = true,
+                sortOrder = safeLevel
+            )
+        )
+        val now = System.currentTimeMillis()
+        val cards = entries.mapIndexed { idx, entry ->
+            val example = ExampleSentenceProvider.primaryExampleFor(
+                hanzi = entry.hanzi,
+                pinyin = entry.pinyin,
+                definition = entry.definition,
+                hskLevel = safeLevel
+            )
+            SavedWordEntity(
+                hanzi = entry.hanzi,
+                pinyin = entry.pinyin,
+                pinyinPlain = entry.pinyinPlain,
+                definition = entry.definition,
+                hskLevel = safeLevel,
+                contextSentence = example.chinese,
+                examplePinyin = example.pinyin,
+                exampleTranslation = example.english,
+                sourceArticleTitle = "HSK $safeLevel",
+                deckId = deckId,
+                status = WordStatus.LEARNING,
+                cardState = CardState.NEW,
+                nextReviewAt = now + idx, // preserve clean study ordering
+                savedAt = now - idx
+            )
+        }
+        savedWordDao.insertIgnoreAll(cards)
+        cards.size
+    }
+
+    suspend fun removeHskDeck(level: Int, deleteAllCards: Boolean = false) {
+        val deckId = DeckIds.hsk(level.coerceIn(1, 6))
+        if (deleteAllCards) {
+            savedWordDao.deleteAllInDeck(deckId)
+        } else {
+            savedWordDao.deleteUnreviewedInDeck(deckId)
+        }
+        deckDao.deleteById(deckId)
+    }
+
+    suspend fun createCustomDeck(name: String, description: String = "", newCardsPerDay: Int = 20): String {
+        val cleanName = name.trim().ifBlank { "Custom Deck" }
+        val id = "custom_${System.currentTimeMillis()}"
+        deckDao.upsert(
+            FlashcardDeckEntity(
+                id = id,
+                name = cleanName,
+                description = description.trim(),
+                hskLevel = 0,
+                newCardsPerDay = newCardsPerDay.coerceIn(5, 200),
+                maxReviewsPerDay = 100,
+                desiredRetention = 0.90f,
+                isInstalled = true,
+                sortOrder = 20
+            )
+        )
+        return id
+    }
+
+    suspend fun updateDeckOptions(
+        deckId: String,
+        newCardsPerDay: Int,
+        maxReviewsPerDay: Int,
+        desiredRetention: Float
+    ) {
+        val existing = deckDao.getById(deckId) ?: return
+        deckDao.upsert(
+            existing.copy(
+                newCardsPerDay = newCardsPerDay.coerceIn(5, 200),
+                maxReviewsPerDay = maxReviewsPerDay.coerceIn(20, 500),
+                desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f)
+            )
+        )
+    }
+
+    suspend fun deleteCustomDeck(deckId: String) {
+        if (deckId == DeckIds.SAVED) return
+        savedWordDao.deleteUnreviewedInDeck(deckId)
+        deckDao.deleteById(deckId)
+    }
+
     suspend fun saveWord(
         hanzi: String,
         pinyin: String,
         definition: String,
         hskLevel: Int,
         contextSentence: String = "",
+        examplePinyin: String = "",
+        exampleTranslation: String = "",
         sourceArticleTitle: String = "",
-        personalNote: String = ""
+        personalNote: String = "",
+        deckId: String = DeckIds.SAVED
     ) {
         val cleanHanzi = hanzi.trim()
         if (cleanHanzi.isEmpty()) return
+        val resolvedPinyin = pinyin.trim().ifBlank { ChineseDictionary.fallbackPinyin(cleanHanzi) }
+        val resolvedDef = definition.trim().ifBlank { "Custom vocabulary entry" }
+        val resolvedExample = if (contextSentence.isBlank()) {
+            ExampleSentenceProvider.primaryExampleFor(cleanHanzi, resolvedPinyin, resolvedDef, hskLevel)
+        } else null
+
         val existing = savedWordDao.getByHanzi(cleanHanzi)
         val now = System.currentTimeMillis()
         if (existing != null) {
             savedWordDao.upsert(
                 existing.copy(
-                    pinyin = pinyin.trim().ifBlank { existing.pinyin },
-                    pinyinPlain = PinyinUtils.stripTones(pinyin.trim().ifBlank { existing.pinyin }),
-                    definition = definition.trim().ifBlank { existing.definition },
+                    pinyin = resolvedPinyin.ifBlank { existing.pinyin },
+                    pinyinPlain = PinyinUtils.stripTones(resolvedPinyin.ifBlank { existing.pinyin }),
+                    definition = resolvedDef.ifBlank { existing.definition },
                     hskLevel = if (hskLevel > 0) hskLevel else existing.hskLevel,
-                    contextSentence = contextSentence.ifBlank { existing.contextSentence },
+                    contextSentence = contextSentence.ifBlank { existing.contextSentence.ifBlank { resolvedExample?.chinese.orEmpty() } },
+                    examplePinyin = examplePinyin.ifBlank { existing.examplePinyin.ifBlank { resolvedExample?.pinyin.orEmpty() } },
+                    exampleTranslation = exampleTranslation.ifBlank { existing.exampleTranslation.ifBlank { resolvedExample?.english.orEmpty() } },
                     sourceArticleTitle = sourceArticleTitle.ifBlank { existing.sourceArticleTitle },
-                    personalNote = personalNote.ifBlank { existing.personalNote }
+                    personalNote = personalNote.ifBlank { existing.personalNote },
+                    deckId = if (deckId != DeckIds.SAVED) deckId else existing.deckId
                 )
             )
         } else {
             savedWordDao.upsert(
                 SavedWordEntity(
                     hanzi = cleanHanzi,
-                    pinyin = pinyin.trim(),
-                    pinyinPlain = PinyinUtils.stripTones(pinyin.trim()),
-                    definition = definition.trim().ifBlank { "Custom vocabulary entry" },
+                    pinyin = resolvedPinyin,
+                    pinyinPlain = PinyinUtils.stripTones(resolvedPinyin),
+                    definition = resolvedDef,
                     hskLevel = hskLevel.coerceIn(0, 6),
-                    contextSentence = contextSentence.trim(),
+                    contextSentence = contextSentence.trim().ifBlank { resolvedExample?.chinese.orEmpty() },
+                    examplePinyin = examplePinyin.trim().ifBlank { resolvedExample?.pinyin.orEmpty() },
+                    exampleTranslation = exampleTranslation.trim().ifBlank { resolvedExample?.english.orEmpty() },
                     sourceArticleTitle = sourceArticleTitle.trim(),
                     personalNote = personalNote.trim(),
+                    deckId = deckId,
                     status = WordStatus.LEARNING,
-                    repetitions = 0,
-                    intervalDays = 0,
-                    easeFactor = 2.5f,
+                    cardState = CardState.NEW,
                     nextReviewAt = now,
                     savedAt = now
                 )
@@ -362,8 +532,75 @@ class HanScrollRepository(
         }
     }
 
+    suspend fun updateCardFields(
+        hanzi: String,
+        pinyin: String,
+        definition: String,
+        exampleSentence: String,
+        examplePinyin: String,
+        exampleTranslation: String,
+        personalNote: String,
+        deckId: String
+    ) {
+        val existing = savedWordDao.getByHanzi(hanzi) ?: return
+        val cleanPinyin = pinyin.trim().ifBlank { existing.pinyin }
+        savedWordDao.upsert(
+            existing.copy(
+                pinyin = cleanPinyin,
+                pinyinPlain = PinyinUtils.stripTones(cleanPinyin),
+                definition = definition.trim().ifBlank { existing.definition },
+                contextSentence = exampleSentence.trim(),
+                examplePinyin = examplePinyin.trim(),
+                exampleTranslation = exampleTranslation.trim(),
+                personalNote = personalNote.trim(),
+                deckId = deckId
+            )
+        )
+    }
+
     suspend fun updateWordNote(hanzi: String, note: String) {
         savedWordDao.updateNote(hanzi, note.trim())
+    }
+
+    suspend fun setWordSuspended(hanzi: String, suspended: Boolean) {
+        savedWordDao.setSuspended(hanzi, suspended)
+    }
+
+    suspend fun buryWordForToday(hanzi: String) {
+        val cal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 4)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        savedWordDao.setBuriedUntil(hanzi, cal.timeInMillis)
+    }
+
+    suspend fun resetCardProgress(hanzi: String) {
+        val existing = savedWordDao.getByHanzi(hanzi) ?: return
+        savedWordDao.upsert(
+            existing.copy(
+                cardState = CardState.NEW,
+                fsrsStability = 0.0,
+                fsrsDifficulty = 0.0,
+                fsrsElapsedDays = 0,
+                fsrsScheduledDays = 0,
+                fsrsStep = 0,
+                repetitions = 0,
+                intervalDays = 0,
+                lapses = 0,
+                easeFactor = 2.5f,
+                status = WordStatus.LEARNING,
+                nextReviewAt = System.currentTimeMillis(),
+                lastReviewedAt = 0L,
+                buriedUntil = 0L
+            )
+        )
+    }
+
+    suspend fun moveWordToDeck(hanzi: String, deckId: String) {
+        savedWordDao.moveToDeck(hanzi, deckId)
     }
 
     suspend fun deleteWord(hanzi: String) {
@@ -371,73 +608,57 @@ class HanScrollRepository(
     }
 
     suspend fun gradeFlashcard(word: SavedWordEntity, grade: ReviewGrade) {
+        gradeFlashcardFsrs(word, grade.toFsrs(), desiredRetention = 0.90)
+    }
+
+    suspend fun gradeFlashcardFsrs(
+        word: SavedWordEntity,
+        rating: FsrsRating,
+        desiredRetention: Double = 0.90
+    ): ReviewUndoSnapshot {
         val now = System.currentTimeMillis()
-        val dayMs = 1000L * 60 * 60 * 24
-
-        var reps = word.repetitions
-        var interval = word.intervalDays
-        var ease = word.easeFactor
-
-        val nextReviewAt: Long
-        val newStatus: String
-
-        when (grade) {
-            ReviewGrade.AGAIN -> {
-                reps = 0
-                interval = 0
-                ease = (ease - 0.2f).coerceAtLeast(1.3f)
-                nextReviewAt = now + 1000L * 60 * 2 // 2 minutes
-                newStatus = WordStatus.LEARNING
-            }
-            ReviewGrade.HARD -> {
-                interval = if (reps == 0) 1 else (interval * 1.2f).roundToInt().coerceAtLeast(1)
-                reps += 1
-                ease = (ease - 0.15f).coerceAtLeast(1.3f)
-                nextReviewAt = now + interval * dayMs
-                newStatus = WordStatus.REVIEWING
-            }
-            ReviewGrade.GOOD -> {
-                interval = when (reps) {
-                    0 -> 1
-                    1 -> 4
-                    else -> (interval * ease).roundToInt().coerceAtLeast(interval + 1)
-                }
-                reps += 1
-                nextReviewAt = now + interval * dayMs
-                newStatus = if (interval >= 10) WordStatus.MASTERED else WordStatus.REVIEWING
-            }
-            ReviewGrade.EASY -> {
-                interval = when (reps) {
-                    0 -> 4
-                    1 -> 8
-                    else -> (interval * ease * 1.3f).roundToInt().coerceAtLeast(interval + 3)
-                }
-                reps += 1
-                ease = (ease + 0.15f).coerceAtMost(3.2f)
-                nextReviewAt = now + interval * dayMs
-                newStatus = if (interval >= 7) WordStatus.MASTERED else WordStatus.REVIEWING
-            }
-        }
-
-        savedWordDao.upsert(
-            word.copy(
-                repetitions = reps,
-                intervalDays = interval,
-                easeFactor = ease,
-                status = newStatus,
-                nextReviewAt = nextReviewAt,
-                lastReviewedAt = now
+        val schedule = FsrsScheduler.schedule(word, rating, desiredRetention, now)
+        val updated = FsrsScheduler.applySchedule(word, schedule, now)
+        savedWordDao.upsert(updated)
+        val logId = reviewLogDao.insert(
+            ReviewLogEntity(
+                hanzi = word.hanzi,
+                deckId = word.deckId,
+                rating = rating.value,
+                previousState = word.cardState,
+                newState = schedule.newState,
+                elapsedDays = schedule.elapsedDays,
+                scheduledDays = schedule.scheduledDays,
+                stabilityAfter = schedule.stability,
+                difficultyAfter = schedule.difficulty,
+                reviewedAt = now
             )
         )
         incrementTodayStats(reviewsCompleted = 1)
+        return ReviewUndoSnapshot(previousCard = word, reviewLogId = logId)
+    }
+
+    suspend fun undoReview(snapshot: ReviewUndoSnapshot) {
+        savedWordDao.upsert(snapshot.previousCard)
+        reviewLogDao.deleteById(snapshot.reviewLogId)
     }
 
     fun formatWordsForExport(words: List<SavedWordEntity>): String {
         if (words.isEmpty()) return "No saved words yet in HanScroll."
-        val header = "HanScroll Vocabulary Export\nHanzi\tPinyin\tHSK\tDefinition\tNote\n"
+        val header = "#separator:tab\n#html:false\n#columns:Hanzi\tPinyin\tMeaning\tExample\tExamplePinyin\tExampleEnglish\tHSK\tDeck\tNote\n"
         val rows = words.joinToString("\n") { w ->
-            val hsk = if (w.hskLevel > 0) "HSK ${w.hskLevel}" else "-"
-            "${w.hanzi}\t${w.pinyin}\t$hsk\t${w.definition}\t${w.personalNote.replace("\n", " ")}"
+            val hsk = if (w.hskLevel > 0) "HSK_${w.hskLevel}" else ""
+            listOf(
+                w.hanzi,
+                w.pinyin,
+                w.definition,
+                w.contextSentence,
+                w.examplePinyin,
+                w.exampleTranslation,
+                hsk,
+                w.deckId,
+                w.personalNote
+            ).joinToString("\t") { it.replace("\t", " ").replace("\n", " ") }
         }
         return header + rows
     }

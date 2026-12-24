@@ -55,6 +55,18 @@ object ChineseDictionary {
         entryMap.values.toList()
     }
 
+    private val entriesByHskCache: Map<Int, List<DictionaryEntry>> by lazy {
+        (1..6).associateWith { level ->
+            allEntries
+                .filter { it.hskLevel == level }
+                .sortedWith(compareBy({ it.hanzi.length }, { it.pinyinPlain }))
+        }
+    }
+
+    fun entriesByHsk(level: Int): List<DictionaryEntry> = entriesByHskCache[level].orEmpty()
+
+    fun hskCounts(): Map<Int, Int> = entriesByHskCache.mapValues { it.value.size }
+
     fun hasEntry(hanzi: String): Boolean = entryMap.containsKey(hanzi)
 
     fun detectCharacterNames(fullText: String): Set<String> {

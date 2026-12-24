@@ -5,12 +5,19 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.ChineseTtsManager
 import com.example.data.dictionary.ChineseDictionary
 import com.example.data.dictionary.DictionaryEntry
+import com.example.data.dictionary.ExampleSentence
+import com.example.data.dictionary.ExampleSentenceProvider
+import com.example.data.local.DeckIds
+import com.example.data.local.FlashcardDeckEntity
 import com.example.data.local.SavedWordEntity
+import com.example.data.remote.SentenceTranslator
 import com.example.data.repository.HanScrollRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -19,28 +26,68 @@ data class DictionaryUiState(
     val selectedHsk: Int? = null,
     val results: List<DictionaryEntry> = emptyList(),
     val savedHanziSet: Set<String> = emptySet(),
-    val totalLexiconSize: Int = 0
+    val decks: List<FlashcardDeckEntity> = emptyList(),
+    val totalLexiconSize: Int = 0,
+    val selectedEntry: DictionaryEntry? = null,
+    val selectedExamples: List<ExampleSentence> = emptyList(),
+    val selectedBreakdown: String = "",
+    val translatingSentence: String? = null,
+    val translatedSentences: Map<String, String> = emptyMap(),
+    val feedbackBanner: String? = null
+)
+
+private data class DictSelectionState(
+    val entry: DictionaryEntry? = null,
+    val examples: List<ExampleSentence> = emptyList(),
+    val breakdown: String = "",
+    val translating: String? = null,
+    val translations: Map<String, String> = emptyMap(),
+    val feedback: String? = null
 )
 
 class DictionaryViewModel(
     private val repository: HanScrollRepository,
-    private val ttsManager: ChineseTtsManager
+    private val ttsManager: ChineseTtsManager,
+    private val sentenceTranslator: SentenceTranslator
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
     private val _selectedHsk = MutableStateFlow<Int?>(null)
+    private val _selection = MutableStateFlow(DictSelectionState())
+    private var cachedLibraryBodies: List<String> = emptyList()
+
+    private val searchResultsFlow = combine(_query, _selectedHsk) { query, hsk ->
+        Triple(query, hsk, ChineseDictionary.search(query, hsk))
+    }.flowOn(Dispatchers.Default)
 
     val uiState: StateFlow<DictionaryUiState> = combine(
-        _query,
-        _selectedHsk,
-        repository.savedWords
-    ) { query, hsk, saved ->
+        searchResultsFlow,
+        repository.savedWords,
+        repository.decks,
+        _selection
+    ) { (query, hsk, results), saved, decks, sel ->
+        val effectiveDecks = decks.ifEmpty {
+            listOf(
+                FlashcardDeckEntity(
+                    id = DeckIds.SAVED,
+                    name = "Reading & Saved",
+                    description = "Saved vocabulary"
+                )
+            )
+        }
         DictionaryUiState(
             query = query,
             selectedHsk = hsk,
-            results = ChineseDictionary.search(query, hsk),
+            results = results,
             savedHanziSet = saved.map(SavedWordEntity::hanzi).toSet(),
-            totalLexiconSize = ChineseDictionary.allEntries.size
+            decks = effectiveDecks,
+            totalLexiconSize = ChineseDictionary.allEntries.size,
+            selectedEntry = sel.entry,
+            selectedExamples = sel.examples,
+            selectedBreakdown = sel.breakdown,
+            translatingSentence = sel.translating,
+            translatedSentences = sel.translations,
+            feedbackBanner = sel.feedback
         )
     }.stateIn(
         scope = viewModelScope,
@@ -59,20 +106,96 @@ class DictionaryViewModel(
         _selectedHsk.value = if (_selectedHsk.value == level) null else level
     }
 
-    fun speak(hanzi: String) {
-        ttsManager.speakWord(hanzi)
+    fun speak(text: String) {
+        ttsManager.speakWord(text)
+    }
+
+    fun openEntryDetail(entry: DictionaryEntry) {
+        viewModelScope.launch {
+            if (cachedLibraryBodies.isEmpty()) {
+                cachedLibraryBodies = repository.getRecentArticleBodies()
+            }
+            val examples = ExampleSentenceProvider.examplesFor(entry, cachedLibraryBodies, maxResults = 3)
+            val breakdown = ChineseDictionary.characterBreakdown(entry.hanzi)
+            _selection.value = _selection.value.copy(
+                entry = entry,
+                examples = examples,
+                breakdown = breakdown,
+                translating = null
+            )
+        }
+    }
+
+    fun closeEntryDetail() {
+        _selection.value = _selection.value.copy(entry = null)
+    }
+
+    fun dismissFeedback() {
+        _selection.value = _selection.value.copy(feedback = null)
     }
 
     fun toggleSave(entry: DictionaryEntry) {
         viewModelScope.launch {
             if (uiState.value.savedHanziSet.contains(entry.hanzi)) {
                 repository.deleteWord(entry.hanzi)
+                _selection.value = _selection.value.copy(feedback = "Removed \"${entry.hanzi}\" from flashcards.")
             } else {
+                val ex = ExampleSentenceProvider.primaryExampleFor(
+                    entry.hanzi, entry.pinyin, entry.definition, entry.hskLevel, cachedLibraryBodies
+                )
                 repository.saveWord(
                     hanzi = entry.hanzi,
                     pinyin = entry.pinyin,
                     definition = entry.definition,
-                    hskLevel = entry.hskLevel
+                    hskLevel = entry.hskLevel,
+                    contextSentence = ex.chinese,
+                    examplePinyin = ex.pinyin,
+                    exampleTranslation = ex.english,
+                    deckId = DeckIds.SAVED
+                )
+                _selection.value = _selection.value.copy(feedback = "Added \"${entry.hanzi}\" to Reading & Saved.")
+            }
+        }
+    }
+
+    fun addEntryToDeck(entry: DictionaryEntry, deckId: String, example: ExampleSentence?) {
+        viewModelScope.launch {
+            val chosen = example ?: ExampleSentenceProvider.primaryExampleFor(
+                entry.hanzi, entry.pinyin, entry.definition, entry.hskLevel, cachedLibraryBodies
+            )
+            val enText = chosen.english.ifBlank {
+                _selection.value.translations[chosen.chinese].orEmpty()
+            }
+            repository.saveWord(
+                hanzi = entry.hanzi,
+                pinyin = entry.pinyin,
+                definition = entry.definition,
+                hskLevel = entry.hskLevel,
+                contextSentence = chosen.chinese,
+                examplePinyin = chosen.pinyin,
+                exampleTranslation = enText,
+                deckId = deckId
+            )
+            val deckName = uiState.value.decks.firstOrNull { it.id == deckId }?.name ?: "deck"
+            _selection.value = _selection.value.copy(feedback = "Saved \"${entry.hanzi}\" to $deckName.")
+        }
+    }
+
+    fun translateExample(sentence: String) {
+        val current = _selection.value
+        if (current.translations.containsKey(sentence) || current.translating == sentence) return
+        _selection.value = current.copy(translating = sentence)
+        viewModelScope.launch {
+            val res = sentenceTranslator.translateToEnglish(sentence)
+            res.onSuccess { translated ->
+                _selection.value = _selection.value.copy(
+                    translating = null,
+                    translations = _selection.value.translations + (sentence to translated)
+                )
+            }.onFailure { err ->
+                _selection.value = _selection.value.copy(
+                    translating = null,
+                    feedback = err.localizedMessage ?: "Offline — unable to translate sentence."
                 )
             }
         }

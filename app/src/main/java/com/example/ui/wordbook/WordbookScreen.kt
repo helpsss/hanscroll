@@ -1,6 +1,9 @@
 package com.example.ui.wordbook
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,10 +23,11 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PauseCircleOutline
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -37,10 +41,8 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,24 +52,36 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.CardState
+import com.example.data.local.DeckIds
 import com.example.data.local.SavedWordEntity
-import com.example.data.local.WordStatus
+import com.example.data.srs.FsrsScheduler
 import com.example.ui.components.HskBadge
 import com.example.ui.components.ToneColoredPinyinText
+import com.example.ui.theme.Hsk1Color
+import com.example.ui.theme.Hsk3Color
+import com.example.ui.theme.Hsk6Color
 
 @Composable
 fun WordbookScreen(
     viewModel: WordbookViewModel,
+    onOpenDictionary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
+
     var showAddDialog by remember { mutableStateOf(false) }
+    var showCreateDeckDialog by remember { mutableStateOf(false) }
+    var optionsDeckId by remember { mutableStateOf<String?>(null) }
+    var editingCard by remember { mutableStateOf<SavedWordEntity?>(null) }
+    var statsCard by remember { mutableStateOf<SavedWordEntity?>(null) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -95,8 +109,8 @@ fun WordbookScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 760.dp)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -105,12 +119,12 @@ fun WordbookScreen(
                 ) {
                     Column {
                         Text(
-                            text = stringResource(R.string.wordbook_title),
+                            text = "Flashcards",
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "${uiState.allWords.size} saved · ${uiState.dueWords.size} due for review",
+                            text = "${uiState.allWords.size} cards · ${uiState.studyQueue.size} queued · FSRS-5",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -119,18 +133,51 @@ fun WordbookScreen(
                         onClick = {
                             val exportIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "HanScroll Vocabulary Export")
+                                putExtra(Intent.EXTRA_SUBJECT, "HanScroll Anki Export")
                                 putExtra(Intent.EXTRA_TEXT, viewModel.exportText())
                             }
-                            context.startActivity(Intent.createChooser(exportIntent, "Export wordbook"))
+                            context.startActivity(Intent.createChooser(exportIntent, "Export Anki TSV"))
                         },
                         modifier = Modifier.testTag("export_wordbook_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Share,
-                            contentDescription = "Export saved vocabulary",
+                            contentDescription = "Export flashcards to Anki TSV",
                             tint = MaterialTheme.colorScheme.onBackground
                         )
+                    }
+                }
+
+                AnimatedVisibility(visible = uiState.statusBanner != null) {
+                    uiState.statusBanner?.let { banner ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = banner,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = viewModel::dismissBanner) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Dismiss message",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -142,104 +189,170 @@ fun WordbookScreen(
                             shape = SegmentedButtonDefaults.itemShape(index = idx, count = WordbookTab.entries.size),
                             modifier = Modifier.testTag("wordbook_tab_${tab.name.lowercase()}")
                         ) {
-                            val label = if (tab == WordbookTab.REVIEW && uiState.dueWords.isNotEmpty()) {
-                                "${tab.label} (${uiState.dueWords.size})"
+                            val label = if (tab == WordbookTab.REVIEW && uiState.studyQueue.isNotEmpty()) {
+                                "${tab.label} (${uiState.studyQueue.size})"
                             } else {
                                 tab.label
                             }
-                            Text(label)
+                            Text(label, maxLines = 1)
                         }
                     }
                 }
             }
 
-            if (uiState.activeTab == WordbookTab.REVIEW) {
-                FlashcardReviewView(
-                    dueWords = uiState.dueWords,
-                    reviewedThisSession = uiState.reviewedThisSession,
-                    onSpeak = viewModel::speak,
-                    onGrade = viewModel::gradeWord,
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    LazyColumn(
+            when (uiState.activeTab) {
+                WordbookTab.DECKS -> {
+                    WordbookDecksView(
+                        uiState = uiState,
+                        onStudyDeck = viewModel::studyDeck,
+                        onAddHskDeck = viewModel::addHskDeck,
+                        onRemoveHskDeck = { level -> viewModel.removeHskDeck(level, deleteAllCards = false) },
+                        onDeleteCustomDeck = viewModel::deleteCustomDeck,
+                        onCreateDeckClick = { showCreateDeckDialog = true },
+                        onOpenDeckOptions = { deckId -> optionsDeckId = deckId ?: DeckIds.ALL },
+                        onOpenDictionary = onOpenDictionary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                WordbookTab.REVIEW -> {
+                    FlashcardReviewView(
+                        deckName = uiState.activeDeckName,
+                        dueWords = uiState.studyQueue,
+                        queueNewCount = uiState.queueNewCount,
+                        queueLearnCount = uiState.queueLearnCount,
+                        queueReviewCount = uiState.queueReviewCount,
+                        nextLearningWaitMinutes = uiState.nextLearningWaitMinutes,
+                        previews = uiState.currentCardPreviews,
+                        reviewedThisSession = uiState.reviewedThisSession,
+                        canUndo = uiState.canUndo,
+                        studyMode = uiState.settings.flashcardStudyMode,
+                        autoPlayAudio = uiState.settings.flashcardAutoPlayAudio,
+                        showExampleOnFront = uiState.settings.flashcardShowExampleOnFront,
+                        onSpeak = viewModel::speak,
+                        onGrade = viewModel::gradeCardFsrs,
+                        onUndo = viewModel::undoLastReview,
+                        onChangeStudyMode = viewModel::updateStudyMode,
+                        onOpenOptions = { optionsDeckId = uiState.activeDeckId },
+                        onEditCard = { editingCard = it },
+                        onInspectStats = { statsCard = it },
+                        onBuryCard = { viewModel.buryCard(it.hanzi) },
+                        onSuspendCard = viewModel::toggleSuspendCard,
+                        onResetCard = { viewModel.resetCard(it.hanzi) },
+                        onDeleteCard = { viewModel.deleteWord(it.hanzi) },
+                        onBackToDecks = { viewModel.selectTab(WordbookTab.DECKS) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                WordbookTab.LIST -> {
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 760.dp),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.TopCenter
                     ) {
-                        item(key = "word_search") {
-                            OutlinedTextField(
-                                value = uiState.searchQuery,
-                                onValueChange = viewModel::updateSearchQuery,
-                                placeholder = { Text("Search saved words…") },
-                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                trailingIcon = {
-                                    if (uiState.searchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 760.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            item(key = "word_search") {
+                                OutlinedTextField(
+                                    value = uiState.searchQuery,
+                                    onValueChange = viewModel::updateSearchQuery,
+                                    placeholder = { Text("Search cards, pinyin, examples…") },
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                    trailingIcon = {
+                                        if (uiState.searchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
+                                            }
                                         }
-                                    }
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        item(key = "word_filters") {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(WordFilter.entries, key = { it.name }) { filter ->
-                                    FilterChip(
-                                        selected = uiState.filter == filter,
-                                        onClick = { viewModel.selectFilter(filter) },
-                                        label = { Text(filter.label) },
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        if (uiState.filteredWords.isEmpty()) {
-                            item(key = "empty_words") {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(28.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text("No saved words here yet", style = MaterialTheme.typography.titleMedium)
-                                        Text(
-                                            text = "Tap any Chinese word while reading to save it for flashcard review.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            item(key = "word_filters") {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(WordFilter.entries, key = { it.name }) { filter ->
+                                        FilterChip(
+                                            selected = uiState.filter == filter,
+                                            onClick = { viewModel.selectFilter(filter) },
+                                            label = { Text(filter.label) },
+                                            shape = RoundedCornerShape(12.dp)
                                         )
                                     }
                                 }
                             }
-                        } else {
-                            items(uiState.filteredWords, key = { it.hanzi }) { word ->
-                                SavedWordCard(
-                                    word = word,
-                                    isDark = isDark,
-                                    onSpeak = { viewModel.speak(word.hanzi) },
-                                    onDelete = { viewModel.deleteWord(word.hanzi) }
-                                )
+
+                            if (uiState.decks.size > 1) {
+                                item(key = "deck_filters") {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        item {
+                                            FilterChip(
+                                                selected = uiState.browseDeckId == DeckIds.ALL,
+                                                onClick = { viewModel.selectBrowseDeck(DeckIds.ALL) },
+                                                label = { Text("All decks") },
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                        }
+                                        items(uiState.decks, key = { "b_${it.deck.id}" }) { ds ->
+                                            FilterChip(
+                                                selected = uiState.browseDeckId == ds.deck.id,
+                                                onClick = { viewModel.selectBrowseDeck(ds.deck.id) },
+                                                label = { Text(ds.deck.name) },
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (uiState.filteredWords.isEmpty()) {
+                                item(key = "empty_words") {
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(28.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text("No matching flashcards", style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                text = "Add an HSK deck from the Decks tab, tap words while reading, or search the dictionary.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                items(uiState.filteredWords, key = { it.hanzi }) { word ->
+                                    SavedWordCard(
+                                        word = word,
+                                        isDark = isDark,
+                                        onTap = { statsCard = word },
+                                        onEdit = { editingCard = word },
+                                        onToggleSuspend = { viewModel.toggleSuspendCard(word) },
+                                        onSpeak = { viewModel.speak(word.hanzi) },
+                                        onDelete = { viewModel.deleteWord(word.hanzi) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -250,11 +363,64 @@ fun WordbookScreen(
 
     if (showAddDialog) {
         AddCustomWordDialog(
+            decks = uiState.decks.map { it.deck },
             onDismiss = { showAddDialog = false },
-            onAdd = { hanzi, pinyin, def, hsk, note ->
-                viewModel.addCustomWord(hanzi, pinyin, def, hsk, note)
+            onAdd = { hanzi, pinyin, def, hsk, example, exampleEn, note, deckId ->
+                viewModel.addCustomWord(hanzi, pinyin, def, hsk, example, exampleEn, note, deckId)
                 showAddDialog = false
             }
+        )
+    }
+
+    if (showCreateDeckDialog) {
+        CreateDeckDialog(
+            onDismiss = { showCreateDeckDialog = false },
+            onCreate = { name, desc ->
+                viewModel.createCustomDeck(name, desc)
+                showCreateDeckDialog = false
+            }
+        )
+    }
+
+    optionsDeckId?.let { targetDeckId ->
+        val deckObj = uiState.decks.firstOrNull { it.deck.id == targetDeckId }?.deck
+        DeckOptionsDialog(
+            activeDeckId = targetDeckId,
+            activeDeckName = deckObj?.name ?: "All Decks",
+            settings = uiState.settings,
+            currentDeck = deckObj,
+            onDismiss = { optionsDeckId = null },
+            onSave = { newPerDay, maxReviews, retention, autoAudio, exampleFront, studyMode ->
+                viewModel.updateDeckAndFsrsOptions(
+                    deckId = targetDeckId,
+                    newPerDay = newPerDay,
+                    maxReviews = maxReviews,
+                    desiredRetention = retention,
+                    autoPlayAudio = autoAudio,
+                    showExampleOnFront = exampleFront,
+                    studyMode = studyMode
+                )
+                optionsDeckId = null
+            }
+        )
+    }
+
+    editingCard?.let { card ->
+        CardEditorDialog(
+            card = card,
+            decks = uiState.decks.map { it.deck },
+            onDismiss = { editingCard = null },
+            onSave = { pinyin, def, ex, exPy, exEn, note, deckId ->
+                viewModel.updateCard(card.hanzi, pinyin, def, ex, exPy, exEn, note, deckId)
+                editingCard = null
+            }
+        )
+    }
+
+    statsCard?.let { card ->
+        CardStatsDialog(
+            card = card,
+            onDismiss = { statsCard = null }
         )
     }
 }
@@ -263,123 +429,146 @@ fun WordbookScreen(
 private fun SavedWordCard(
     word: SavedWordEntity,
     isDark: Boolean,
+    onTap: () -> Unit,
+    onEdit: () -> Unit,
+    onToggleSuspend: () -> Unit,
     onSpeak: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onTap),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = if (word.suspended) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        },
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = word.hanzi,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    ToneColoredPinyinText(
-                        pinyin = word.pinyin,
-                        style = MaterialTheme.typography.titleSmall,
-                        useToneColors = true,
-                        isDark = isDark,
-                        fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                    if (word.hskLevel in 1..6) {
-                        HskBadge(level = word.hskLevel, compact = true)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = word.hanzi,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        ToneColoredPinyinText(
+                            pinyin = word.pinyin,
+                            style = MaterialTheme.typography.titleSmall,
+                            useToneColors = true,
+                            isDark = isDark,
+                            fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        if (word.hskLevel in 1..6) {
+                            HskBadge(level = word.hskLevel, compact = true)
+                        }
                     }
-                }
-                Text(
-                    text = word.definition,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                val statusText = when (word.status) {
-                    WordStatus.MASTERED -> "Mastered · ${word.intervalDays}d interval"
-                    WordStatus.REVIEWING -> "Reviewing · ${word.intervalDays}d interval"
-                    else -> "Learning"
-                }
-                Text(
-                    text = if (word.sourceArticleTitle.isNotBlank()) "$statusText · ${word.sourceArticleTitle}" else statusText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (word.status == WordStatus.MASTERED) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                )
-                if (word.personalNote.isNotBlank()) {
                     Text(
-                        text = "Note: ${word.personalNote}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
+                        text = word.definition,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(onClick = onSpeak) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = stringResource(R.string.cd_speak_word),
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = "Edit card",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onToggleSuspend) {
+                    Icon(
+                        imageVector = if (word.suspended) Icons.Filled.PlayCircleOutline else Icons.Filled.PauseCircleOutline,
+                        contentDescription = if (word.suspended) "Unsuspend card" else "Suspend card",
+                        tint = if (word.suspended) Hsk1Color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = stringResource(R.string.cd_delete_item),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
-            IconButton(onClick = onSpeak) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = stringResource(R.string.cd_speak_word),
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(20.dp)
+
+            if (word.contextSentence.isNotBlank()) {
+                Text(
+                    text = word.contextSentence,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Filled.DeleteOutline,
-                    contentDescription = stringResource(R.string.cd_delete_item),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(20.dp)
-                )
+
+            val statusLabel = when {
+                word.suspended -> "Suspended"
+                word.cardState == CardState.NEW && word.repetitions == 0 -> "New"
+                word.cardState == CardState.LEARNING || word.cardState == CardState.RELEARNING -> "Learning"
+                word.intervalDays >= 21 -> "Mature · ${FsrsScheduler.formatDays(word.intervalDays)}"
+                else -> "Review · ${FsrsScheduler.formatDays(word.intervalDays)}"
+            }
+            val statusColor = when {
+                word.suspended -> MaterialTheme.colorScheme.onSurfaceVariant
+                word.cardState == CardState.NEW && word.repetitions == 0 -> Hsk3Color
+                word.cardState == CardState.LEARNING || word.cardState == CardState.RELEARNING -> Hsk6Color
+                else -> Hsk1Color
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(statusLabel, style = MaterialTheme.typography.labelSmall, color = statusColor)
+                if (word.fsrsStability > 0.0) {
+                    Text(
+                        "S ${String.format("%.1f", word.fsrsStability)}d · D ${String.format("%.1f", word.fsrsDifficulty)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    )
+                }
+                if (word.lapses > 0) {
+                    Text(
+                        "${word.lapses} lapse${if (word.lapses == 1) "" else "s"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Hsk6Color.copy(alpha = 0.85f)
+                    )
+                }
             }
         }
     }
-}
-
-@Composable
-private fun AddCustomWordDialog(
-    onDismiss: () -> Unit,
-    onAdd: (hanzi: String, pinyin: String, definition: String, hskLevel: Int, note: String) -> Unit
-) {
-    var hanzi by remember { mutableStateOf("") }
-    var pinyin by remember { mutableStateOf("") }
-    var definition by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var hsk by remember { mutableIntStateOf(3) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Add Vocabulary Word") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = hanzi, onValueChange = { hanzi = it }, label = { Text("Hanzi") }, singleLine = true)
-                OutlinedTextField(value = pinyin, onValueChange = { pinyin = it }, label = { Text("Pinyin") }, singleLine = true)
-                OutlinedTextField(value = definition, onValueChange = { definition = it }, label = { Text("English meaning") })
-                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note (optional)") })
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onAdd(hanzi, pinyin, definition, hsk, note) },
-                enabled = hanzi.isNotBlank() && definition.isNotBlank()
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
 }

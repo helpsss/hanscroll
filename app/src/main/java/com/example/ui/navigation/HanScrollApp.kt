@@ -256,7 +256,13 @@ fun HanScrollApp(container: AppContainer) {
                     composable(HanScrollRoutes.DICTIONARY) {
                         val vm: DictionaryViewModel = viewModel(
                             factory = viewModelFactory {
-                                initializer { DictionaryViewModel(container.repository, container.ttsManager) }
+                                initializer {
+                                    DictionaryViewModel(
+                                        container.repository,
+                                        container.ttsManager,
+                                        container.sentenceTranslator
+                                    )
+                                }
                             }
                         )
                         DictionaryScreen(viewModel = vm)
@@ -265,10 +271,19 @@ fun HanScrollApp(container: AppContainer) {
                     composable(HanScrollRoutes.WORDBOOK) {
                         val vm: WordbookViewModel = viewModel(
                             factory = viewModelFactory {
-                                initializer { WordbookViewModel(container.repository, container.ttsManager) }
+                                initializer {
+                                    WordbookViewModel(
+                                        container.repository,
+                                        container.preferences,
+                                        container.ttsManager
+                                    )
+                                }
                             }
                         )
-                        WordbookScreen(viewModel = vm)
+                        WordbookScreen(
+                            viewModel = vm,
+                            onOpenDictionary = { navigateTab(HanScrollRoutes.DICTIONARY) }
+                        )
                     }
 
                     composable(HanScrollRoutes.SETTINGS) {

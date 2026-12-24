@@ -21,6 +21,9 @@ interface ArticleDao {
     @Query("SELECT * FROM articles WHERE sourceUrl = :url LIMIT 1")
     suspend fun getBySourceUrl(url: String): ArticleEntity?
 
+    @Query("SELECT body FROM articles ORDER BY lastReadAt DESC LIMIT 20")
+    suspend fun getRecentBodies(): List<String>
+
     @Query("SELECT COUNT(*) FROM articles")
     suspend fun count(): Int
 
@@ -110,6 +113,27 @@ interface SeriesChapterDao {
 }
 
 @Dao
+interface FlashcardDeckDao {
+    @Query("SELECT * FROM flashcard_decks ORDER BY sortOrder ASC, createdAt ASC")
+    fun observeAll(): Flow<List<FlashcardDeckEntity>>
+
+    @Query("SELECT * FROM flashcard_decks WHERE id = :id")
+    suspend fun getById(id: String): FlashcardDeckEntity?
+
+    @Query("SELECT COUNT(*) FROM flashcard_decks")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(deck: FlashcardDeckEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnoreAll(decks: List<FlashcardDeckEntity>)
+
+    @Query("DELETE FROM flashcard_decks WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
 interface SavedWordDao {
     @Query("SELECT * FROM saved_words ORDER BY savedAt DESC")
     fun observeAll(): Flow<List<SavedWordEntity>>
@@ -132,8 +156,35 @@ interface SavedWordDao {
     @Query("UPDATE saved_words SET personalNote = :note WHERE hanzi = :hanzi")
     suspend fun updateNote(hanzi: String, note: String)
 
+    @Query("UPDATE saved_words SET suspended = :suspended WHERE hanzi = :hanzi")
+    suspend fun setSuspended(hanzi: String, suspended: Boolean)
+
+    @Query("UPDATE saved_words SET buriedUntil = :buriedUntil WHERE hanzi = :hanzi")
+    suspend fun setBuriedUntil(hanzi: String, buriedUntil: Long)
+
+    @Query("UPDATE saved_words SET deckId = :deckId WHERE hanzi = :hanzi")
+    suspend fun moveToDeck(hanzi: String, deckId: String)
+
     @Query("DELETE FROM saved_words WHERE hanzi = :hanzi")
     suspend fun deleteByHanzi(hanzi: String)
+
+    @Query("DELETE FROM saved_words WHERE deckId = :deckId AND cardState = 0 AND repetitions = 0")
+    suspend fun deleteUnreviewedInDeck(deckId: String)
+
+    @Query("DELETE FROM saved_words WHERE deckId = :deckId")
+    suspend fun deleteAllInDeck(deckId: String)
+}
+
+@Dao
+interface ReviewLogDao {
+    @Query("SELECT * FROM review_logs WHERE reviewedAt >= :since ORDER BY reviewedAt DESC")
+    fun observeSince(since: Long): Flow<List<ReviewLogEntity>>
+
+    @Insert
+    suspend fun insert(log: ReviewLogEntity): Long
+
+    @Query("DELETE FROM review_logs WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
 
 @Dao

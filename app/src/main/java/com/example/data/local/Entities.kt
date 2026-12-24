@@ -58,6 +58,33 @@ data class SeriesChapterEntity(
     val isVipLocked: Boolean = false
 )
 
+object DeckIds {
+    const val SAVED = "saved"
+    const val ALL = "all"
+    fun hsk(level: Int) = "hsk_$level"
+}
+
+object CardState {
+    const val NEW = 0
+    const val LEARNING = 1
+    const val REVIEW = 2
+    const val RELEARNING = 3
+}
+
+@Entity(tableName = "flashcard_decks")
+data class FlashcardDeckEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String = "",
+    val hskLevel: Int = 0,
+    val newCardsPerDay: Int = 20,
+    val maxReviewsPerDay: Int = 100,
+    val desiredRetention: Float = 0.90f,
+    val isInstalled: Boolean = true,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "saved_words")
 data class SavedWordEntity(
     @PrimaryKey val hanzi: String,
@@ -66,15 +93,42 @@ data class SavedWordEntity(
     val definition: String,
     val hskLevel: Int = 0,
     val contextSentence: String = "",
+    val examplePinyin: String = "",
+    val exampleTranslation: String = "",
     val personalNote: String = "",
     val sourceArticleTitle: String = "",
+    val deckId: String = DeckIds.SAVED,
     val status: String = WordStatus.LEARNING,
+    val cardState: Int = CardState.NEW,
+    val fsrsStability: Double = 0.0,
+    val fsrsDifficulty: Double = 0.0,
+    val fsrsElapsedDays: Int = 0,
+    val fsrsScheduledDays: Int = 0,
+    val fsrsStep: Int = 0,
+    val lapses: Int = 0,
+    val suspended: Boolean = false,
+    val buriedUntil: Long = 0L,
     val repetitions: Int = 0,
     val intervalDays: Int = 0,
     val easeFactor: Float = 2.5f,
     val nextReviewAt: Long = System.currentTimeMillis(),
     val savedAt: Long = System.currentTimeMillis(),
     val lastReviewedAt: Long = 0L
+)
+
+@Entity(tableName = "review_logs")
+data class ReviewLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val hanzi: String,
+    val deckId: String,
+    val rating: Int,
+    val previousState: Int,
+    val newState: Int,
+    val elapsedDays: Int,
+    val scheduledDays: Int,
+    val stabilityAfter: Double,
+    val difficultyAfter: Double,
+    val reviewedAt: Long = System.currentTimeMillis()
 )
 
 object WordStatus {
