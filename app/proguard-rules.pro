@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# HanLP Chinese word segmentation and HMM named-entity recognition
+-keep class com.hankcs.hanlp.** { *; }
+-dontwarn com.hankcs.hanlp.**

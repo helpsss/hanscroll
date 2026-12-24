@@ -56,7 +56,7 @@ class DictionaryViewModel(
     private val _selection = MutableStateFlow(DictSelectionState())
     private var cachedLibraryBodies: List<String> = emptyList()
 
-    private val searchResultsFlow = combine(_query, _selectedHsk) { query, hsk ->
+    private val searchResultsFlow = combine(_query, _selectedHsk, ChineseDictionary.readyVersion) { query, hsk, _ ->
         Triple(query, hsk, ChineseDictionary.search(query, hsk))
     }.flowOn(Dispatchers.Default)
 
@@ -81,7 +81,7 @@ class DictionaryViewModel(
             results = results,
             savedHanziSet = saved.map(SavedWordEntity::hanzi).toSet(),
             decks = effectiveDecks,
-            totalLexiconSize = ChineseDictionary.allEntries.size,
+            totalLexiconSize = ChineseDictionary.totalEntryCount,
             selectedEntry = sel.entry,
             selectedExamples = sel.examples,
             selectedBreakdown = sel.breakdown,
@@ -94,7 +94,7 @@ class DictionaryViewModel(
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = DictionaryUiState(
             results = ChineseDictionary.search("", null),
-            totalLexiconSize = ChineseDictionary.allEntries.size
+            totalLexiconSize = ChineseDictionary.totalEntryCount
         )
     )
 

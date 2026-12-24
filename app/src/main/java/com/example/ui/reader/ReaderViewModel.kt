@@ -121,8 +121,9 @@ class ReaderViewModel(
     // Heavy segmentation & name detection runs ONCE on Dispatchers.Default, completely off the UI thread.
     private val segmentedChapterFlow = combine(
         articleTextFlow,
-        repository.savedWords
-    ) { article, savedWords ->
+        repository.savedWords,
+        ChineseDictionary.readyVersion
+    ) { article, savedWords, _ ->
         val savedMap = savedWords.associateBy { it.hanzi }
         if (article == null) {
             SegmentedChapterData(savedWordsMap = savedMap)

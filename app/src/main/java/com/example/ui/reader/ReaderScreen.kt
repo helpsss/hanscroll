@@ -220,6 +220,14 @@ fun ReaderScreen(
         }.toPx()
     }
 
+    val onBlankTap: () -> Unit = {
+        if (uiState.selectedWord != null || uiState.selectedSentence != null) {
+            viewModel.dismissAllPopups()
+        } else {
+            showChrome = !showChrome
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -228,14 +236,9 @@ fun ReaderScreen(
             .onSizeChanged { rootSize = it }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (uiState.selectedWord != null || uiState.selectedSentence != null) {
-                    viewModel.dismissAllPopups()
-                } else {
-                    showChrome = !showChrome
-                }
-            }
+                indication = null,
+                onClick = onBlankTap
+            )
     ) {
         val article = uiState.article
         if (uiState.isLoading && article == null) {
@@ -315,6 +318,7 @@ fun ReaderScreen(
                                     rootCoordsRef = rootCoordsRef,
                                     onWordTap = viewModel::onWordTapped,
                                     onSentenceDoubleTap = viewModel::onSentenceDoubleTapped,
+                                    onEmptyTap = onBlankTap,
                                     textColorOverride = palette.text,
                                     isTitle = true,
                                     modifier = Modifier.testTag("reader_title_interactive")
@@ -341,6 +345,7 @@ fun ReaderScreen(
                                     rootCoordsRef = rootCoordsRef,
                                     onWordTap = viewModel::onWordTapped,
                                     onSentenceDoubleTap = viewModel::onSentenceDoubleTapped,
+                                    onEmptyTap = onBlankTap,
                                     textColorOverride = palette.secondaryText,
                                     forceHidePinyin = true,
                                     isTitle = true,
@@ -387,7 +392,8 @@ fun ReaderScreen(
                             translatedSentenceIndex = uiState.selectedSentence?.sentenceIndex,
                             rootCoordsRef = rootCoordsRef,
                             onWordTap = viewModel::onWordTapped,
-                            onSentenceDoubleTap = viewModel::onSentenceDoubleTapped
+                            onSentenceDoubleTap = viewModel::onSentenceDoubleTapped,
+                            onEmptyTap = onBlankTap
                         )
                     }
 

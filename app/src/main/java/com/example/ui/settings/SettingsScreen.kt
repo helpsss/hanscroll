@@ -272,6 +272,22 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                // Open-source dictionary & NLP attribution
+                item(key = "credits_card") {
+                    SettingsCard(title = "Open-Source Dictionary & Engine") {
+                        Text(
+                            text = "Offline dictionary powered by CC-CEDICT (121,863 entries, maintained by MDBG, licensed under CC BY-SA 4.0).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Word segmentation and Chinese/foreign name recognition powered by HanLP Portable 1.8.5 (Apache License 2.0).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
     }

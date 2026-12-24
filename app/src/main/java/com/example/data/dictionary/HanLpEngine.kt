@@ -1,0 +1,216 @@
+package com.example.data.dictionary
+
+import android.util.Log
+import com.hankcs.hanlp.HanLP
+import com.hankcs.hanlp.corpus.io.IIOAdapter
+import com.hankcs.hanlp.seg.Segment
+import com.hankcs.hanlp.seg.common.Term
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+
+/**
+ * Result of running HanLP's Viterbi bigram shortest-path segmenter + HMM NER models.
+ */
+data class HanLpToken(
+    val word: String,
+    val nature: String
+) {
+    val isPersonName: Boolean
+        get() = nature == "nr" || nature == "nr1" || nature == "nr2" ||
+            nature == "nrj" || nature == "nrf"
+
+    val isPlaceName: Boolean
+        get() = nature.startsWith("ns")
+
+    val isOrgName: Boolean
+        get() = nature.startsWith("nt")
+
+    val isNamedEntity: Boolean
+        get() = isPersonName || isPlaceName || isOrgName
+}
+
+/**
+ * Thread-safe wrapper around HanLP Portable 1.8.5 (Apache 2.0).
+ *
+ * Uses HanLP's bigram Viterbi DAG shortest-path segmentation combined with its
+ * HMM role-tagging models for:
+ *  - Chinese person names (nr / nr1 / nr2)
+ *  - Translated foreign names (nrf)
+ *  - Japanese names (nrj)
+ *  - Place names (ns) and Organizations (nt)
+ *
+ * Gracefully falls back to null if an environment cannot load classpath resources.
+ */
+internal object HanLpEngine {
+
+    private const val TAG = "HanLpEngine"
+
+    @Volatile
+    private var initialized: Boolean = false
+
+    @Volatile
+    private var available: Boolean = false
+
+    private val lock = Any()
+
+    // HanLP Segment instances are thread-safe after configuration in 1.8.x
+    @Volatile
+    private var segmenter: Segment? = null
+
+    fun isAvailable(): Boolean = available
+
+    fun ensureInitialized(): Boolean {
+        if (initialized) return available
+        synchronized(lock) {
+            if (initialized) return available
+            try {
+                // Ensure Android/JVM classpath resource reads work without touching disk
+                val defaultLoader = HanLpEngine::class.java.classLoader
+                HanLP.Config.IOAdapter = object : IIOAdapter {
+                    override fun open(path: String): InputStream {
+                        val normalized = path.removePrefix("/")
+                        val stream = defaultLoader?.getResourceAsStream(normalized)
+                            ?: HanLpEngine::class.java.getResourceAsStream("/$normalized")
+                            ?: Thread.currentThread().contextClassLoader?.getResourceAsStream(normalized)
+                        return stream ?: throw IOException("HanLP resource not found: $path")
+                    }
+
+                    override fun create(path: String): OutputStream {
+                        throw IOException("HanLP read-only mode on Android; cannot write $path")
+                    }
+                }
+
+                val seg = HanLP.newSegment()
+                    .enableNameRecognize(true)
+                    .enableTranslatedNameRecognize(true)
+                    .enableJapaneseNameRecognize(true)
+                    .enablePlaceRecognize(true)
+                    .enableOrganizationRecognize(true)
+                    .enableCustomDictionary(false)
+                    .enableOffset(false)
+                    .enablePartOfSpeechTagging(true)
+
+                // Warm up once so any IO/resource issue is caught immediately here
+                seg.seg("林凡看着天空。")
+                segmenter = seg
+                available = true
+            } catch (t: Throwable) {
+                Log.w(TAG, "HanLP unavailable; falling back to local BMM segmenter", t)
+                segmenter = null
+                available = false
+            } finally {
+                initialized = true
+            }
+            return available
+        }
+    }
+
+    private val trailingNonNameParticles = setOf(
+        '和', '与', '跟', '及', '或', '而', '但', '却', '说', '问', '笑', '道',
+        '的', '了', '着', '过', '吗', '呢', '吧', '啊', '呀', '在', '是', '有',
+        '没', '不', '也', '都', '就', '又', '还', '把', '被', '让', '给', '从',
+        '向', '对', '到', '去', '来', '中', '里', '外', '上', '下', '前', '后'
+    )
+
+    private val foreignNameTailChars = setOf(
+        '丽', '娜', '莉', '妮', '娅', '莎', '琳', '丝', '薇', '雅', '尔', '斯',
+        '克', '恩', '蒂', '德', '拉', '兰', '诺', '卡', '玛', '菲', '特', '森',
+        '顿', '洛', '雷', '蒙', '萨', '塔', '托', '瓦', '韦', '希', '伊', '弗'
+    )
+
+    private val foreignTranslitMarkers = setOf(
+        '黛', '莱', '恩', '奥', '克', '玛', '莎', '娜', '莉', '薇', '蒂', '菲',
+        '阿', '艾', '伊', '亚', '特', '森', '尔', '斯', '德', '弗', '洛', '诺',
+        '卡', '拉', '尼', '萨', '瑟', '塔', '瓦', '韦', '沃', '锡', '悉', '姆'
+    )
+
+    /**
+     * Segments a Chinese text run into HanLP tokens with POS/NER nature tags.
+     * Cleans up two known HMM edge cases:
+     *  - Trims trailing conjunctions/particles swallowed into 3-char `nr` names (e.g., 林凡和 -> 林凡 + 和).
+     *  - Extends `nrf` foreign names when a single trailing transliteration syllable was split off (e.g., 奥黛 + 丽 -> 奥黛丽).
+     * Returns null if HanLP is unavailable so callers can cleanly fall back.
+     */
+    fun segment(text: String): List<HanLpToken>? {
+        if (text.isEmpty()) return emptyList()
+        if (!ensureInitialized()) return null
+        val seg = segmenter ?: return null
+        return try {
+            val terms: List<Term> = seg.seg(text)
+            val cleaned = ArrayList<HanLpToken>(terms.size)
+            var i = 0
+            while (i < terms.size) {
+                val cur = terms[i]
+                val word = cur.word
+                val nature = cur.nature?.toString().orEmpty()
+
+                if (nature == "nr" && word.length in 3..4 && word.last() in trailingNonNameParticles) {
+                    cleaned.add(HanLpToken(word.dropLast(1), "nr"))
+                    cleaned.add(HanLpToken(word.takeLast(1), "c"))
+                    i++
+                    continue
+                }
+
+                val isForeignOrTranslit = nature == "nrf" ||
+                    (nature == "nr" && word.any { it in foreignTranslitMarkers })
+                if (isForeignOrTranslit && word.length in 2..4 && i + 1 < terms.size) {
+                    val next = terms[i + 1]
+                    val nextNat = next.nature?.toString().orEmpty()
+                    if (next.word.length == 1 &&
+                        next.word[0] in foreignNameTailChars &&
+                        next.word[0] !in trailingNonNameParticles &&
+                        (nextNat.startsWith("n") || nextNat.startsWith("a") || nextNat == "b" || nextNat == "g" || nextNat == "j" || nextNat == "x")
+                    ) {
+                        cleaned.add(HanLpToken(word + next.word, "nrf"))
+                        i += 2
+                        continue
+                    }
+                }
+
+                cleaned.add(HanLpToken(word, nature))
+                i++
+            }
+            cleaned
+        } catch (t: Throwable) {
+            Log.w(TAG, "HanLP seg() failed", t)
+            null
+        }
+    }
+
+    /**
+     * Extracts person names (Chinese, translated foreign, Japanese) detected by HanLP's
+     * HMM role-tagging NER models across the full text.
+     */
+    fun detectPersonNames(fullText: String): Set<String> {
+        if (fullText.length < 4) return emptySet()
+        val tokens = segment(fullText) ?: return emptySet()
+        val names = LinkedHashSet<String>()
+        for (tok in tokens) {
+            if (tok.isPersonName && tok.word.length in 2..6 &&
+                tok.word.all { PinyinUtils.isCjkChar(it) }
+            ) {
+                names.add(tok.word)
+            }
+        }
+        return names
+    }
+
+    /**
+     * Contextual Pinyin lookup powered by HanLP's multi-character pinyin dictionary.
+     * Returns tone-marked pinyin separated by spaces, or null if unavailable.
+     */
+    fun pinyinFor(hanzi: String): String? {
+        if (hanzi.isEmpty() || !ensureInitialized()) return null
+        return try {
+            val list = HanLP.convertToPinyinList(hanzi)
+            if (list.isEmpty()) return null
+            list.joinToString(" ") { p ->
+                val mark = p.pinyinWithToneMark
+                if (mark.isNullOrBlank() || mark == "none") "" else mark
+            }.trim().takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+}

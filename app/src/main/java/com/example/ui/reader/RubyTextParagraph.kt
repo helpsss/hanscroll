@@ -54,6 +54,7 @@ fun RubyTextParagraph(
     onWordTap: (TextToken, Rect?) -> Unit,
     onSentenceDoubleTap: (TextToken, Rect?) -> Unit,
     modifier: Modifier = Modifier,
+    onEmptyTap: () -> Unit = {},
     textColorOverride: Color? = null,
     forceHidePinyin: Boolean = false,
     isTitle: Boolean = false
@@ -97,6 +98,7 @@ fun RubyTextParagraph(
     val latestLayout by rememberUpdatedState(layout)
     val latestOnWordTap by rememberUpdatedState(onWordTap)
     val latestOnSentenceDoubleTap by rememberUpdatedState(onSentenceDoubleTap)
+    val latestOnEmptyTap by rememberUpdatedState(onEmptyTap)
 
     fun findSlotIndex(offset: Offset): Int {
         val l = latestLayout
@@ -109,17 +111,20 @@ fun RubyTextParagraph(
                 return i
             }
         }
-        // Forgiving nearest-token snap within same horizontal band
+        // Only snap across a tiny inter-word gap (10px from token edge) — blank space past line end stays blank!
         var best = -1
-        var bestDist = Float.MAX_VALUE
+        var bestEdgeDist = Float.MAX_VALUE
         for (i in 0 until l.count) {
             val tok = l.tokens[i]
             if (!tok.isCjk) continue
-            if (offset.y >= l.top[i] - 10f && offset.y <= l.bottom[i] + 10f) {
-                val cx = (l.left[i] + l.right[i]) * 0.5f
-                val d = abs(offset.x - cx)
-                if (d < bestDist && d < 64f) {
-                    bestDist = d
+            if (offset.y >= l.top[i] - 4f && offset.y <= l.bottom[i] + 4f) {
+                val edgeDist = when {
+                    offset.x < l.left[i] -> l.left[i] - offset.x
+                    offset.x > l.right[i] -> offset.x - l.right[i]
+                    else -> 0f
+                }
+                if (edgeDist < bestEdgeDist && edgeDist <= 10f) {
+                    bestEdgeDist = edgeDist
                     best = i
                 }
             }
@@ -149,6 +154,8 @@ fun RubyTextParagraph(
                         if (idx >= 0) {
                             val l = latestLayout
                             latestOnWordTap(l.tokens[idx], toRootRect(l, idx))
+                        } else {
+                            latestOnEmptyTap()
                         }
                     },
                     onDoubleTap = { offset ->
@@ -156,6 +163,8 @@ fun RubyTextParagraph(
                         if (idx >= 0) {
                             val l = latestLayout
                             latestOnSentenceDoubleTap(l.tokens[idx], toRootRect(l, idx))
+                        } else {
+                            latestOnEmptyTap()
                         }
                     }
                 )
