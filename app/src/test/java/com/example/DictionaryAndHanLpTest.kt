@@ -46,11 +46,21 @@ class DictionaryAndHanLpTest {
         assertEquals("lǜ", green!!.pinyin)
         assertTrue(green.definition.contains("green", ignoreCase = true))
 
-        // Dictionary search across 121k+ CC-CEDICT entries
+        // Dictionary search across 121k+ CC-CEDICT entries (Hanzi, Pinyin, English)
         val hits = ChineseDictionary.search("笔记本电脑")
         assertTrue(hits.any { it.hanzi == "笔记本电脑" })
+        val pinyinHits = ChineseDictionary.search("tianhuaban")
+        assertTrue("Expected 天花板 in pinyin search hits", pinyinHits.any { it.hanzi == "天花板" })
         val enHits = ChineseDictionary.search("two birds with one stone")
         assertTrue(enHits.any { it.hanzi == "一举两得" })
+
+        // Character breakdown works for detected character names too
+        val breakdown = ChineseDictionary.characterBreakdown("周明瑞")
+        assertTrue("Expected breakdown for 周明瑞 to contain characters, got '$breakdown'", breakdown.contains("明") && breakdown.contains("瑞"))
+
+        // Starter stories start unread & unbookmarked
+        val starters = com.example.data.local.StarterLibrary.starterArticles()
+        assertTrue(starters.all { !it.isBookmarked && it.scrollProgress == 0f && it.lastReadAt == 0L })
     }
 
     @Test

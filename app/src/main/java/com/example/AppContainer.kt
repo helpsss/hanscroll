@@ -9,6 +9,9 @@ import com.example.data.remote.ArticleFetcher
 import com.example.data.remote.SentenceTranslator
 import com.example.data.remote.SeriesDownloader
 import com.example.data.repository.HanScrollRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -35,4 +38,18 @@ class AppContainer(context: Context) {
         repository = repository,
         articleFetcher = articleFetcher
     )
+
+    private val _pendingBrowserUrl = MutableStateFlow<String?>(null)
+    val pendingBrowserUrl: StateFlow<String?> = _pendingBrowserUrl.asStateFlow()
+
+    fun requestBrowserUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isNotEmpty()) {
+            _pendingBrowserUrl.value = clean
+        }
+    }
+
+    fun consumeBrowserUrl() {
+        _pendingBrowserUrl.value = null
+    }
 }

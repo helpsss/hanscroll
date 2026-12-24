@@ -65,16 +65,13 @@ import com.example.ui.wordbook.WordbookViewModel
 
 object HanScrollRoutes {
     const val LIBRARY = "library"
-    const val BROWSER_TAB = "browser"
-    const val BROWSER = "browser?url={url}"
+    const val BROWSER = "browser"
     const val DICTIONARY = "dictionary"
     const val WORDBOOK = "wordbook"
     const val SETTINGS = "settings"
     const val READER = "reader/{articleId}"
 
     fun reader(articleId: Long) = "reader/$articleId"
-    fun browser(url: String? = null): String =
-        if (url.isNullOrBlank()) BROWSER_TAB else "browser?url=${Uri.encode(url)}"
 }
 
 private data class TopDestination(
@@ -94,7 +91,7 @@ private val topDestinations = listOf(
         testTag = "nav_library"
     ),
     TopDestination(
-        route = HanScrollRoutes.BROWSER_TAB,
+        route = HanScrollRoutes.BROWSER,
         labelRes = R.string.nav_browser,
         selectedIcon = Icons.Filled.Language,
         unselectedIcon = Icons.Outlined.Language,
@@ -128,218 +125,219 @@ fun HanScrollApp(container: AppContainer) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showTopLevelNav = currentRoute in topDestinations.map { it.route } ||
-        currentRoute?.startsWith("browser") == true
+    val showTopLevelNav = topDestinations.any { it.route == currentRoute }
     val appSettings by container.preferences.settings.collectAsStateWithLifecycle(initialValue = ReaderSettings())
+    val pendingBrowserUrl by container.pendingBrowserUrl.collectAsStateWithLifecycle()
 
     val navigateTab: (String) -> Unit = { route ->
-        navController.navigate(route) {
+        if (route == HanScrollRoutes.LIBRARY) {
+            val popped = navController.popBackStack(HanScrollRoutes.LIBRARY, inclusive = false)
+            if (!popped) {
+                navController.navigate(HanScrollRoutes.LIBRARY) {
+                    launchSingleTop = true
+                }
+            }
+        } else {
+            navController.navigate(route) {
+                popUpTo(HanScrollRoutes.LIBRARY) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
+    val openUrlInBrowser: (String) -> Unit = { url ->
+        container.requestBrowserUrl(url)
+        navController.navigate(HanScrollRoutes.BROWSER) {
             popUpTo(HanScrollRoutes.LIBRARY) { saveState = true }
             launchSingleTop = true
-            restoreState = true
         }
     }
 
     CompositionLocalProvider(LocalPinyinColors provides appSettings.pinyinColors) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+            val useRail = maxWidth >= 600.dp
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (showTopLevelNav && !useRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                    ) {
-                        topDestinations.forEach { dest ->
-                            val selected = currentRoute == dest.route ||
-                                (dest.route == HanScrollRoutes.BROWSER_TAB && currentRoute?.startsWith("browser") == true)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTab(dest.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                ),
-                                modifier = Modifier.testTag(dest.testTag)
-                            )
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    if (showTopLevelNav && !useRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        ) {
+                            topDestinations.forEach { dest ->
+                                val selected = currentRoute == dest.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTab(dest.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(dest.labelRes), maxLines = 1) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    ),
+                                    modifier = Modifier.testTag(dest.testTag)
+                                )
+                            }
                         }
                     }
                 }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (showTopLevelNav && useRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        topDestinations.forEach { dest ->
-                            val selected = currentRoute == dest.route ||
-                                (dest.route == HanScrollRoutes.BROWSER_TAB && currentRoute?.startsWith("browser") == true)
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateTab(dest.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = { Text(stringResource(dest.labelRes)) },
-                                modifier = Modifier.testTag(dest.testTag)
-                            )
-                        }
-                    }
-                }
-
-                NavHost(
-                    navController = navController,
-                    startDestination = HanScrollRoutes.LIBRARY,
-                    modifier = Modifier.weight(1f)
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
                 ) {
-                    composable(HanScrollRoutes.LIBRARY) {
-                        val vm: LibraryViewModel = viewModel(
-                            factory = viewModelFactory {
-                                initializer {
-                                    LibraryViewModel(
-                                        container.repository,
-                                        container.articleFetcher,
-                                        container.seriesDownloader
-                                    )
-                                }
+                    if (showTopLevelNav && useRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ) {
+                            topDestinations.forEach { dest ->
+                                val selected = currentRoute == dest.route
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateTab(dest.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(dest.labelRes)) },
+                                    modifier = Modifier.testTag(dest.testTag)
+                                )
                             }
-                        )
-                        LibraryScreen(
-                            viewModel = vm,
-                            onOpenArticle = { id -> navController.navigate(HanScrollRoutes.reader(id)) },
-                            onOpenUrlInBrowser = { url ->
-                                navController.navigate(HanScrollRoutes.browser(url)) {
-                                    popUpTo(HanScrollRoutes.LIBRARY)
-                                    launchSingleTop = true
-                                }
-                            }
-                        )
+                        }
                     }
 
-                    composable(
-                        route = HanScrollRoutes.BROWSER,
-                        arguments = listOf(
-                            navArgument("url") {
-                                type = NavType.StringType
-                                nullable = true
-                                defaultValue = null
-                            }
-                        )
-                    ) { entry ->
-                        val initialUrl = entry.arguments?.getString("url")?.let { Uri.decode(it) }
-                        val vm: BrowserViewModel = viewModel(
-                            factory = viewModelFactory {
-                                initializer { BrowserViewModel(container.repository, initialUrl) }
-                            }
-                        )
-                        BrowserScreen(
-                            viewModel = vm,
-                            initialUrl = initialUrl,
-                            onOpenReader = { id -> navController.navigate(HanScrollRoutes.reader(id)) }
-                        )
-                    }
+                    NavHost(
+                        navController = navController,
+                        startDestination = HanScrollRoutes.LIBRARY,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        composable(HanScrollRoutes.LIBRARY) {
+                            val vm: LibraryViewModel = viewModel(
+                                factory = viewModelFactory {
+                                    initializer {
+                                        LibraryViewModel(
+                                            container.repository,
+                                            container.articleFetcher,
+                                            container.seriesDownloader
+                                        )
+                                    }
+                                }
+                            )
+                            LibraryScreen(
+                                viewModel = vm,
+                                onOpenArticle = { id -> navController.navigate(HanScrollRoutes.reader(id)) },
+                                onOpenUrlInBrowser = openUrlInBrowser
+                            )
+                        }
 
-                    composable(HanScrollRoutes.DICTIONARY) {
-                        val vm: DictionaryViewModel = viewModel(
-                            factory = viewModelFactory {
-                                initializer {
-                                    DictionaryViewModel(
-                                        container.repository,
-                                        container.ttsManager,
-                                        container.sentenceTranslator
-                                    )
+                        composable(HanScrollRoutes.BROWSER) {
+                            val vm: BrowserViewModel = viewModel(
+                                factory = viewModelFactory {
+                                    initializer { BrowserViewModel(container.repository) }
                                 }
-                            }
-                        )
-                        DictionaryScreen(viewModel = vm)
-                    }
+                            )
+                            BrowserScreen(
+                                viewModel = vm,
+                                pendingUrl = pendingBrowserUrl,
+                                onConsumePendingUrl = container::consumeBrowserUrl,
+                                onOpenReader = { id -> navController.navigate(HanScrollRoutes.reader(id)) }
+                            )
+                        }
 
-                    composable(HanScrollRoutes.WORDBOOK) {
-                        val vm: WordbookViewModel = viewModel(
-                            factory = viewModelFactory {
-                                initializer {
-                                    WordbookViewModel(
-                                        container.repository,
-                                        container.preferences,
-                                        container.ttsManager,
-                                        container.sentenceTranslator
-                                    )
+                        composable(HanScrollRoutes.DICTIONARY) {
+                            val vm: DictionaryViewModel = viewModel(
+                                factory = viewModelFactory {
+                                    initializer {
+                                        DictionaryViewModel(
+                                            container.repository,
+                                            container.ttsManager,
+                                            container.sentenceTranslator
+                                        )
+                                    }
                                 }
-                            }
-                        )
-                        WordbookScreen(
-                            viewModel = vm,
-                            onOpenDictionary = { navigateTab(HanScrollRoutes.DICTIONARY) }
-                        )
-                    }
+                            )
+                            DictionaryScreen(viewModel = vm)
+                        }
 
-                    composable(HanScrollRoutes.SETTINGS) {
-                        val vm: SettingsViewModel = viewModel(
-                            factory = viewModelFactory {
-                                initializer { SettingsViewModel(container.repository, container.preferences, container.ttsManager) }
-                            }
-                        )
-                        SettingsScreen(viewModel = vm)
-                    }
+                        composable(HanScrollRoutes.WORDBOOK) {
+                            val vm: WordbookViewModel = viewModel(
+                                factory = viewModelFactory {
+                                    initializer {
+                                        WordbookViewModel(
+                                            container.repository,
+                                            container.preferences,
+                                            container.ttsManager,
+                                            container.sentenceTranslator
+                                        )
+                                    }
+                                }
+                            )
+                            WordbookScreen(
+                                viewModel = vm,
+                                onOpenDictionary = { navigateTab(HanScrollRoutes.DICTIONARY) }
+                            )
+                        }
 
-                    composable(
-                        route = HanScrollRoutes.READER,
-                        arguments = listOf(navArgument("articleId") { type = NavType.LongType })
-                    ) { entry ->
-                        val articleId = entry.arguments?.getLong("articleId") ?: 0L
-                        val vm: ReaderViewModel = viewModel(
-                            key = "reader_$articleId",
-                            factory = viewModelFactory {
-                                initializer {
-                                    ReaderViewModel(
-                                        articleId = articleId,
-                                        repository = container.repository,
-                                        preferences = container.preferences,
-                                        ttsManager = container.ttsManager,
-                                        sentenceTranslator = container.sentenceTranslator
-                                    )
+                        composable(HanScrollRoutes.SETTINGS) {
+                            val vm: SettingsViewModel = viewModel(
+                                factory = viewModelFactory {
+                                    initializer { SettingsViewModel(container.repository, container.preferences, container.ttsManager) }
                                 }
-                            }
-                        )
-                        ReaderScreen(
-                            viewModel = vm,
-                            onBack = { navController.popBackStack() },
-                            onOpenArticle = { nextId ->
-                                navController.navigate(HanScrollRoutes.reader(nextId)) {
-                                    popUpTo(HanScrollRoutes.LIBRARY)
+                            )
+                            SettingsScreen(viewModel = vm)
+                        }
+
+                        composable(
+                            route = HanScrollRoutes.READER,
+                            arguments = listOf(navArgument("articleId") { type = NavType.LongType })
+                        ) { entry ->
+                            val articleId = entry.arguments?.getLong("articleId") ?: 0L
+                            val vm: ReaderViewModel = viewModel(
+                                key = "reader_$articleId",
+                                factory = viewModelFactory {
+                                    initializer {
+                                        ReaderViewModel(
+                                            articleId = articleId,
+                                            repository = container.repository,
+                                            preferences = container.preferences,
+                                            ttsManager = container.ttsManager,
+                                            sentenceTranslator = container.sentenceTranslator,
+                                            seriesDownloader = container.seriesDownloader
+                                        )
+                                    }
                                 }
-                            },
-                            onOpenChapterUrl = { url ->
-                                navController.navigate(HanScrollRoutes.browser(url)) {
-                                    popUpTo(HanScrollRoutes.LIBRARY)
-                                    launchSingleTop = true
-                                }
-                            }
-                        )
+                            )
+                            ReaderScreen(
+                                viewModel = vm,
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        navigateTab(HanScrollRoutes.LIBRARY)
+                                    }
+                                },
+                                onOpenArticle = { nextId ->
+                                    navController.navigate(HanScrollRoutes.reader(nextId)) {
+                                        popUpTo(HanScrollRoutes.LIBRARY)
+                                    }
+                                },
+                                onOpenChapterUrl = openUrlInBrowser
+                            )
+                        }
                     }
                 }
             }
         }
-    }
     }
 }

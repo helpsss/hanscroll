@@ -245,19 +245,6 @@ fun WordAnchorPopover(
                                     maxLines = 1
                                 )
                             }
-                        } else if (word.isDetectedName) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = "Name",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    maxLines = 1
-                                )
-                            }
                         }
                     }
                     ToneColoredPinyinText(

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -109,6 +111,7 @@ fun ReaderScreen(
     var showAudioBar by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showFullEditSheet by remember { mutableStateOf(false) }
+    var showOfflineSheet by remember { mutableStateOf(false) }
 
     val rootCoordsRef = remember { CoordsRef() }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
@@ -158,6 +161,7 @@ fun ReaderScreen(
 
     BackHandler {
         when {
+            showOfflineSheet -> showOfflineSheet = false
             showFullEditSheet -> showFullEditSheet = false
             uiState.selectedWord != null || uiState.selectedSentence != null -> viewModel.dismissAllPopups()
             else -> {
@@ -474,6 +478,23 @@ fun ReaderScreen(
                                         }
                                     }
                                 }
+                                if (uiState.nextChapterUrl.isNotBlank() || uiState.seriesChapters.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = { showOfflineSheet = true },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("reader_end_download_ahead_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Download,
+                                            contentDescription = null,
+                                            tint = palette.text,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Download Chapters Ahead", color = palette.text, maxLines = 1)
+                                    }
+                                }
                             }
                         }
                     }
@@ -527,6 +548,30 @@ fun ReaderScreen(
                                     totalParagraphs = uiState.paragraphs.size,
                                     color = palette.secondaryText
                                 )
+                            }
+                            val isOnlineChapter = article.sourceUrl.isNotBlank() ||
+                                article.seriesId != null ||
+                                uiState.nextChapterUrl.isNotBlank()
+                            if (isOnlineChapter) {
+                                val dlRunning = uiState.downloadProgress?.isFinished == false
+                                IconButton(
+                                    onClick = { showOfflineSheet = true },
+                                    modifier = Modifier.testTag("reader_download_button")
+                                ) {
+                                    if (dlRunning) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Download,
+                                            contentDescription = "Offline chapters and download ahead",
+                                            tint = palette.text
+                                        )
+                                    }
+                                }
                             }
                             IconButton(
                                 onClick = viewModel::toggleBookmark,
@@ -832,6 +877,29 @@ fun ReaderScreen(
             onResetPinyinColors = viewModel::resetPinyinColors,
             onToggleSpacedWords = viewModel::updateSpacedWords,
             onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    // Offline Chapters & Download Ahead Bottom Sheet
+    val currentArticle = uiState.article
+    if (showOfflineSheet && currentArticle != null) {
+        ReaderOfflineSheet(
+            currentArticle = currentArticle,
+            canDownloadAhead = uiState.nextChapterUrl.isNotBlank() || uiState.seriesChapters.isNotEmpty(),
+            catalogUrl = uiState.catalogUrl,
+            downloadProgress = uiState.downloadProgress,
+            seriesChapters = uiState.seriesChapters,
+            offlineBookArticles = uiState.offlineBookArticles,
+            onDownloadAhead = viewModel::downloadChaptersAhead,
+            onCancelDownload = viewModel::cancelDownload,
+            onClearNotice = viewModel::clearDownloadNotice,
+            onOpenArticle = onOpenArticle,
+            onOpenUrl = { url ->
+                viewModel.flushPendingProgress()
+                viewModel.stopAudio()
+                onOpenChapterUrl(url)
+            },
+            onDismiss = { showOfflineSheet = false }
         )
     }
 }

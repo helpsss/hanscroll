@@ -14,9 +14,13 @@ import com.example.data.local.PinyinMode
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReaderSettings
 import com.example.data.local.SavedWordEntity
+import com.example.data.local.SeriesChapterEntity
 import com.example.data.remote.SentenceTranslator
+import com.example.data.remote.SeriesDownloadProgress
+import com.example.data.remote.SeriesDownloader
 import com.example.data.repository.HanScrollRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +28,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -85,15 +91,20 @@ data class ReaderUiState(
     val ttsState: TtsState = TtsState(),
     val selectedWord: SelectedWordDetail? = null,
     val selectedSentence: SelectedSentenceDetail? = null,
+    val downloadProgress: SeriesDownloadProgress? = null,
+    val seriesChapters: List<SeriesChapterEntity> = emptyList(),
+    val offlineBookArticles: List<ArticleEntity> = emptyList(),
     val isLoading: Boolean = true
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ReaderViewModel(
     private val articleId: Long,
     private val repository: HanScrollRepository,
     private val preferences: PreferencesRepository,
     private val ttsManager: ChineseTtsManager,
-    private val sentenceTranslator: SentenceTranslator
+    private val sentenceTranslator: SentenceTranslator,
+    private val seriesDownloader: SeriesDownloader
 ) : ViewModel() {
 
     private val _selectedWord = MutableStateFlow<SelectedWordDetail?>(null)
@@ -105,6 +116,38 @@ class ReaderViewModel(
     private var maxParagraphLogged = -1
 
     private val _selectionState = combine(_selectedWord, _selectedSentence) { w, s -> w to s }
+
+    private val _offlineBundleFlow = combine(
+        repository.observeArticle(articleId),
+        repository.articles,
+        seriesDownloader.progress
+    ) { currentArticle, allArticles, dlProgress ->
+        val bookArticles = if (currentArticle == null) {
+            emptyList()
+        } else {
+            val sameSeries = currentArticle.seriesId?.let { sid ->
+                allArticles.filter { it.seriesId == sid }.sortedBy { it.chapterIndex }
+            }
+            if (!sameSeries.isNullOrEmpty()) {
+                sameSeries
+            } else if (currentArticle.englishTitle.isNotBlank()) {
+                allArticles
+                    .filter { it.englishTitle == currentArticle.englishTitle && it.sourceUrl.isNotBlank() }
+                    .sortedBy { it.createdAt }
+            } else {
+                listOf(currentArticle)
+            }
+        }
+        Triple(currentArticle?.seriesId, bookArticles, dlProgress)
+    }.flatMapLatest { (seriesId, bookArticles, dlProgress) ->
+        if (seriesId != null) {
+            combine(repository.observeSeriesChapters(seriesId), flowOf(bookArticles), flowOf(dlProgress)) { chs, arts, dl ->
+                Triple(chs, arts, dl)
+            }
+        } else {
+            flowOf(Triple(emptyList<SeriesChapterEntity>(), bookArticles, dlProgress))
+        }
+    }
 
     // Emit only when the actual text / navigation fields change — NEVER on scroll progress writes!
     private val articleTextFlow = repository.observeArticle(articleId)
@@ -181,12 +224,12 @@ class ReaderViewModel(
     }.flowOn(Dispatchers.Default)
 
     val uiState: StateFlow<ReaderUiState> = combine(
-        repository.observeArticle(articleId),
-        segmentedChapterFlow,
+        combine(repository.observeArticle(articleId), segmentedChapterFlow) { a, seg -> a to seg },
         preferences.settings,
         ttsManager.state,
-        _selectionState
-    ) { article, segmented, settings, ttsState, (selectedWord, selectedSentence) ->
+        _selectionState,
+        _offlineBundleFlow
+    ) { (article, segmented), settings, ttsState, (selectedWord, selectedSentence), (seriesChapters, offlineArticles, dlProgress) ->
         if (article != null && maxParagraphLogged < 0) {
             maxParagraphLogged = article.currentParagraphIndex
         }
@@ -215,6 +258,9 @@ class ReaderViewModel(
             ttsState = ttsState,
             selectedWord = syncedSelectedWord,
             selectedSentence = selectedSentence,
+            downloadProgress = dlProgress,
+            seriesChapters = seriesChapters,
+            offlineBookArticles = offlineArticles,
             isLoading = false
         )
     }.stateIn(
@@ -242,7 +288,7 @@ class ReaderViewModel(
         val saved = state.savedWordsMap[token.text]
         val contextSentence = resolveSentenceText(state, token.sentenceIndex, token.text)
         val isAutoName = token.isDetectedName && saved == null && entry == null
-        val charBreakdown = if (saved == null && entry == null && !isAutoName && token.text.length >= 2) {
+        val charBreakdown = if (saved == null && entry == null && token.text.length >= 2) {
             ChineseDictionary.characterBreakdown(token.text, state.savedWordsMap)
         } else {
             ""
@@ -255,7 +301,7 @@ class ReaderViewModel(
             definition = when {
                 saved != null -> saved.definition
                 entry != null -> entry.definition
-                isAutoName -> "Character name (auto-detected) — tap Save to keep in your Wordbook."
+                isAutoName -> charBreakdown.ifEmpty { "Character name" }
                 charBreakdown.isNotEmpty() -> charBreakdown
                 else -> ""
             },
@@ -320,6 +366,18 @@ class ReaderViewModel(
                 onOpenInBrowser(url)
             }
         }
+    }
+
+    fun downloadChaptersAhead(count: Int) {
+        seriesDownloader.downloadChaptersAhead(articleId, count)
+    }
+
+    fun cancelDownload() {
+        seriesDownloader.cancel()
+    }
+
+    fun clearDownloadNotice() {
+        seriesDownloader.clearFinishedNotice()
     }
 
     fun onSentenceDoubleTapped(token: TextToken, anchorRect: Rect? = null) {

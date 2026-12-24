@@ -45,24 +45,22 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.PinyinColorConfig
 
 private val PinyinColorSwatches = listOf(
-    0xFFB43B2EL, // Cinnabar Red
-    0xFFE53935L, // Crimson
+    0xFFE51C23L, // Tone 1 Red (Pleco Light)
+    0xFF008000L, // Tone 2 Green (Pleco Light)
+    0xFF0044CCL, // Tone 3 Blue (Pleco Light)
+    0xFF800080L, // Tone 4 Purple (Pleco Light)
+    0xFF808080L, // Neutral Gray
+    0xFFFF5252L, // Tone 1 Red (Dark)
+    0xFF5CD65CL, // Tone 2 Green (Dark)
+    0xFF5C9DFFL, // Tone 3 Blue (Dark)
+    0xFFC77DFFL, // Tone 4 Purple (Dark)
     0xFFD97706L, // Amber
-    0xFF9C6513L, // Ochre
     0xFF246A5EL, // Pine Jade
-    0xFF2E7D32L, // Forest Green
     0xFF00897BL, // Teal
-    0xFF2B5487L, // Indigo Ink
     0xFF1E88E5L, // Cobalt Blue
-    0xFF6D4C9FL, // Plum Purple
     0xFFC2185BL, // Rose Magenta
-    0xFF6F6860L, // Ash Gray
-    0xFFF28B7EL, // Soft Coral (Dark)
-    0xFF7ECAB9L, // Mint Jade (Dark)
-    0xFFEDC072L, // Warm Gold (Dark)
-    0xFF8AB4E8L, // Sky Blue (Dark)
-    0xFFC4B5FDL, // Lavender (Dark)
-    0xFFF4F0E8L  // Warm Ivory (Dark)
+    0xFFEDC072L, // Warm Gold
+    0xFFF4F0E8L  // Warm Ivory
 )
 
 private val ToneLabels = listOf(

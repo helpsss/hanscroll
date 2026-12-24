@@ -177,10 +177,8 @@ class LibraryViewModel(
         }
 
         val continueItem = articles
-            .filter { it.lastReadAt > 0L }
+            .filter { it.lastReadAt > 0L || it.scrollProgress > 0f }
             .maxByOrNull { it.lastReadAt }
-            ?: localList.firstOrNull()
-            ?: articles.firstOrNull()
 
         LibraryUiState(
             articles = articles,
@@ -244,6 +242,10 @@ class LibraryViewModel(
 
     fun downloadAllFreeForSeries(seriesId: Long) {
         seriesDownloader.downloadAllFree(seriesId, limit = 40)
+    }
+
+    fun downloadAheadFromArticle(articleId: Long, count: Int = 10) {
+        seriesDownloader.downloadChaptersAhead(articleId, count)
     }
 
     fun cancelDownload() {

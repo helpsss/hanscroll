@@ -14,10 +14,10 @@ object StarterLibrary {
                 category = "Story",
                 hskLevel = 2,
                 coverKey = "tea",
-                lastReadAt = now - 1000L * 60 * 15,
-                progress = 0.28f,
-                paragraphIdx = 1,
-                isBookmarked = true,
+                lastReadAt = 0L,
+                progress = 0.0f,
+                paragraphIdx = 0,
+                isBookmarked = false,
                 body = """
                     每天早上，山间的雾气慢慢散开。在一条安静的小路旁边，有一座小小的木头茶屋。茶屋的门口种着很多绿色的竹子，风吹过的时候，竹叶轻轻响起。
 
@@ -37,7 +37,7 @@ object StarterLibrary {
                 category = "Folktale",
                 hskLevel = 3,
                 coverKey = "lantern",
-                lastReadAt = now - 1000L * 60 * 180,
+                lastReadAt = 0L,
                 progress = 0.0f,
                 paragraphIdx = 0,
                 isBookmarked = false,
@@ -60,10 +60,10 @@ object StarterLibrary {
                 category = "Essay",
                 hskLevel = 4,
                 coverKey = "scholar",
-                lastReadAt = now - 1000L * 60 * 60 * 24,
+                lastReadAt = 0L,
                 progress = 0.0f,
                 paragraphIdx = 0,
-                isBookmarked = true,
+                isBookmarked = false,
                 body = """
                     秋天是我最喜欢的季节。早晨的空气微凉，风吹过街角的银杏树，金黄的落叶一片一片飘落下来，像给大地盖上了一层薄薄的纸。
 
@@ -81,7 +81,7 @@ object StarterLibrary {
                 category = "Fantasy",
                 hskLevel = 5,
                 coverKey = "starlight",
-                lastReadAt = now - 1000L * 60 * 60 * 48,
+                lastReadAt = 0L,
                 progress = 0.0f,
                 paragraphIdx = 0,
                 isBookmarked = false,
@@ -104,9 +104,9 @@ object StarterLibrary {
                 category = "Story",
                 hskLevel = 1,
                 coverKey = "tea",
-                lastReadAt = now - 1000L * 60 * 60 * 72,
-                progress = 0.65f,
-                paragraphIdx = 2,
+                lastReadAt = 0L,
+                progress = 0.0f,
+                paragraphIdx = 0,
                 isBookmarked = false,
                 body = """
                     今天天气很好，太阳出来了。早上八点，我去家旁边的咖啡店。
@@ -127,7 +127,7 @@ object StarterLibrary {
                 category = "Story",
                 hskLevel = 6,
                 coverKey = "lantern",
-                lastReadAt = now - 1000L * 60 * 60 * 96,
+                lastReadAt = 0L,
                 progress = 0.0f,
                 paragraphIdx = 0,
                 isBookmarked = false,

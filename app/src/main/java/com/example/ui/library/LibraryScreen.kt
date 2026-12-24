@@ -442,8 +442,12 @@ fun LibraryScreen(
                         items(uiState.filteredArticles, key = { it.id }) { article ->
                             ArticleShelfCard(
                                 article = article,
+                                isDownloading = dl != null && !dl.isFinished && (dl.seriesId == -article.id || dl.seriesId == article.seriesId),
                                 onClick = { onOpenArticle(article.id) },
                                 onToggleBookmark = { viewModel.toggleBookmark(article) },
+                                onDownloadAhead = if (article.nextChapterUrl.isNotBlank() || article.seriesId != null) {
+                                    { viewModel.downloadAheadFromArticle(article.id, count = 10) }
+                                } else null,
                                 onDelete = if (article.isImported) {
                                     { viewModel.deleteArticle(article.id) }
                                 } else null
@@ -943,8 +947,10 @@ private fun ContinueReadingCard(
 @Composable
 private fun ArticleShelfCard(
     article: ArticleEntity,
+    isDownloading: Boolean = false,
     onClick: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onDownloadAhead: (() -> Unit)? = null,
     onDelete: (() -> Unit)?
 ) {
     val progressPct = (article.scrollProgress * 100).toInt().coerceIn(0, 100)
@@ -1078,6 +1084,36 @@ private fun ArticleShelfCard(
                             text = "$progressPct%",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    if (isOnlineArticle(article)) {
+                        Text(
+                            text = "Offline",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                if (onDownloadAhead != null) {
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = onDownloadAhead,
+                        enabled = !isDownloading,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("download_ahead_article_${article.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isDownloading) "Downloading…" else "Download +10 ahead",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
                         )
                     }
                 }

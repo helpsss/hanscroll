@@ -7,13 +7,13 @@ import java.io.InputStream
 import java.util.zip.GZIPInputStream
 
 /**
- * Compact, zero-GC, offline CC-CEDICT dictionary store (~121,800 Simplified Chinese entries).
+ * Compact, zero-GC, offline CC-CEDICT dictionary store (~121,863 Simplified Chinese entries).
  *
  * Data is stored as one flat UTF-8 ByteArray sorted strictly by unsigned UTF-8 key bytes,
  * indexed by a single IntArray of line-start offsets:
- *  - ~8 MB total RAM (vs. 45+ MB for 121k HashMap entries)
+ *  - ~8 MB total RAM
  *  - O(log N) (~17 comparisons) exact lookup
- *  - Instant sequential scan for Hanzi / Pinyin / English search
+ *  - Zero-allocation byte-level scan for Hanzi, tone-stripped Pinyin, and English search
  *
  * Attribution: CC-CEDICT (CC BY-SA 4.0) — https://www.mdbg.net/chinese/dictionary?page=cc-cedict
  */
@@ -82,7 +82,6 @@ internal object CcCedictStore {
                 out.toByteArray()
             }
 
-            // Count lines first so arrays are allocated at exact size (zero resizing churn)
             var count = 0
             var pos = 0
             val n = bytes.size
@@ -137,8 +136,9 @@ internal object CcCedictStore {
     }
 
     /**
-     * Scans the flat CC-CEDICT store for matching Hanzi, Pinyin (tone-marked or plain),
-     * or English definitions. Allocates DictionaryEntry objects only for retained matches.
+     * Zero-allocation byte-level scan across all 121k+ CC-CEDICT entries for Hanzi,
+     * Pinyin (tone-marked or tone-stripped), or English definitions.
+     * Allocates Strings ONLY for matching entries.
      */
     fun search(
         query: String,
@@ -156,16 +156,18 @@ internal object CcCedictStore {
         val plainQuery = PinyinUtils.stripTones(trimmed)
         val isCjkQuery = trimmed.any { PinyinUtils.isCjkChar(it) }
         val queryUtf8 = if (isCjkQuery) trimmed.toByteArray(Charsets.UTF_8) else null
+        val defQueryAscii = if (!isCjkQuery) trimmed.toByteArray(Charsets.UTF_8) else null
+        val plainPinyinBytes = if (!isCjkQuery && plainQuery.isNotEmpty()) plainQuery.toByteArray(Charsets.US_ASCII) else null
 
-        // Keep ranked buckets without sorting 121k entries
         val b0 = ArrayList<DictionaryEntry>(4)   // exact hanzi
-        val b1 = ArrayList<DictionaryEntry>(8)   // exact plain pinyin
-        val b2 = ArrayList<DictionaryEntry>(24)  // hanzi starts with
-        val b3 = ArrayList<DictionaryEntry>(24)  // pinyin starts with
-        val b4 = ArrayList<DictionaryEntry>(24)  // definition starts with
-        val b5 = ArrayList<DictionaryEntry>(32)  // contains match
+        val b1 = ArrayList<DictionaryEntry>(16)  // exact plain pinyin
+        val b2 = ArrayList<DictionaryEntry>(32)  // hanzi starts with
+        val b3 = ArrayList<DictionaryEntry>(32)  // pinyin starts with
+        val b4 = ArrayList<DictionaryEntry>(32)  // definition starts with
+        val b5 = ArrayList<DictionaryEntry>(48)  // contains match
 
-        fun totalFound() = b0.size + b1.size + b2.size + b3.size + b4.size
+        // Reusable scratch buffer for tone-stripped pinyin bytes of one line (zero heap churn)
+        val pyScratch = ByteArray(128)
 
         for (i in 0 until count) {
             val s = starts[i]
@@ -177,7 +179,7 @@ internal object CcCedictStore {
                 if (keyLen < queryUtf8.size) continue
                 val exact = keyLen == queryUtf8.size && bytesMatchAt(rawBytes, s, queryUtf8)
                 val prefix = !exact && bytesMatchAt(rawBytes, s, queryUtf8)
-                val contains = !exact && !prefix && bytesContains(rawBytes, s, ke, queryUtf8)
+                val contains = !exact && !prefix && b5.size < limit && bytesContains(rawBytes, s, ke, queryUtf8)
                 if (!exact && !prefix && !contains) continue
                 val entry = parseLine(i, 0) ?: continue
                 val enriched = entry.copy(hskLevel = hskLookup(entry.hanzi))
@@ -190,41 +192,50 @@ internal object CcCedictStore {
                 continue
             }
 
-            // ASCII / Pinyin / English query: fast ASCII check on def + pinyin region first
+            // ASCII / Pinyin / English query — zero String allocation unless matched
             val defTab = indexOfByte(rawBytes, ke + 1, e, TAB_BYTE)
             if (defTab < 0) continue
 
-            val pyRaw = String(rawBytes, ke + 1, defTab - (ke + 1), Charsets.UTF_8)
-            val pyLower = pyRaw.lowercase()
-            val pyPlain = PinyinUtils.stripTones(pyLower)
-            val defRaw = String(rawBytes, defTab + 1, e - (defTab + 1), Charsets.UTF_8)
-            val defLower = defRaw.lowercase()
+            var bucket = -1
 
-            val bucket = when {
-                plainQuery.isNotEmpty() && pyPlain == plainQuery -> 1
-                plainQuery.isNotEmpty() && pyPlain.startsWith(plainQuery) -> 3
-                defLower.startsWith(trimmed) -> 4
-                pyLower.contains(trimmed) ||
-                    (plainQuery.isNotEmpty() && pyPlain.contains(plainQuery)) ||
-                    defLower.contains(trimmed) -> 5
-                else -> -1
+            // 1. Check tone-stripped pinyin bytes first (exact -> prefix -> contains)
+            if (plainPinyinBytes != null) {
+                val pyLen = foldPinyinToPlainAscii(rawBytes, ke + 1, defTab, pyScratch)
+                if (pyLen >= plainPinyinBytes.size) {
+                    if (pyLen == plainPinyinBytes.size && bytesMatchAt(pyScratch, 0, plainPinyinBytes)) {
+                        bucket = 1
+                    } else if (b3.size < limit && bytesMatchAt(pyScratch, 0, plainPinyinBytes)) {
+                        bucket = 3
+                    } else if (b5.size < limit && bytesContains(pyScratch, 0, pyLen, plainPinyinBytes)) {
+                        bucket = 5
+                    }
+                }
             }
-            if (bucket < 0) continue
 
-            // Cap weaker buckets once strong buckets are well populated
+            // 2. Check English definition bytes case-insensitively
+            if (bucket != 1 && defQueryAscii != null && defQueryAscii.isNotEmpty()) {
+                val defStart = defTab + 1
+                if (asciiStartsWithIgnoreCase(rawBytes, defStart, e, defQueryAscii)) {
+                    if (bucket < 0 || bucket > 4) bucket = 4
+                } else if (bucket < 0 && b5.size < limit && asciiContainsIgnoreCase(rawBytes, defStart, e, defQueryAscii)) {
+                    bucket = 5
+                }
+            }
+
+            if (bucket < 0) continue
             if (bucket == 5 && b5.size >= limit) continue
             if (bucket == 4 && b4.size >= limit) continue
             if (bucket == 3 && b3.size >= limit) continue
 
-            val hanzi = String(rawBytes, s, ke - s, Charsets.UTF_8)
-            val entry = DictionaryEntry(hanzi, pyRaw, defRaw, hskLookup(hanzi))
+            val entry = parseLine(i, 0) ?: continue
+            val enriched = entry.copy(hskLevel = hskLookup(entry.hanzi))
             when (bucket) {
-                1 -> b1.add(entry)
-                3 -> b3.add(entry)
-                4 -> b4.add(entry)
-                5 -> b5.add(entry)
+                1 -> b1.add(enriched)
+                3 -> b3.add(enriched)
+                4 -> b4.add(enriched)
+                5 -> b5.add(enriched)
             }
-            if (totalFound() >= limit * 2 && b1.size >= 20) break
+            if (b1.size >= limit && b3.size >= limit) break
         }
 
         val out = ArrayList<DictionaryEntry>(limit)
@@ -246,6 +257,73 @@ internal object CcCedictStore {
         addSorted(b4)
         addSorted(b5)
         return out
+    }
+
+    /**
+     * Folds a UTF-8 tone-marked pinyin byte slice into lowercase tone-stripped ASCII
+     * without spaces (e.g. "lǜ chá" -> "lvcha") directly into [dest].
+     */
+    private fun foldPinyinToPlainAscii(buf: ByteArray, start: Int, end: Int, dest: ByteArray): Int {
+        var i = start
+        var out = 0
+        val cap = dest.size
+        while (i < end && out < cap) {
+            val b0 = buf[i].toInt() and 0xFF
+            if (b0 < 0x80) {
+                if (b0 != 0x20) { // skip space
+                    dest[out++] = if (b0 in 0x41..0x5A) (b0 + 32).toByte() else b0.toByte()
+                }
+                i++
+            } else if ((b0 and 0xE0) == 0xC0 && i + 1 < end) {
+                val b1 = buf[i + 1].toInt() and 0xFF
+                val cp = ((b0 and 0x1F) shl 6) or (b1 and 0x3F)
+                val mapped: Byte = when (cp) {
+                    0x0101, 0x00E1, 0x01CE, 0x00E0, 0x0100, 0x00C1, 0x01CD, 0x00C0 -> 'a'.code.toByte()
+                    0x0113, 0x00E9, 0x011B, 0x00E8, 0x0112, 0x00C9, 0x011A, 0x00C8 -> 'e'.code.toByte()
+                    0x012B, 0x00ED, 0x01D0, 0x00EC, 0x012A, 0x00CD, 0x01CF, 0x00CC -> 'i'.code.toByte()
+                    0x014D, 0x00F3, 0x01D2, 0x00F2, 0x014C, 0x00D3, 0x01D1, 0x00D2 -> 'o'.code.toByte()
+                    0x016B, 0x00FA, 0x01D4, 0x00F9, 0x016A, 0x00DA, 0x01D3, 0x00D9 -> 'u'.code.toByte()
+                    0x01D6, 0x01D8, 0x01DA, 0x01DC, 0x00FC, 0x01D5, 0x01D7, 0x01D9, 0x01DB, 0x00DC -> 'v'.code.toByte()
+                    else -> 0
+                }
+                if (mapped != 0.toByte()) dest[out++] = mapped
+                i += 2
+            } else if ((b0 and 0xF0) == 0xE0) {
+                i += 3
+            } else {
+                i += 4
+            }
+        }
+        return out
+    }
+
+    private fun asciiStartsWithIgnoreCase(buf: ByteArray, start: Int, end: Int, lowerNeedle: ByteArray): Boolean {
+        val len = lowerNeedle.size
+        if (end - start < len) return false
+        for (k in 0 until len) {
+            var b = buf[start + k].toInt() and 0xFF
+            if (b in 0x41..0x5A) b += 32
+            if (b != (lowerNeedle[k].toInt() and 0xFF)) return false
+        }
+        return true
+    }
+
+    private fun asciiContainsIgnoreCase(buf: ByteArray, start: Int, end: Int, lowerNeedle: ByteArray): Boolean {
+        val len = lowerNeedle.size
+        if (len == 0) return true
+        val limit = end - len
+        if (limit < start) return false
+        val first = lowerNeedle[0].toInt() and 0xFF
+        var i = start
+        while (i <= limit) {
+            var b = buf[i].toInt() and 0xFF
+            if (b in 0x41..0x5A) b += 32
+            if (b == first && asciiStartsWithIgnoreCase(buf, i, end, lowerNeedle)) {
+                return true
+            }
+            i++
+        }
+        return false
     }
 
     private fun parseLine(idx: Int, hskLevel: Int): DictionaryEntry? {

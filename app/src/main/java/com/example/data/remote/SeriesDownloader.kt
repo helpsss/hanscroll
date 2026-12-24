@@ -47,6 +47,155 @@ class SeriesDownloader(
         startDownload(seriesId, unreadOnly = false, limit = limit)
     }
 
+    /**
+     * Downloads the next [count] chapters ahead of the chapter the user is currently reading.
+     * - If the chapter belongs to a saved Series, downloads the next [count] un-downloaded chapters after its index.
+     * - If it's a standalone web chapter (e.g. opened directly from Qidian without saving the series),
+     *   walks the `nextChapterUrl` chain up to [count] new chapters and saves each offline in Room.
+     */
+    fun downloadChaptersAhead(startArticleId: Long, count: Int = 10) {
+        val safeCount = count.coerceIn(1, 50)
+        downloadJob?.cancel()
+        downloadJob = scope.launch {
+            val startArticle = repository.getArticleById(startArticleId) ?: return@launch
+            val matchedChapter = repository.getSeriesChapterForArticle(startArticle)
+            val series = matchedChapter?.let { repository.getSeriesById(it.seriesId) }
+                ?: startArticle.seriesId?.let { repository.getSeriesById(it) }
+
+            if (series != null && matchedChapter != null) {
+                val targets = repository.getNextChaptersAheadInSeries(
+                    seriesId = series.id,
+                    afterChapterIndex = matchedChapter.chapterIndex,
+                    limit = safeCount
+                )
+                if (targets.isNotEmpty()) {
+                    downloadSeriesTargets(series.id, series.title, series.author, series.siteName, targets)
+                    return@launch
+                }
+            }
+
+            // Standalone chain walk via nextChapterUrl
+            val bookTitle = startArticle.englishTitle.ifBlank { startArticle.title }
+            val progressId = series?.id ?: -startArticle.id
+            val visited = HashSet<String>().apply {
+                if (startArticle.sourceUrl.isNotBlank()) add(startArticle.sourceUrl.trim())
+            }
+
+            var nextUrl = startArticle.nextChapterUrl.trim()
+            if (nextUrl.isBlank()) {
+                val (_, resolvedNext, _) = repository.getAdjacentSeriesChapterUrls(startArticle)
+                nextUrl = resolvedNext.trim()
+            }
+
+            if (nextUrl.isBlank()) {
+                _progress.value = SeriesDownloadProgress(
+                    seriesId = progressId,
+                    seriesTitle = bookTitle,
+                    current = 0,
+                    total = 0,
+                    succeeded = 0,
+                    skippedVip = 0,
+                    failed = 0,
+                    currentChapterTitle = "No next-chapter link found on this chapter.",
+                    isFinished = true
+                )
+                return@launch
+            }
+
+            var succeeded = 0
+            var skippedVip = 0
+            var failed = 0
+            var alreadyOffline = 0
+            var step = 0
+            var prevUrl = startArticle.sourceUrl.trim()
+
+            while (succeeded < safeCount && nextUrl.isNotBlank() && visited.add(nextUrl)) {
+                val existing = repository.getArticleBySourceUrl(nextUrl)
+                if (existing != null) {
+                    alreadyOffline++
+                    prevUrl = existing.sourceUrl.trim().ifBlank { nextUrl }
+                    nextUrl = existing.nextChapterUrl.trim()
+                    continue
+                }
+
+                step++
+                _progress.value = SeriesDownloadProgress(
+                    seriesId = progressId,
+                    seriesTitle = bookTitle,
+                    current = step,
+                    total = safeCount,
+                    succeeded = succeeded,
+                    skippedVip = skippedVip,
+                    failed = failed,
+                    currentChapterTitle = "Fetching chapter +$step…"
+                )
+
+                val cookies = try {
+                    CookieManager.getInstance().getCookie(nextUrl)
+                } catch (_: Throwable) {
+                    null
+                }
+
+                val result = articleFetcher.fetchFromUrl(nextUrl, cookies)
+                var stopChain = false
+                result.fold(
+                    onSuccess = { fetched ->
+                        if (fetched.isVipLocked) {
+                            skippedVip++
+                            stopChain = true
+                        } else {
+                            val resolvedPrev = fetched.prevChapterUrl.ifBlank { prevUrl }
+                            val resolvedNext = fetched.nextChapterUrl.trim()
+                            repository.importArticle(
+                                title = fetched.title.ifBlank { "Chapter +$step" },
+                                englishTitle = startArticle.englishTitle,
+                                author = startArticle.author,
+                                body = fetched.body,
+                                sourceUrl = nextUrl,
+                                category = startArticle.category.ifBlank {
+                                    if (nextUrl.contains("qidian.com", true)) "Qidian" else "Web"
+                                },
+                                hskLevel = startArticle.hskLevel,
+                                nextChapterUrl = resolvedNext,
+                                prevChapterUrl = resolvedPrev,
+                                seriesId = startArticle.seriesId,
+                                markAsReadNow = false
+                            )
+                            succeeded++
+                            prevUrl = nextUrl
+                            nextUrl = resolvedNext
+                        }
+                    },
+                    onFailure = {
+                        failed++
+                        stopChain = true
+                    }
+                )
+                if (stopChain) break
+                delay(300L)
+            }
+
+            val summary = when {
+                succeeded > 0 -> "$succeeded chapters saved offline"
+                alreadyOffline > 0 -> "Next $alreadyOffline chapters are already saved offline"
+                skippedVip > 0 -> "Stopped at VIP-locked chapter"
+                else -> "Could not download further chapters"
+            }
+
+            _progress.value = SeriesDownloadProgress(
+                seriesId = progressId,
+                seriesTitle = bookTitle,
+                current = succeeded.coerceAtLeast(step),
+                total = succeeded.coerceAtLeast(step),
+                succeeded = succeeded,
+                skippedVip = skippedVip,
+                failed = failed,
+                currentChapterTitle = summary,
+                isFinished = true
+            )
+        }
+    }
+
     fun cancel() {
         downloadJob?.cancel()
         downloadJob = null
@@ -68,92 +217,102 @@ class SeriesDownloader(
             } else {
                 repository.getNextFreeChapters(seriesId, limit)
             }
+            downloadSeriesTargets(seriesId, series.title, series.author, series.siteName, targets)
+        }
+    }
 
-            if (targets.isEmpty()) {
-                _progress.value = SeriesDownloadProgress(
-                    seriesId = seriesId,
-                    seriesTitle = series.title,
-                    current = 0,
-                    total = 0,
-                    succeeded = 0,
-                    skippedVip = 0,
-                    failed = 0,
-                    isFinished = true
-                )
-                return@launch
-            }
-
-            var succeeded = 0
-            var skippedVip = 0
-            var failed = 0
-
-            val allChapters = repository.getChaptersForSeries(seriesId)
-
-            targets.forEachIndexed { idx, ch ->
-                _progress.value = SeriesDownloadProgress(
-                    seriesId = seriesId,
-                    seriesTitle = series.title,
-                    current = idx + 1,
-                    total = targets.size,
-                    succeeded = succeeded,
-                    skippedVip = skippedVip,
-                    failed = failed,
-                    currentChapterTitle = ch.title
-                )
-
-                val cookies = try {
-                    CookieManager.getInstance().getCookie(ch.chapterUrl)
-                } catch (_: Throwable) {
-                    null
-                }
-
-                val result = articleFetcher.fetchFromUrl(ch.chapterUrl, cookies)
-                result.fold(
-                    onSuccess = { fetched ->
-                        if (fetched.isVipLocked) {
-                            repository.markChapterVipLocked(ch.id, seriesId)
-                            skippedVip++
-                        } else {
-                            val prevUrl = fetched.prevChapterUrl.ifBlank {
-                                allChapters.getOrNull(ch.chapterIndex - 1)?.chapterUrl.orEmpty()
-                            }
-                            val nextUrl = fetched.nextChapterUrl.ifBlank {
-                                allChapters.getOrNull(ch.chapterIndex + 1)?.chapterUrl.orEmpty()
-                            }
-                            val articleId = repository.importArticle(
-                                title = ch.title.ifBlank { fetched.title },
-                                englishTitle = series.title,
-                                author = series.author,
-                                body = fetched.body,
-                                sourceUrl = ch.chapterUrl,
-                                category = series.siteName,
-                                hskLevel = 5,
-                                nextChapterUrl = nextUrl,
-                                prevChapterUrl = prevUrl,
-                                seriesId = seriesId,
-                                chapterIndex = ch.chapterIndex
-                            )
-                            repository.markChapterDownloaded(ch.id, articleId, seriesId)
-                            succeeded++
-                        }
-                    },
-                    onFailure = {
-                        failed++
-                    }
-                )
-                delay(300L) // Be polite to source servers
-            }
-
+    private suspend fun downloadSeriesTargets(
+        seriesId: Long,
+        seriesTitle: String,
+        seriesAuthor: String,
+        seriesSiteName: String,
+        targets: List<SeriesChapterEntity>
+    ) {
+        if (targets.isEmpty()) {
             _progress.value = SeriesDownloadProgress(
                 seriesId = seriesId,
-                seriesTitle = series.title,
-                current = targets.size,
+                seriesTitle = seriesTitle,
+                current = 0,
+                total = 0,
+                succeeded = 0,
+                skippedVip = 0,
+                failed = 0,
+                isFinished = true
+            )
+            return
+        }
+
+        var succeeded = 0
+        var skippedVip = 0
+        var failed = 0
+
+        val allChapters = repository.getChaptersForSeries(seriesId)
+
+        targets.forEachIndexed { idx, ch ->
+            _progress.value = SeriesDownloadProgress(
+                seriesId = seriesId,
+                seriesTitle = seriesTitle,
+                current = idx + 1,
                 total = targets.size,
                 succeeded = succeeded,
                 skippedVip = skippedVip,
                 failed = failed,
-                isFinished = true
+                currentChapterTitle = ch.title
             )
+
+            val cookies = try {
+                CookieManager.getInstance().getCookie(ch.chapterUrl)
+            } catch (_: Throwable) {
+                null
+            }
+
+            val result = articleFetcher.fetchFromUrl(ch.chapterUrl, cookies)
+            result.fold(
+                onSuccess = { fetched ->
+                    if (fetched.isVipLocked) {
+                        repository.markChapterVipLocked(ch.id, seriesId)
+                        skippedVip++
+                    } else {
+                        val prevUrl = fetched.prevChapterUrl.ifBlank {
+                            allChapters.getOrNull(ch.chapterIndex - 1)?.chapterUrl.orEmpty()
+                        }
+                        val nextUrl = fetched.nextChapterUrl.ifBlank {
+                            allChapters.getOrNull(ch.chapterIndex + 1)?.chapterUrl.orEmpty()
+                        }
+                        val articleId = repository.importArticle(
+                            title = ch.title.ifBlank { fetched.title },
+                            englishTitle = seriesTitle,
+                            author = seriesAuthor,
+                            body = fetched.body,
+                            sourceUrl = ch.chapterUrl,
+                            category = seriesSiteName,
+                            hskLevel = 5,
+                            nextChapterUrl = nextUrl,
+                            prevChapterUrl = prevUrl,
+                            seriesId = seriesId,
+                            chapterIndex = ch.chapterIndex,
+                            markAsReadNow = false
+                        )
+                        repository.markChapterDownloaded(ch.id, articleId, seriesId)
+                        succeeded++
+                    }
+                },
+                onFailure = {
+                    failed++
+                }
+            )
+            delay(300L) // Be polite to source servers
         }
+
+        _progress.value = SeriesDownloadProgress(
+            seriesId = seriesId,
+            seriesTitle = seriesTitle,
+            current = targets.size,
+            total = targets.size,
+            succeeded = succeeded,
+            skippedVip = skippedVip,
+            failed = failed,
+            isFinished = true
+        )
     }
 }

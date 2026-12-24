@@ -100,9 +100,8 @@ class HanScrollRepository(
                 )
             )
         }
-        if (savedWordDao.count() == 0) {
-            savedWordDao.insertIgnoreAll(StarterLibrary.starterSavedWords())
-        }
+        // Do not pre-seed random flashcards — users start with a clean wordbook
+        // and can save words while reading, from the dictionary, or add HSK decks.
     }
 
     suspend fun importArticle(
@@ -116,9 +115,11 @@ class HanScrollRepository(
         nextChapterUrl: String = "",
         prevChapterUrl: String = "",
         seriesId: Long? = null,
-        chapterIndex: Int = -1
+        chapterIndex: Int = -1,
+        markAsReadNow: Boolean = true
     ): Long {
         val cleanUrl = sourceUrl.trim()
+        val readTimestamp = if (markAsReadNow) System.currentTimeMillis() else 0L
         if (cleanUrl.isNotBlank()) {
             val existing = articleDao.getBySourceUrl(cleanUrl)
             if (existing != null) {
@@ -129,7 +130,7 @@ class HanScrollRepository(
                     prevChapterUrl = prevChapterUrl.trim().ifBlank { existing.prevChapterUrl },
                     seriesId = seriesId ?: existing.seriesId,
                     chapterIndex = if (chapterIndex >= 0) chapterIndex else existing.chapterIndex,
-                    lastReadAt = System.currentTimeMillis()
+                    lastReadAt = if (markAsReadNow) readTimestamp else existing.lastReadAt
                 )
                 articleDao.update(updated)
                 return existing.id
@@ -159,7 +160,7 @@ class HanScrollRepository(
             prevChapterUrl = prevChapterUrl.trim(),
             seriesId = seriesId,
             chapterIndex = chapterIndex,
-            lastReadAt = System.currentTimeMillis(),
+            lastReadAt = readTimestamp,
             createdAt = System.currentTimeMillis()
         )
         val id = articleDao.insert(article)
@@ -171,6 +172,29 @@ class HanScrollRepository(
             }
         }
         return id
+    }
+
+    suspend fun getArticleById(id: Long): ArticleEntity? = articleDao.getById(id)
+
+    suspend fun getArticleBySourceUrl(url: String): ArticleEntity? {
+        val clean = url.trim()
+        if (clean.isEmpty()) return null
+        return articleDao.getBySourceUrl(clean)
+    }
+
+    suspend fun getSeriesChapterForArticle(article: ArticleEntity): SeriesChapterEntity? {
+        return seriesChapterDao.getByArticleId(article.id)
+            ?: if (article.sourceUrl.isNotBlank()) seriesChapterDao.getByUrl(article.sourceUrl.trim()) else null
+    }
+
+    suspend fun getNextChaptersAheadInSeries(
+        seriesId: Long,
+        afterChapterIndex: Int,
+        limit: Int
+    ): List<SeriesChapterEntity> {
+        return seriesChapterDao.getForSeries(seriesId)
+            .filter { it.chapterIndex > afterChapterIndex && !it.isDownloaded && !it.isVipLocked }
+            .take(limit)
     }
 
     suspend fun getArticleIdByUrl(url: String): Long? {

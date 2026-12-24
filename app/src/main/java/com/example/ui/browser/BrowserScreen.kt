@@ -95,7 +95,8 @@ private const val DESKTOP_CHROME_USER_AGENT =
 @Composable
 fun BrowserScreen(
     viewModel: BrowserViewModel,
-    initialUrl: String?,
+    pendingUrl: String?,
+    onConsumePendingUrl: () -> Unit,
     onOpenReader: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -103,10 +104,13 @@ fun BrowserScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val focusManager = LocalFocusManager.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var lastBackUrl by remember { mutableStateOf("") }
+    var lastBackTimeMs by remember { mutableStateOf(0L) }
 
-    LaunchedEffect(initialUrl) {
-        if (!initialUrl.isNullOrBlank() && initialUrl != uiState.currentUrl) {
-            viewModel.openUrl(initialUrl)
+    LaunchedEffect(pendingUrl) {
+        if (!pendingUrl.isNullOrBlank()) {
+            viewModel.openUrl(pendingUrl)
+            onConsumePendingUrl()
         }
     }
 
@@ -122,9 +126,14 @@ fun BrowserScreen(
 
     BackHandler(enabled = isBrowsing) {
         val wv = webViewRef
-        if (wv != null && wv.canGoBack()) {
+        val now = System.currentTimeMillis()
+        val stuckInRedirectLoop = uiState.currentUrl == lastBackUrl && (now - lastBackTimeMs) < 2000L
+        if (wv != null && wv.canGoBack() && !stuckInRedirectLoop) {
+            lastBackUrl = uiState.currentUrl
+            lastBackTimeMs = now
             wv.goBack()
         } else {
+            lastBackUrl = ""
             viewModel.goHome()
         }
     }

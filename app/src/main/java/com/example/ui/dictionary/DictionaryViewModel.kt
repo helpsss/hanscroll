@@ -16,8 +16,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -45,6 +48,7 @@ private data class DictSelectionState(
     val feedback: String? = null
 )
 
+@OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class DictionaryViewModel(
     private val repository: HanScrollRepository,
     private val ttsManager: ChineseTtsManager,
@@ -52,12 +56,21 @@ class DictionaryViewModel(
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
+    // Synchronous query flow bound directly to OutlinedTextField so IME / typing never snaps back
+    val query: StateFlow<String> = _query.asStateFlow()
+
     private val _selectedHsk = MutableStateFlow<Int?>(null)
     private val _selection = MutableStateFlow(DictSelectionState())
     private var cachedLibraryBodies: List<String> = emptyList()
 
-    private val searchResultsFlow = combine(_query, _selectedHsk, ChineseDictionary.readyVersion) { query, hsk, _ ->
-        Triple(query, hsk, ChineseDictionary.search(query, hsk))
+    private val searchResultsFlow = combine(
+        _query.debounce(90L),
+        _selectedHsk,
+        ChineseDictionary.readyVersion
+    ) { q, hsk, _ ->
+        q to hsk
+    }.mapLatest { (q, hsk) ->
+        Triple(q, hsk, ChineseDictionary.search(q, hsk))
     }.flowOn(Dispatchers.Default)
 
     val uiState: StateFlow<DictionaryUiState> = combine(

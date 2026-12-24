@@ -39,18 +39,18 @@ val PineJadeDarkContainer = Color(0xFF163D37)
 val OchreDark = Color(0xFFE9BA6E)
 val OchreDarkContainer = Color(0xFF4A3107)
 
-// Tone Colors for Mandarin Pinyin (readable & distinct on light/dark)
-val Tone1Light = Color(0xFFB43B2E) // High level — Cinnabar
-val Tone2Light = Color(0xFF246A5E) // Rising — Pine Jade
-val Tone3Light = Color(0xFF9C6513) // Dipping — Ochre
-val Tone4Light = Color(0xFF2B5487) // Falling — Indigo Ink
-val Tone5Light = Color(0xFF6F6860) // Neutral — Ash
+// Tone Colors for Mandarin Pinyin — standard Pleco Red / Green / Blue / Purple / Gray
+val Tone1Light = Color(0xFFE51C23) // 1st tone (ā) — Red
+val Tone2Light = Color(0xFF008000) // 2nd tone (á) — Green
+val Tone3Light = Color(0xFF0044CC) // 3rd tone (ǎ) — Blue
+val Tone4Light = Color(0xFF800080) // 4th tone (à) — Purple
+val Tone5Light = Color(0xFF808080) // 5th tone (a) — Gray
 
-val Tone1Dark = Color(0xFFF28B7E)
-val Tone2Dark = Color(0xFF7ECAB9)
-val Tone3Dark = Color(0xFFEDC072)
-val Tone4Dark = Color(0xFF8AB4E8)
-val Tone5Dark = Color(0xFF9E988E)
+val Tone1Dark = Color(0xFFFF5252) // 1st tone (ā) — Red (dark contrast)
+val Tone2Dark = Color(0xFF5CD65C) // 2nd tone (á) — Green (dark contrast)
+val Tone3Dark = Color(0xFF5C9DFF) // 3rd tone (ǎ) — Blue (dark contrast)
+val Tone4Dark = Color(0xFFC77DFF) // 4th tone (à) — Purple (dark contrast)
+val Tone5Dark = Color(0xFF9E9E9E) // 5th tone (a) — Gray (dark contrast)
 
 // HSK Level Indicator Colors
 val Hsk1Color = Color(0xFF2E7D6B)

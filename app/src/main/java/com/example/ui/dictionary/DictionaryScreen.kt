@@ -77,6 +77,7 @@ fun DictionaryScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val queryText by viewModel.query.collectAsStateWithLifecycle()
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
 
     Scaffold(
@@ -103,8 +104,9 @@ fun DictionaryScreen(
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
+                        val countLabel = java.text.NumberFormat.getIntegerInstance().format(uiState.totalLexiconSize)
                         Text(
-                            text = "${uiState.totalLexiconSize} offline entries · Tap any word for examples & deck save",
+                            text = "$countLabel offline CC-CEDICT entries · Tap any word for examples & deck save",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -148,12 +150,12 @@ fun DictionaryScreen(
 
                 item(key = "dict_search") {
                     OutlinedTextField(
-                        value = uiState.query,
+                        value = queryText,
                         onValueChange = viewModel::updateQuery,
                         placeholder = { Text(stringResource(R.string.dictionary_search_hint)) },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         trailingIcon = {
-                            if (uiState.query.isNotEmpty()) {
+                            if (queryText.isNotEmpty()) {
                                 IconButton(onClick = { viewModel.updateQuery("") }) {
                                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
                                 }
