@@ -212,10 +212,135 @@ object WebExtractorScript {
             bookTitle = cleanText(bookEl.innerText || bookEl.textContent).slice(0, 60);
           }
 
-          // 5. Find next / previous chapter links across Qidian & general web-novel sites
+          // 5. Find next / previous chapter links — Qidian-first deep extraction + general fallback
           var nextUrl = '';
           var prevUrl = '';
           var catalogUrl = '';
+
+          var qidianBookId = '';
+          var qidianChapterId = '';
+          var qidianHost = host.indexOf('www.qidian.com') !== -1 ? 'https://www.qidian.com' : 'https://m.qidian.com';
+          if (isQidian) {
+            var qPathMatch = window.location.pathname.match(/\/chapter\/(\d+)\/(\d+)/);
+            if (qPathMatch) {
+              qidianBookId = qPathMatch[1];
+              qidianChapterId = qPathMatch[2];
+            } else {
+              var qBookMatch = window.location.pathname.match(/\/book\/(\d+)/);
+              if (qBookMatch) qidianBookId = qBookMatch[1];
+            }
+            if (qidianBookId) {
+              catalogUrl = qidianHost + '/book/' + qidianBookId + (qidianHost.indexOf('m.qidian.com') !== -1 ? '/catalog/' : '/#Catalog');
+            }
+          }
+
+          function qidianChapterUrl(rawId) {
+            if (!qidianBookId || !rawId) return '';
+            var idStr = String(rawId).trim();
+            if (!/^\d{4,}$/.test(idStr)) return '';
+            if (idStr === '0' || idStr === '-1' || idStr === qidianChapterId) return '';
+            return qidianHost + '/chapter/' + qidianBookId + '/' + idStr + '/';
+          }
+
+          function extractQidianJsonIds(obj, depth) {
+            if (!obj || typeof obj !== 'object' || depth > 7) return;
+            try {
+              var keys = Object.keys(obj);
+              for (var i = 0; i < keys.length; i++) {
+                var key = keys[i];
+                var lk = key.toLowerCase();
+                var val = obj[key];
+                if (!nextUrl && (lk === 'nextchapterurl' || lk === 'nexturl' || lk === 'next_url') && typeof val === 'string' && val.length > 2) {
+                  var nu = absUrl(val);
+                  if (nu && nu !== window.location.href) nextUrl = nu;
+                }
+                if (!prevUrl && (lk === 'prevchapterurl' || lk === 'prevurl' || lk === 'prev_url') && typeof val === 'string' && val.length > 2) {
+                  var pu = absUrl(val);
+                  if (pu && pu !== window.location.href) prevUrl = pu;
+                }
+                if (!nextUrl && (lk === 'next' || lk === 'nextid' || lk === 'nextcid' || lk === 'nextchapterid' || lk === 'next_chapter_id')) {
+                  if (typeof val === 'number' || typeof val === 'string') {
+                    var qnu = qidianChapterUrl(val);
+                    if (qnu) nextUrl = qnu;
+                  }
+                }
+                if (!prevUrl && (lk === 'prev' || lk === 'previd' || lk === 'prevcid' || lk === 'prevchapterid' || lk === 'prev_chapter_id')) {
+                  if (typeof val === 'number' || typeof val === 'string') {
+                    var qpu = qidianChapterUrl(val);
+                    if (qpu) prevUrl = qpu;
+                  }
+                }
+                if (val && typeof val === 'object' && (!nextUrl || !prevUrl)) {
+                  extractQidianJsonIds(val, depth + 1);
+                }
+              }
+            } catch (e) {}
+          }
+
+          // 5a. Qidian live JS state objects & SSR JSON script tags
+          if (isQidian) {
+            try { if (window.g_data && window.g_data.chapter) extractQidianJsonIds(window.g_data.chapter, 0); } catch (e) {}
+            try { if (window.__INITIAL_STATE__) extractQidianJsonIds(window.__INITIAL_STATE__, 0); } catch (e) {}
+            try { if (window.__NEXT_DATA__) extractQidianJsonIds(window.__NEXT_DATA__, 0); } catch (e) {}
+            try { if (window.__NUXT__) extractQidianJsonIds(window.__NUXT__, 0); } catch (e) {}
+
+            var ssrIds = ['vite-plugin-ssr_pageContext', '__NEXT_DATA__', '__INITIAL_STATE__'];
+            for (var si = 0; si < ssrIds.length && (!nextUrl || !prevUrl); si++) {
+              var ssrEl = document.getElementById(ssrIds[si]);
+              if (ssrEl && ssrEl.textContent) {
+                try {
+                  extractQidianJsonIds(JSON.parse(ssrEl.textContent), 0);
+                } catch (e) {}
+              }
+            }
+
+            // Fallback regex scan over inline scripts on Qidian for chapter IDs / URLs
+            if ((!nextUrl || !prevUrl) && qidianBookId) {
+              var scripts = document.querySelectorAll('script:not([src])');
+              for (var sc = 0; sc < scripts.length && (!nextUrl || !prevUrl); sc++) {
+                var txt = scripts[sc].textContent || '';
+                if (txt.length < 20 || txt.indexOf('next') === -1 && txt.indexOf('prev') === -1) continue;
+                if (!nextUrl) {
+                  var nm = txt.match(/["']?(?:nextChapterUrl|nextUrl)["']?\s*[:=]\s*["']([^"']+)["']/i);
+                  if (nm && nm[1]) {
+                    var parsedNu = absUrl(nm[1].replace(/\\u002F/gi, '/').replace(/\\\//g, '/'));
+                    if (parsedNu && parsedNu !== window.location.href) nextUrl = parsedNu;
+                  }
+                }
+                if (!nextUrl) {
+                  var nIdM = txt.match(/["']?(?:nextChapterId|nextCid|nextId|next)["']?\s*[:=]\s*["']?(\d{5,})["']?/);
+                  if (nIdM && nIdM[1]) nextUrl = qidianChapterUrl(nIdM[1]);
+                }
+                if (!prevUrl) {
+                  var pm = txt.match(/["']?(?:prevChapterUrl|prevUrl)["']?\s*[:=]\s*["']([^"']+)["']/i);
+                  if (pm && pm[1]) {
+                    var parsedPu = absUrl(pm[1].replace(/\\u002F/gi, '/').replace(/\\\//g, '/'));
+                    if (parsedPu && parsedPu !== window.location.href) prevUrl = parsedPu;
+                  }
+                }
+                if (!prevUrl) {
+                  var pIdM = txt.match(/["']?(?:prevChapterId|prevCid|prevId|prev)["']?\s*[:=]\s*["']?(\d{5,})["']?/);
+                  if (pIdM && pIdM[1]) prevUrl = qidianChapterUrl(pIdM[1]);
+                }
+              }
+            }
+
+            // Explicit Qidian DOM IDs / data attributes
+            if (!nextUrl) {
+              var qNextEl = document.querySelector('#j_chapterNext, .j_chapterNext, a[data-eid="qd_R109"], [data-nid], .jsNext');
+              if (qNextEl) {
+                nextUrl = absUrl(qNextEl.getAttribute('href') || qNextEl.getAttribute('data-url') || qNextEl.getAttribute('data-href') || '') ||
+                  qidianChapterUrl(qNextEl.getAttribute('data-nid') || qNextEl.getAttribute('data-next') || qNextEl.getAttribute('data-chapter-id') || '');
+              }
+            }
+            if (!prevUrl) {
+              var qPrevEl = document.querySelector('#j_chapterPrev, .j_chapterPrev, a[data-eid="qd_R107"], [data-pid], .jsPrev');
+              if (qPrevEl) {
+                prevUrl = absUrl(qPrevEl.getAttribute('href') || qPrevEl.getAttribute('data-url') || qPrevEl.getAttribute('data-href') || '') ||
+                  qidianChapterUrl(qPrevEl.getAttribute('data-pid') || qPrevEl.getAttribute('data-prev') || qPrevEl.getAttribute('data-chapter-id') || '');
+              }
+            }
+          }
 
           function checkCandidateUrl(el) {
             if (!el) return '';
@@ -225,6 +350,13 @@ object WebExtractorScript {
             var dataUrl = el.getAttribute('data-url') || el.getAttribute('data-href') || '';
             u = absUrl(dataUrl);
             if (u) return u;
+            if (isQidian && qidianBookId) {
+              var dataId = el.getAttribute('data-nid') || el.getAttribute('data-pid') ||
+                el.getAttribute('data-next') || el.getAttribute('data-prev') ||
+                el.getAttribute('data-cid') || el.getAttribute('data-chapter-id') || '';
+              var qu = qidianChapterUrl(dataId);
+              if (qu) return qu;
+            }
             var onclick = el.getAttribute('onclick') || '';
             var m = onclick.match(/(?:location\.href|window\.location|open)\s*=\s*['"]([^'"]+)['"]/) ||
                     onclick.match(/open\(\s*['"]([^'"]+)['"]/);
@@ -232,65 +364,48 @@ object WebExtractorScript {
             return '';
           }
 
-          // <link rel="next|prev"> metadata first
-          var metaNext = document.querySelector('link[rel="next"]');
-          if (metaNext) nextUrl = absUrl(metaNext.getAttribute('href'));
-          var metaPrev = document.querySelector('link[rel="prev"]');
-          if (metaPrev) prevUrl = absUrl(metaPrev.getAttribute('href'));
+          // 5b. <link rel="next|prev"> metadata
+          if (!nextUrl) {
+            var metaNext = document.querySelector('link[rel="next"]');
+            if (metaNext) nextUrl = absUrl(metaNext.getAttribute('href'));
+          }
+          if (!prevUrl) {
+            var metaPrev = document.querySelector('link[rel="prev"]');
+            if (metaPrev) prevUrl = absUrl(metaPrev.getAttribute('href'));
+          }
 
-          var nextLabelRe = /^(下一章|下章|下一节|下一回|下一页|下页|继续阅读|next(\s*chapter)?|→)$/i;
-          var prevLabelRe = /^(上一章|上章|上一节|上一回|上一页|上页|prev(ious)?(\s*chapter)?|←)$/i;
-          var catalogLabelRe = /^(目录|章节目录|返回目录|书目|contents|catalog|chapters)$/i;
-          var nextClassRe = /chapterNext|j_chapterNext|btnNext|next[-_]?chapter|pb[-_]?next|pt[-_]?next|page[-_]?next|link[-_]?next|read[-_]?next|foot[-_]?next|a[-_]?next/i;
-          var prevClassRe = /chapterPrev|j_chapterPrev|btnPrev|prev[-_]?chapter|pb[-_]?prev|pt[-_]?prev|page[-_]?prev|link[-_]?prev|read[-_]?prev|foot[-_]?prev|a[-_]?prev/i;
+          // 5c. Scan all links, buttons, and data-attribute elements
+          var nextLabelRe = /(下一章|下章|下一节|下一回|下一页|下页|继续阅读|next\s*chapter|^next$|^→$)/i;
+          var prevLabelRe = /(上一章|上章|上一节|上一回|上一页|上页|prev(?:ious)?\s*chapter|^prev$|^←$)/i;
+          var catalogLabelRe = /(^目录$|章节目录|返回目录|^书目$|^contents$|^catalog$|^chapters$)/i;
+          var nextClassRe = /chapterNext|j_chapterNext|btnNext|next[-_]?chapter|pb[-_]?next|pt[-_]?next|page[-_]?next|link[-_]?next|read[-_]?next|foot[-_]?next|a[-_]?next|jsNext/i;
+          var prevClassRe = /chapterPrev|j_chapterPrev|btnPrev|prev[-_]?chapter|pb[-_]?prev|pt[-_]?prev|page[-_]?prev|link[-_]?prev|read[-_]?prev|foot[-_]?prev|a[-_]?prev|jsPrev/i;
           var catalogClassRe = /catalog|chapter[-_]?list|j_chapterList|book[-_]?catalog|btnCatalog|directory|toc/i;
 
-          var interactables = document.querySelectorAll('a, button, [data-url], [data-href]');
+          var interactables = document.querySelectorAll('a, button, [role="button"], [data-url], [data-href], [data-nid], [data-pid]');
           for (var k = 0; k < interactables.length; k++) {
             var a = interactables[k];
             var label = cleanText(a.innerText || a.textContent || a.getAttribute('aria-label') || a.getAttribute('title') || '');
+            if (label.length > 30) continue;
             var cls = (a.className && typeof a.className === 'string' ? a.className : '') + ' ' + (a.id || '') + ' ' + (a.getAttribute('rel') || '');
             var candidate = checkCandidateUrl(a);
             if (!candidate) continue;
 
-            if (!nextUrl && (
-              nextLabelRe.test(label) ||
-              label.indexOf('下一章') === 0 ||
-              label.indexOf('下一节') === 0 ||
-              label.indexOf('下一页') === 0 ||
-              label.indexOf('继续阅读') === 0 ||
-              nextClassRe.test(cls)
-            )) {
+            if (!nextUrl && (nextLabelRe.test(label) || nextClassRe.test(cls))) {
               nextUrl = candidate;
             }
-            if (!prevUrl && (
-              prevLabelRe.test(label) ||
-              label.indexOf('上一章') === 0 ||
-              label.indexOf('上一节') === 0 ||
-              label.indexOf('上一页') === 0 ||
-              prevClassRe.test(cls)
-            )) {
+            if (!prevUrl && (prevLabelRe.test(label) || prevClassRe.test(cls))) {
               prevUrl = candidate;
             }
             if (!catalogUrl && (
               catalogLabelRe.test(label) ||
-              label.indexOf('章节目录') !== -1 ||
               (catalogClassRe.test(cls) && /book|catalog|list|index|chap/i.test(candidate))
             )) {
               catalogUrl = candidate;
             }
           }
 
-          // Qidian book catalog fallback derived from /chapter/<bookId>/<chapterId>/ or /book/<bookId>/
-          if (!catalogUrl && isQidian) {
-            var qm = window.location.pathname.match(/\/chapter\/(\d+)\//) ||
-                     window.location.pathname.match(/\/book\/(\d+)/);
-            if (qm && qm[1]) {
-              catalogUrl = 'https://m.qidian.com/book/' + qm[1] + '/catalog/';
-            }
-          }
-
-          // Avoid falsely treating the same URL as next/prev
+          // Avoid falsely treating the same URL or non-chapter home/book URL as next/prev
           if (nextUrl === window.location.href) nextUrl = '';
           if (prevUrl === window.location.href) prevUrl = '';
 

@@ -25,7 +25,7 @@ object ChineseDictionary {
     }
 
     private val entryMap: Map<String, DictionaryEntry> by lazy {
-        val map = LinkedHashMap<String, DictionaryEntry>(2200)
+        val map = LinkedHashMap<String, DictionaryEntry>(5500)
         // Prefer earlier/more complete entries if duplicates appear
         for (entry in ChineseLexiconCore.entries) {
             map.putIfAbsent(entry.hanzi, entry)
@@ -36,7 +36,16 @@ object ChineseDictionary {
         for (entry in ChineseLexiconCommon.entries) {
             map.putIfAbsent(entry.hanzi, entry)
         }
+        for (entry in ChineseLexiconWebNovel.entries) {
+            map.putIfAbsent(entry.hanzi, entry)
+        }
         for (entry in ChineseLexiconChars.entries) {
+            map.putIfAbsent(entry.hanzi, entry)
+        }
+        for (entry in ChineseLexiconCharsMore.entries) {
+            map.putIfAbsent(entry.hanzi, entry)
+        }
+        for (entry in ChineseLexiconCharsExtended.entries) {
             map.putIfAbsent(entry.hanzi, entry)
         }
         map
@@ -205,5 +214,28 @@ object ChineseDictionary {
                     if (!converted.isNullOrBlank()) converted else key
                 }
         }.joinToString(" ")
+    }
+
+    /**
+     * Builds an instant offline character-by-character breakdown for unknown multi-character words.
+     */
+    fun characterBreakdown(
+        hanzi: String,
+        savedWords: Map<String, SavedWordEntity> = emptyMap()
+    ): String {
+        if (hanzi.length < 2) return ""
+        val parts = hanzi.mapNotNull { ch ->
+            val key = ch.toString()
+            val entry = savedWords[key]?.let {
+                DictionaryEntry(it.hanzi, it.pinyin, it.definition, it.hskLevel)
+            } ?: entryMap[key] ?: return@mapNotNull null
+            val shortDef = entry.definition.substringBefore(';').substringBefore(',').trim()
+            "$key (${entry.pinyin}: $shortDef)"
+        }
+        return if (parts.size >= 2 || (parts.isNotEmpty() && parts.size == hanzi.length)) {
+            parts.joinToString(" · ")
+        } else {
+            ""
+        }
     }
 }

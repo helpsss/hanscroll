@@ -14,13 +14,17 @@ import com.example.data.local.PinyinMode
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReaderSettings
 import com.example.data.local.SavedWordEntity
-import com.example.data.repository.HanScrollRepository
 import com.example.data.remote.SentenceTranslator
+import com.example.data.repository.HanScrollRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -55,12 +59,27 @@ data class SelectedSentenceDetail(
     val anchorRect: Rect? = null
 )
 
+private data class SegmentedChapterData(
+    val articleId: Long = -1L,
+    val titleTokens: List<TextToken> = emptyList(),
+    val bookTitleTokens: List<TextToken> = emptyList(),
+    val paragraphs: List<List<TextToken>> = emptyList(),
+    val sentences: List<String> = emptyList(),
+    val savedWordsMap: Map<String, SavedWordEntity> = emptyMap(),
+    val resolvedPrevUrl: String = "",
+    val resolvedNextUrl: String = "",
+    val resolvedCatalogUrl: String = ""
+)
+
 data class ReaderUiState(
     val article: ArticleEntity? = null,
     val titleTokens: List<TextToken> = emptyList(),
     val bookTitleTokens: List<TextToken> = emptyList(),
     val paragraphs: List<List<TextToken>> = emptyList(),
     val sentences: List<String> = emptyList(),
+    val prevChapterUrl: String = "",
+    val nextChapterUrl: String = "",
+    val catalogUrl: String = "",
     val settings: ReaderSettings = ReaderSettings(),
     val savedWordsMap: Map<String, SavedWordEntity> = emptyMap(),
     val ttsState: TtsState = TtsState(),
@@ -81,42 +100,54 @@ class ReaderViewModel(
     private val _selectedSentence = MutableStateFlow<SelectedSentenceDetail?>(null)
     private var translateJob: Job? = null
     private var wordLookupJob: Job? = null
+    private var progressWriteJob: Job? = null
+    private var pendingProgress: Triple<Long, Float, Int>? = null
     private var maxParagraphLogged = -1
 
     private val _selectionState = combine(_selectedWord, _selectedSentence) { w, s -> w to s }
 
-    val uiState: StateFlow<ReaderUiState> = combine(
-        repository.observeArticle(articleId),
-        repository.savedWords,
-        preferences.settings,
-        ttsManager.state,
-        _selectionState
-    ) { article, savedWords, settings, ttsState, (selectedWord, selectedSentence) ->
-        val savedMap = savedWords.associateBy { it.hanzi }
-        val segmentedParagraphs = mutableListOf<List<TextToken>>()
-        val allSentences = mutableListOf<String>()
-        var titleTokens: List<TextToken> = emptyList()
-        var bookTitleTokens: List<TextToken> = emptyList()
+    // Emit only when the actual text / navigation fields change — NEVER on scroll progress writes!
+    private val articleTextFlow = repository.observeArticle(articleId)
+        .distinctUntilChanged { old, new ->
+            old?.id == new?.id &&
+                old?.title == new?.title &&
+                old?.englishTitle == new?.englishTitle &&
+                old?.body == new?.body &&
+                old?.sourceUrl == new?.sourceUrl &&
+                old?.nextChapterUrl == new?.nextChapterUrl &&
+                old?.prevChapterUrl == new?.prevChapterUrl
+        }
 
-        if (article != null) {
+    // Heavy segmentation & name detection runs ONCE on Dispatchers.Default, completely off the UI thread.
+    private val segmentedChapterFlow = combine(
+        articleTextFlow,
+        repository.savedWords
+    ) { article, savedWords ->
+        val savedMap = savedWords.associateBy { it.hanzi }
+        if (article == null) {
+            SegmentedChapterData(savedWordsMap = savedMap)
+        } else {
             val detectedNames = ChineseDictionary.detectCharacterNames(article.title + "\n" + article.body)
-            if (article.title.any { PinyinUtils.isCjkChar(it) }) {
-                titleTokens = ChineseDictionary.segmentParagraph(
+            val titleTokens = if (article.title.any { PinyinUtils.isCjkChar(it) }) {
+                ChineseDictionary.segmentParagraph(
                     paragraph = article.title,
                     savedWords = savedMap,
                     sentenceOffset = TITLE_SENTENCE_INDEX,
                     detectedNames = detectedNames
                 ).first.map { it.copy(sentenceIndex = TITLE_SENTENCE_INDEX) }
-            }
-            if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
-                bookTitleTokens = ChineseDictionary.segmentParagraph(
+            } else emptyList()
+
+            val bookTitleTokens = if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
+                ChineseDictionary.segmentParagraph(
                     paragraph = article.englishTitle,
                     savedWords = savedMap,
                     sentenceOffset = BOOK_TITLE_SENTENCE_INDEX,
                     detectedNames = detectedNames
                 ).first.map { it.copy(sentenceIndex = BOOK_TITLE_SENTENCE_INDEX) }
-            }
+            } else emptyList()
+
             val rawParagraphs = PinyinUtils.splitParagraphs(article.body)
+            val segmentedParagraphs = ArrayList<List<TextToken>>(rawParagraphs.size)
             var offset = 0
             for (para in rawParagraphs) {
                 val (tokens, nextOffset) = ChineseDictionary.segmentParagraph(
@@ -128,14 +159,37 @@ class ReaderViewModel(
                 segmentedParagraphs.add(tokens)
                 offset = nextOffset
             }
-            allSentences.addAll(PinyinUtils.splitSentences(article.body))
-            if (maxParagraphLogged < 0) {
-                maxParagraphLogged = article.currentParagraphIndex
-            }
+
+            val allSentences = PinyinUtils.splitSentences(article.body)
+            val (prevUrl, nextUrl, catalogUrl) = repository.getAdjacentSeriesChapterUrls(article)
+
+            SegmentedChapterData(
+                articleId = article.id,
+                titleTokens = titleTokens,
+                bookTitleTokens = bookTitleTokens,
+                paragraphs = segmentedParagraphs,
+                sentences = allSentences,
+                savedWordsMap = savedMap,
+                resolvedPrevUrl = prevUrl,
+                resolvedNextUrl = nextUrl,
+                resolvedCatalogUrl = catalogUrl
+            )
+        }
+    }.flowOn(Dispatchers.Default)
+
+    val uiState: StateFlow<ReaderUiState> = combine(
+        repository.observeArticle(articleId),
+        segmentedChapterFlow,
+        preferences.settings,
+        ttsManager.state,
+        _selectionState
+    ) { article, segmented, settings, ttsState, (selectedWord, selectedSentence) ->
+        if (article != null && maxParagraphLogged < 0) {
+            maxParagraphLogged = article.currentParagraphIndex
         }
 
         val syncedSelectedWord = selectedWord?.let { current ->
-            val saved = savedMap[current.hanzi]
+            val saved = segmented.savedWordsMap[current.hanzi]
             current.copy(
                 isSaved = saved != null,
                 personalNote = saved?.personalNote ?: current.personalNote,
@@ -146,12 +200,15 @@ class ReaderViewModel(
 
         ReaderUiState(
             article = article,
-            titleTokens = titleTokens,
-            bookTitleTokens = bookTitleTokens,
-            paragraphs = segmentedParagraphs,
-            sentences = allSentences,
+            titleTokens = segmented.titleTokens,
+            bookTitleTokens = segmented.bookTitleTokens,
+            paragraphs = segmented.paragraphs,
+            sentences = segmented.sentences,
+            prevChapterUrl = segmented.resolvedPrevUrl.ifBlank { article?.prevChapterUrl.orEmpty() },
+            nextChapterUrl = segmented.resolvedNextUrl.ifBlank { article?.nextChapterUrl.orEmpty() },
+            catalogUrl = segmented.resolvedCatalogUrl,
             settings = settings,
-            savedWordsMap = savedMap,
+            savedWordsMap = segmented.savedWordsMap,
             ttsState = ttsState,
             selectedWord = syncedSelectedWord,
             selectedSentence = selectedSentence,
@@ -182,6 +239,11 @@ class ReaderViewModel(
         val saved = state.savedWordsMap[token.text]
         val contextSentence = resolveSentenceText(state, token.sentenceIndex, token.text)
         val isAutoName = token.isDetectedName && saved == null && entry == null
+        val charBreakdown = if (saved == null && entry == null && !isAutoName && token.text.length >= 2) {
+            ChineseDictionary.characterBreakdown(token.text, state.savedWordsMap)
+        } else {
+            ""
+        }
         val hasLocalDefinition = saved != null || entry != null || isAutoName
 
         _selectedWord.value = SelectedWordDetail(
@@ -191,6 +253,7 @@ class ReaderViewModel(
                 saved != null -> saved.definition
                 entry != null -> entry.definition
                 isAutoName -> "Character name (auto-detected) — tap Save to keep in your Wordbook."
+                charBreakdown.isNotEmpty() -> charBreakdown
                 else -> ""
             },
             hskLevel = saved?.hskLevel ?: entry?.hskLevel ?: 0,
@@ -213,15 +276,22 @@ class ReaderViewModel(
                 if (current.hanzi != wordText || current.sentenceIndex != sentenceIdx) return@launch
                 result.fold(
                     onSuccess = { translated ->
+                        val combined = if (charBreakdown.isNotEmpty() && !translated.equals(charBreakdown, true)) {
+                            "$translated\n($charBreakdown)"
+                        } else {
+                            translated
+                        }
                         _selectedWord.value = current.copy(
-                            definition = translated,
+                            definition = combined,
                             isLookingUpDefinition = false,
                             isLiveTranslation = true
                         )
                     },
                     onFailure = {
                         _selectedWord.value = current.copy(
-                            definition = "No built-in definition yet — offline or tap Edit to add a note.",
+                            definition = charBreakdown.ifEmpty {
+                                "No built-in definition yet — offline or tap Edit to add a note."
+                            },
                             isLookingUpDefinition = false,
                             isLiveTranslation = false
                         )
@@ -236,6 +306,7 @@ class ReaderViewModel(
         onOpenDownloadedArticle: (Long) -> Unit,
         onOpenInBrowser: (String) -> Unit
     ) {
+        flushPendingProgress()
         stopAudio()
         viewModelScope.launch {
             val downloadedId = repository.getArticleIdByUrl(url)
@@ -371,19 +442,39 @@ class ReaderViewModel(
         }
     }
 
+    // Debounced so scrolling never spams SQLite writes or causes frame drops
     fun reportScrollProgress(firstVisibleIndex: Int, totalItems: Int) {
         val article = uiState.value.article ?: return
         if (totalItems <= 0) return
         val progress = ((firstVisibleIndex + 1).toFloat() / totalItems.toFloat()).coerceIn(0f, 1f)
+        pendingProgress = Triple(article.id, progress, firstVisibleIndex)
+        progressWriteJob?.cancel()
+        progressWriteJob = viewModelScope.launch {
+            delay(450L)
+            flushPendingProgressInternal(totalItems)
+        }
+    }
+
+    fun flushPendingProgress() {
+        val total = uiState.value.paragraphs.size
+        progressWriteJob?.cancel()
+        viewModelScope.launch {
+            flushPendingProgressInternal(total)
+        }
+    }
+
+    private suspend fun flushPendingProgressInternal(totalItems: Int) {
+        val pending = pendingProgress ?: return
+        pendingProgress = null
+        val (id, progress, firstVisibleIndex) = pending
         val deltaChars = if (firstVisibleIndex > maxParagraphLogged && firstVisibleIndex in 0..totalItems) {
+            val delta = (firstVisibleIndex - maxParagraphLogged).coerceAtMost(10) * 20
             maxParagraphLogged = firstVisibleIndex
-            20
+            delta
         } else {
             0
         }
-        viewModelScope.launch {
-            repository.updateReadingProgress(article.id, progress, firstVisibleIndex, deltaChars)
-        }
+        repository.updateReadingProgress(id, progress, firstVisibleIndex, deltaChars)
     }
 
     fun speakWord(text: String) {
@@ -453,6 +544,7 @@ class ReaderViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        flushPendingProgress()
         ttsManager.stop()
     }
 

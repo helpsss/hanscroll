@@ -132,6 +132,35 @@ class HanScrollRepository(
             ?: seriesChapterDao.getByUrl(clean)?.articleId
     }
 
+    suspend fun getAdjacentSeriesChapterUrls(article: ArticleEntity): Triple<String, String, String> {
+        val chapter = seriesChapterDao.getByArticleId(article.id)
+            ?: if (article.sourceUrl.isNotBlank()) seriesChapterDao.getByUrl(article.sourceUrl.trim()) else null
+        if (chapter == null) {
+            val fallbackCatalog = deriveQidianCatalogUrl(article.sourceUrl)
+            return Triple(article.prevChapterUrl, article.nextChapterUrl, fallbackCatalog)
+        }
+        val all = seriesChapterDao.getForSeries(chapter.seriesId)
+        val idx = all.indexOfFirst { it.id == chapter.id }
+        val prev = article.prevChapterUrl.ifBlank { if (idx > 0) all[idx - 1].chapterUrl else "" }
+        val next = article.nextChapterUrl.ifBlank { if (idx >= 0 && idx + 1 < all.size) all[idx + 1].chapterUrl else "" }
+        val series = seriesDao.getById(chapter.seriesId)
+        val catalog = series?.catalogUrl?.ifBlank { series.sourceUrl }
+            ?.ifBlank { deriveQidianCatalogUrl(article.sourceUrl) }
+            ?: deriveQidianCatalogUrl(article.sourceUrl)
+        return Triple(prev, next, catalog)
+    }
+
+    private fun deriveQidianCatalogUrl(url: String): String {
+        if (!url.contains("qidian.com", ignoreCase = true)) return ""
+        val m = Regex("""/(?:chapter|book)/(\d+)""").find(url) ?: return ""
+        val bookId = m.groupValues[1]
+        return if (url.contains("www.qidian.com", ignoreCase = true)) {
+            "https://www.qidian.com/book/$bookId/#Catalog"
+        } else {
+            "https://m.qidian.com/book/$bookId/catalog/"
+        }
+    }
+
     suspend fun saveOrUpdateSeries(
         title: String,
         author: String,

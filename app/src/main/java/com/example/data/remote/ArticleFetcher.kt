@@ -144,6 +144,7 @@ class ArticleFetcher {
         // Extract next / previous chapter links BEFORE stripping <nav>/<footer>
         var nextUrl = ""
         var prevUrl = ""
+        val isQidian = url.contains("qidian.com", ignoreCase = true)
         val anchorRegex = Regex(
             """<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
@@ -154,17 +155,17 @@ class ArticleFetcher {
             if (href.isEmpty() || href == url) continue
             val label = decodeEntities(stripHtmlTags(m.groupValues[2])).replace(Regex("\\s+"), " ").trim()
             if (nextUrl.isEmpty() && (
-                    label.startsWith("下一章") || label.startsWith("下章") ||
-                        label.startsWith("下一节") || label.startsWith("下一页") ||
-                        Regex("chapterNext|btnNext|next[-_]?chapter|pb_next|pt_next", RegexOption.IGNORE_CASE).containsMatchIn(fullTag)
+                    label.contains("下一章") || label.contains("下章") ||
+                        label.contains("下一节") || label.contains("下一页") ||
+                        Regex("chapterNext|btnNext|next[-_]?chapter|pb_next|pt_next|qd_R109", RegexOption.IGNORE_CASE).containsMatchIn(fullTag)
                     )
             ) {
                 nextUrl = href
             }
             if (prevUrl.isEmpty() && (
-                    label.startsWith("上一章") || label.startsWith("上章") ||
-                        label.startsWith("上一节") || label.startsWith("上一页") ||
-                        Regex("chapterPrev|btnPrev|prev[-_]?chapter|pb_prev|pt_prev", RegexOption.IGNORE_CASE).containsMatchIn(fullTag)
+                    label.contains("上一章") || label.contains("上章") ||
+                        label.contains("上一节") || label.contains("上一页") ||
+                        Regex("chapterPrev|btnPrev|prev[-_]?chapter|pb_prev|pt_prev|qd_R107", RegexOption.IGNORE_CASE).containsMatchIn(fullTag)
                     )
             ) {
                 prevUrl = href
@@ -172,7 +173,39 @@ class ArticleFetcher {
             if (nextUrl.isNotEmpty() && prevUrl.isNotEmpty()) break
         }
 
-        val isQidian = url.contains("qidian.com", ignoreCase = true)
+        // Qidian SSR JSON fallback (next/prev numeric chapter IDs inside vite-plugin-ssr_pageContext / g_data)
+        if (isQidian && (nextUrl.isEmpty() || prevUrl.isEmpty())) {
+            val pathMatch = Regex("""/chapter/(\d+)/(\d+)""").find(url)
+            val bookId = pathMatch?.groupValues?.get(1)
+            val curChapId = pathMatch?.groupValues?.get(2)
+            val hostPrefix = if (url.contains("www.qidian.com", true)) "https://www.qidian.com" else "https://m.qidian.com"
+            if (!bookId.isNullOrBlank()) {
+                if (nextUrl.isEmpty()) {
+                    val nUrl = Regex("""["']?(?:nextChapterUrl|nextUrl)["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                        .find(html)?.groupValues?.get(1)?.replace("\\u002F", "/")?.replace("\\/", "/")
+                    if (!nUrl.isNullOrBlank()) nextUrl = resolveUrl(url, nUrl)
+                }
+                if (nextUrl.isEmpty()) {
+                    val nid = Regex("""["']?(?:nextChapterId|nextCid|nextId|"next")(?:\s*:\s*|\s*=\s*)["']?(\d{5,})["']?""")
+                        .find(html)?.groupValues?.get(1)
+                    if (!nid.isNullOrBlank() && nid != curChapId) {
+                        nextUrl = "$hostPrefix/chapter/$bookId/$nid/"
+                    }
+                }
+                if (prevUrl.isEmpty()) {
+                    val pUrl = Regex("""["']?(?:prevChapterUrl|prevUrl)["']?\s*[:=]\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                        .find(html)?.groupValues?.get(1)?.replace("\\u002F", "/")?.replace("\\/", "/")
+                    if (!pUrl.isNullOrBlank()) prevUrl = resolveUrl(url, pUrl)
+                }
+                if (prevUrl.isEmpty()) {
+                    val pid = Regex("""["']?(?:prevChapterId|prevCid|prevId|"prev")(?:\s*:\s*|\s*=\s*)["']?(\d{5,})["']?""")
+                        .find(html)?.groupValues?.get(1)
+                    if (!pid.isNullOrBlank() && pid != curChapId) {
+                        prevUrl = "$hostPrefix/chapter/$bookId/$pid/"
+                    }
+                }
+            }
+        }
         var cleaned = html
             .replace(Regex("<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>.*?</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "\n")
             .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")

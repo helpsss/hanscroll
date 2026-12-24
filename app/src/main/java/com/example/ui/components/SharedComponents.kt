@@ -121,14 +121,25 @@ fun buildToneColoredPinyin(
     fallbackColor: Color
 ): AnnotatedString {
     if (!useToneColors) return AnnotatedString(pinyin)
-    val parts = pinyin.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val trimmed = pinyin.trim()
+    if (trimmed.isEmpty()) return AnnotatedString("")
     return buildAnnotatedString {
-        parts.forEachIndexed { idx, syllable ->
-            if (idx > 0) append(' ')
-            val tone = PinyinUtils.toneOfSyllable(syllable)
-            val color = if (tone in 1..4) toneColorFor(tone, isDark) else fallbackColor
-            withStyle(SpanStyle(color = color)) {
-                append(syllable)
+        var i = 0
+        val n = trimmed.length
+        var first = true
+        while (i < n) {
+            while (i < n && trimmed[i].isWhitespace()) i++
+            val start = i
+            while (i < n && !trimmed[i].isWhitespace()) i++
+            if (i > start) {
+                if (!first) append(' ')
+                first = false
+                val syllable = trimmed.substring(start, i)
+                val tone = PinyinUtils.toneOfSyllable(syllable)
+                val color = if (tone in 1..4) toneColorFor(tone, isDark) else fallbackColor
+                withStyle(SpanStyle(color = color)) {
+                    append(syllable)
+                }
             }
         }
     }

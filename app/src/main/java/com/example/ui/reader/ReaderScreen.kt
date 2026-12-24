@@ -120,6 +120,7 @@ fun ReaderScreen(
             showFullEditSheet -> showFullEditSheet = false
             uiState.selectedWord != null || uiState.selectedSentence != null -> viewModel.dismissAllPopups()
             else -> {
+                viewModel.flushPendingProgress()
                 viewModel.stopAudio()
                 onBack()
             }
@@ -169,10 +170,21 @@ fun ReaderScreen(
         }
     }
 
+    val hasChapterNav = uiState.prevChapterUrl.isNotBlank() ||
+        uiState.nextChapterUrl.isNotBlank() ||
+        uiState.catalogUrl.isNotBlank()
+    val showChapterNavBar = showChrome && !showAudioBar && hasChapterNav
+
     val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
     val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
     val safeTopPx = statusTopPx + with(density) { (if (showChrome) 66.dp else 8.dp).toPx() }
-    val safeBottomPx = navBottomPx + with(density) { (if (showAudioBar) 96.dp else 12.dp).toPx() }
+    val safeBottomPx = navBottomPx + with(density) {
+        when {
+            showAudioBar -> 96.dp
+            showChapterNavBar -> 74.dp
+            else -> 12.dp
+        }.toPx()
+    }
 
     Box(
         modifier = modifier
@@ -223,11 +235,11 @@ fun ReaderScreen(
                         .widthIn(max = 680.dp),
                     contentPadding = PaddingValues(
                         top = 104.dp,
-                        bottom = if (showAudioBar) 148.dp else 96.dp,
+                        bottom = if (showAudioBar) 148.dp else 116.dp,
                         start = 22.dp,
                         end = 22.dp
                     ),
-                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                    verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     // Chapter Title Header
                     item(key = "reader_title") {
@@ -313,7 +325,11 @@ fun ReaderScreen(
                     }
 
                     // Segmented Interactive Paragraphs
-                    itemsIndexed(uiState.paragraphs, key = { idx, _ -> "para_$idx" }) { _, tokens ->
+                    itemsIndexed(
+                        items = uiState.paragraphs,
+                        key = { idx, _ -> "para_$idx" },
+                        contentType = { _, _ -> "paragraph" }
+                    ) { _, tokens ->
                         RubyTextParagraph(
                             tokens = tokens,
                             settings = uiState.settings,
@@ -323,8 +339,8 @@ fun ReaderScreen(
                             selectedSentenceIndex = uiState.selectedWord?.sentenceIndex,
                             translatedSentenceIndex = uiState.selectedSentence?.sentenceIndex,
                             rootCoordinatesProvider = { rootCoordinates },
-                            onWordTap = { token, rect -> viewModel.onWordTapped(token, rect) },
-                            onSentenceDoubleTap = { token, rect -> viewModel.onSentenceDoubleTapped(token, rect) }
+                            onWordTap = viewModel::onWordTapped,
+                            onSentenceDoubleTap = viewModel::onSentenceDoubleTapped
                         )
                     }
 
@@ -346,19 +362,19 @@ fun ReaderScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = palette.secondaryText
                             )
-                            if (article.prevChapterUrl.isNotBlank() || article.nextChapterUrl.isNotBlank()) {
+                            if (hasChapterNav) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (article.prevChapterUrl.isNotBlank()) {
+                                    if (uiState.prevChapterUrl.isNotBlank()) {
                                         OutlinedButton(
                                             onClick = {
                                                 viewModel.openChapterUrlSmart(
-                                                    url = article.prevChapterUrl,
+                                                    url = uiState.prevChapterUrl,
                                                     onOpenDownloadedArticle = onOpenArticle,
                                                     onOpenInBrowser = onOpenChapterUrl
                                                 )
@@ -367,14 +383,28 @@ fun ReaderScreen(
                                                 .height(48.dp)
                                                 .testTag("reader_prev_chapter_button")
                                         ) {
-                                            Text("← Prev Chapter", color = palette.text, maxLines = 1)
+                                            Text("← Prev", color = palette.text, maxLines = 1)
                                         }
                                     }
-                                    if (article.nextChapterUrl.isNotBlank()) {
+                                    if (uiState.catalogUrl.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewModel.flushPendingProgress()
+                                                viewModel.stopAudio()
+                                                onOpenChapterUrl(uiState.catalogUrl)
+                                            },
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("reader_catalog_button")
+                                        ) {
+                                            Text("Catalog", color = palette.text, maxLines = 1)
+                                        }
+                                    }
+                                    if (uiState.nextChapterUrl.isNotBlank()) {
                                         Button(
                                             onClick = {
                                                 viewModel.openChapterUrlSmart(
-                                                    url = article.nextChapterUrl,
+                                                    url = uiState.nextChapterUrl,
                                                     onOpenDownloadedArticle = onOpenArticle,
                                                     onOpenInBrowser = onOpenChapterUrl
                                                 )
@@ -419,6 +449,7 @@ fun ReaderScreen(
                         ) {
                             IconButton(
                                 onClick = {
+                                    viewModel.flushPendingProgress()
                                     viewModel.stopAudio()
                                     onBack()
                                 },
@@ -485,6 +516,84 @@ fun ReaderScreen(
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = palette.secondaryText.copy(alpha = 0.14f)
                         )
+                    }
+                }
+            }
+
+            // Always-accessible Chapter Navigation Bar (Prev / Catalog / Next) when chrome is visible
+            AnimatedVisibility(
+                visible = showChapterNavBar,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                Surface(
+                    color = palette.surface.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.secondaryText.copy(alpha = 0.16f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.openChapterUrlSmart(
+                                    url = uiState.prevChapterUrl,
+                                    onOpenDownloadedArticle = onOpenArticle,
+                                    onOpenInBrowser = onOpenChapterUrl
+                                )
+                            },
+                            enabled = uiState.prevChapterUrl.isNotBlank(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("reader_bar_prev_chapter")
+                        ) {
+                            Text("← Prev", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (uiState.catalogUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.flushPendingProgress()
+                                    viewModel.stopAudio()
+                                    onOpenChapterUrl(uiState.catalogUrl)
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("reader_bar_catalog")
+                            ) {
+                                Text("Catalog", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.openChapterUrlSmart(
+                                    url = uiState.nextChapterUrl,
+                                    onOpenDownloadedArticle = onOpenArticle,
+                                    onOpenInBrowser = onOpenChapterUrl
+                                )
+                            },
+                            enabled = uiState.nextChapterUrl.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("reader_bar_next_chapter")
+                        ) {
+                            Text("Next →", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
