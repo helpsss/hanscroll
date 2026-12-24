@@ -1,0 +1,442 @@
+package com.example.ui.browser
+
+/**
+ * Qidian-optimized JavaScript utilities injected into the built-in WebView:
+ * 1. Light DOM cleanup hiding intrusive "Open in App" download banners on Qidian mobile.
+ * 2. Live rendered chapter extractor returning title, clean Chinese paragraphs,
+ *    author/book metadata, and next/previous chapter URLs as JSON.
+ */
+object WebExtractorScript {
+
+    /**
+     * Realistic Android Chrome Mobile User-Agent (removes WebView 'wv' token that often
+     * triggers broken redirects or anti-bot gates on Qidian and other Chinese novel sites).
+     */
+    const val MOBILE_CHROME_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.122 Mobile Safari/537.36"
+
+    /**
+     * Gently hides floating "open in app" banners on Qidian mobile pages without breaking
+     * chapter pagination, menus, or login dialogs.
+     */
+    val QIDIAN_CLEANUP_JS = """
+        (function() {
+          try {
+            var host = window.location.hostname || '';
+            if (host.indexOf('qidian.com') === -1) return;
+            var styleId = 'hanscroll-qidian-clean';
+            if (document.getElementById(styleId)) return;
+            var style = document.createElement('style');
+            style.id = styleId;
+            style.textContent = [
+              '.download-app, .app-download, .footer-app-btn, .guide-btn-wrap,',
+              '.open-app, .top-app-banner, .m-download-bar, .read-app-btn,',
+              '[class*="download-bar"], [class*="openApp"], [class*="app-guide"] {',
+              '  display: none !important;',
+              '}',
+              'body { padding-bottom: 16px !important; }'
+            ].join('\n');
+            (document.head || document.documentElement).appendChild(style);
+          } catch (e) {}
+        })();
+    """.trimIndent()
+
+    /**
+     * Extracts readable chapter text, title, author, and prev/next chapter URLs directly
+     * from the live rendered DOM. Handles Qidian mobile (m.qidian.com), Qidian desktop
+     * (www.qidian.com / vipreader.qidian.com), and falls back to CJK-density detection
+     * for any other Chinese web-novel or article site.
+     */
+    val EXTRACT_CHAPTER_JS = """
+        (function() {
+          function countCjk(str) {
+            if (!str) return 0;
+            var m = str.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g);
+            return m ? m.length : 0;
+          }
+
+          function cleanText(s) {
+            return (s || '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
+          }
+
+          function absUrl(href) {
+            if (!href) return '';
+            if (href.indexOf('javascript:') === 0 || href === '#') return '';
+            try {
+              return new URL(href, window.location.href).href;
+            } catch (e) {
+              return '';
+            }
+          }
+
+          function stripNoise(clone) {
+            var selectors = [
+              'script', 'style', 'noscript', 'iframe', 'svg', 'button',
+              'nav', 'footer', 'aside', 'form', 'input',
+              '.admire-wrap', '.guide-btn-wrap', '.review-count', '.chapter-control',
+              '.read-hint', '.app-download', '.download-app', '.download-bar',
+              '.comment-wrap', '.chapter-review', '.author-say', '.j_authorSay',
+              '.read-section-foot', '.chapter-footer', '.book-ad', '.ad-wrap',
+              '.review', '.paragraph-review', '[class*="review-num"]', '[class*="comment"]'
+            ];
+            selectors.forEach(function(sel) {
+              try {
+                clone.querySelectorAll(sel).forEach(function(el) { el.remove(); });
+              } catch (e) {}
+            });
+            return clone;
+          }
+
+          function extractParagraphsFromElement(el) {
+            var clone = stripNoise(el.cloneNode(true));
+            var paras = [];
+            var pNodes = clone.querySelectorAll('p, .content-text, .read-paragraph');
+            if (pNodes.length >= 2) {
+              pNodes.forEach(function(p) {
+                // Remove Qidian inline review badge numbers appended inside <p>
+                p.querySelectorAll('.review-count, .para-comment, sup, i.review-icon').forEach(function(n) { n.remove(); });
+                var t = cleanText(p.innerText || p.textContent);
+                if (t.length >= 2 && t.indexOf('下载起点') === -1 && t.indexOf('打开App') === -1) {
+                  paras.push(t);
+                }
+              });
+            }
+            if (paras.length < 2) {
+              var raw = (clone.innerText || clone.textContent || '');
+              raw.split(/\n+/).forEach(function(line) {
+                var t = cleanText(line);
+                if (t.length >= 4 && t.indexOf('下载起点') === -1 && t.indexOf('打开App') === -1) {
+                  paras.push(t);
+                }
+              });
+            }
+            return paras;
+          }
+
+          var host = (window.location.hostname || '').toLowerCase();
+          var isQidian = host.indexOf('qidian.com') !== -1;
+
+          // 1. Prioritize Qidian and common Chinese web-novel chapter containers
+          var containerSelectors = isQidian ? [
+            '.read-content',
+            'main.content',
+            '.j_readContent',
+            '#chapter-content',
+            '[class*="readContent"]',
+            '[class*="chapter-content"]',
+            '.chapter-section',
+            'section.read-section',
+            'main',
+            'article'
+          ] : [
+            '#chaptercontent',
+            '#content',
+            '.read-content',
+            '.chapter-content',
+            '.article-content',
+            '.contson',
+            'article',
+            'main',
+            '#nr1',
+            '.txtnav',
+            '.content'
+          ];
+
+          var bestEl = null;
+          var bestCjk = 0;
+
+          for (var i = 0; i < containerSelectors.length; i++) {
+            var els = document.querySelectorAll(containerSelectors[i]);
+            for (var j = 0; j < els.length; j++) {
+              var c = countCjk(els[j].innerText || els[j].textContent || '');
+              if (c > bestCjk && c >= 40) {
+                bestCjk = c;
+                bestEl = els[j];
+              }
+            }
+            if (bestEl && bestCjk >= 120) break;
+          }
+
+          // 2. Fallback: pick the deepest container with strong CJK paragraph density
+          if (!bestEl) {
+            var candidates = document.querySelectorAll('section, div, article');
+            var fallbackScore = 0;
+            candidates.forEach(function(el) {
+              var pCount = el.querySelectorAll(':scope > p').length;
+              if (pCount < 2) return;
+              var text = el.innerText || '';
+              var cjk = countCjk(text);
+              if (cjk < 80) return;
+              var score = cjk * (1 + Math.min(pCount, 30) * 0.05);
+              if (el.children.length > 150) score *= 0.4;
+              if (score > fallbackScore) {
+                fallbackScore = score;
+                bestEl = el;
+              }
+            });
+          }
+
+          var paragraphs = bestEl ? extractParagraphsFromElement(bestEl) : [];
+          var body = paragraphs.join('\n\n');
+          var bodyCjk = countCjk(body);
+
+          // 3. Extract chapter title
+          var titleSelectors = isQidian
+            ? ['.j_chapterName', 'h1.title', '.chapter-title', 'h3.j_chapterName', 'h1', 'h2']
+            : ['h1', '.chapter-title', '.title', 'h2'];
+          var chapterTitle = '';
+          for (var tIdx = 0; tIdx < titleSelectors.length; tIdx++) {
+            var node = document.querySelector(titleSelectors[tIdx]);
+            if (node) {
+              var txt = cleanText(node.innerText || node.textContent);
+              if (txt.length >= 2 && txt.length <= 90) {
+                chapterTitle = txt;
+                break;
+              }
+            }
+          }
+          if (!chapterTitle) {
+            chapterTitle = cleanText((document.title || '').split(/[-_|]/)[0]);
+          }
+
+          // 4. Extract book / author subtitle when available
+          var author = '';
+          var authorEl = document.querySelector('.writer, .author, .book-author, a.writer, [class*="author-name"]');
+          if (authorEl) {
+            author = cleanText(authorEl.innerText || authorEl.textContent).slice(0, 40);
+          }
+
+          var bookTitle = '';
+          var bookEl = document.querySelector('.book-title, .info h1 a, #bookName, .chapter-book-name, [class*="bookName"]');
+          if (bookEl) {
+            bookTitle = cleanText(bookEl.innerText || bookEl.textContent).slice(0, 60);
+          }
+
+          // 5. Find next / previous chapter links across Qidian & general web-novel sites
+          var nextUrl = '';
+          var prevUrl = '';
+          var catalogUrl = '';
+
+          function checkCandidateUrl(el) {
+            if (!el) return '';
+            var href = el.getAttribute('href') || '';
+            var u = absUrl(href);
+            if (u) return u;
+            var dataUrl = el.getAttribute('data-url') || el.getAttribute('data-href') || '';
+            u = absUrl(dataUrl);
+            if (u) return u;
+            var onclick = el.getAttribute('onclick') || '';
+            var m = onclick.match(/(?:location\.href|window\.location|open)\s*=\s*['"]([^'"]+)['"]/) ||
+                    onclick.match(/open\(\s*['"]([^'"]+)['"]/);
+            if (m && m[1]) return absUrl(m[1]);
+            return '';
+          }
+
+          // <link rel="next|prev"> metadata first
+          var metaNext = document.querySelector('link[rel="next"]');
+          if (metaNext) nextUrl = absUrl(metaNext.getAttribute('href'));
+          var metaPrev = document.querySelector('link[rel="prev"]');
+          if (metaPrev) prevUrl = absUrl(metaPrev.getAttribute('href'));
+
+          var nextLabelRe = /^(下一章|下章|下一节|下一回|下一页|下页|继续阅读|next(\s*chapter)?|→)$/i;
+          var prevLabelRe = /^(上一章|上章|上一节|上一回|上一页|上页|prev(ious)?(\s*chapter)?|←)$/i;
+          var catalogLabelRe = /^(目录|章节目录|返回目录|书目|contents|catalog|chapters)$/i;
+          var nextClassRe = /chapterNext|j_chapterNext|btnNext|next[-_]?chapter|pb[-_]?next|pt[-_]?next|page[-_]?next|link[-_]?next|read[-_]?next|foot[-_]?next|a[-_]?next/i;
+          var prevClassRe = /chapterPrev|j_chapterPrev|btnPrev|prev[-_]?chapter|pb[-_]?prev|pt[-_]?prev|page[-_]?prev|link[-_]?prev|read[-_]?prev|foot[-_]?prev|a[-_]?prev/i;
+          var catalogClassRe = /catalog|chapter[-_]?list|j_chapterList|book[-_]?catalog|btnCatalog|directory|toc/i;
+
+          var interactables = document.querySelectorAll('a, button, [data-url], [data-href]');
+          for (var k = 0; k < interactables.length; k++) {
+            var a = interactables[k];
+            var label = cleanText(a.innerText || a.textContent || a.getAttribute('aria-label') || a.getAttribute('title') || '');
+            var cls = (a.className && typeof a.className === 'string' ? a.className : '') + ' ' + (a.id || '') + ' ' + (a.getAttribute('rel') || '');
+            var candidate = checkCandidateUrl(a);
+            if (!candidate) continue;
+
+            if (!nextUrl && (
+              nextLabelRe.test(label) ||
+              label.indexOf('下一章') === 0 ||
+              label.indexOf('下一节') === 0 ||
+              label.indexOf('下一页') === 0 ||
+              label.indexOf('继续阅读') === 0 ||
+              nextClassRe.test(cls)
+            )) {
+              nextUrl = candidate;
+            }
+            if (!prevUrl && (
+              prevLabelRe.test(label) ||
+              label.indexOf('上一章') === 0 ||
+              label.indexOf('上一节') === 0 ||
+              label.indexOf('上一页') === 0 ||
+              prevClassRe.test(cls)
+            )) {
+              prevUrl = candidate;
+            }
+            if (!catalogUrl && (
+              catalogLabelRe.test(label) ||
+              label.indexOf('章节目录') !== -1 ||
+              (catalogClassRe.test(cls) && /book|catalog|list|index|chap/i.test(candidate))
+            )) {
+              catalogUrl = candidate;
+            }
+          }
+
+          // Qidian book catalog fallback derived from /chapter/<bookId>/<chapterId>/ or /book/<bookId>/
+          if (!catalogUrl && isQidian) {
+            var qm = window.location.pathname.match(/\/chapter\/(\d+)\//) ||
+                     window.location.pathname.match(/\/book\/(\d+)/);
+            if (qm && qm[1]) {
+              catalogUrl = 'https://m.qidian.com/book/' + qm[1] + '/catalog/';
+            }
+          }
+
+          // Avoid falsely treating the same URL as next/prev
+          if (nextUrl === window.location.href) nextUrl = '';
+          if (prevUrl === window.location.href) prevUrl = '';
+
+          // Detect locked / VIP paywall hint on Qidian
+          var isVipLocked = false;
+          if (isQidian && bodyCjk < 300) {
+            var fullText = (document.body && document.body.innerText) ? document.body.innerText : '';
+            if (fullText.indexOf('订阅本章') !== -1 || fullText.indexOf('VIP章节') !== -1 || fullText.indexOf('开通会员') !== -1) {
+              isVipLocked = true;
+            }
+          }
+
+          return JSON.stringify({
+            title: chapterTitle || 'Web Chapter',
+            bookTitle: bookTitle,
+            author: author,
+            body: body,
+            cjkCount: bodyCjk,
+            sourceUrl: window.location.href,
+            nextChapterUrl: nextUrl,
+            prevChapterUrl: prevUrl,
+            catalogUrl: catalogUrl,
+            isVipLocked: isVipLocked
+          });
+        })();
+    """.trimIndent()
+
+    /**
+     * Extracts series metadata and ordered chapter links from Qidian book/catalog pages
+     * or general Chinese web-novel table-of-contents pages.
+     */
+    val EXTRACT_SERIES_JS = """
+        (function() {
+          function cleanText(s) {
+            return (s || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+          }
+
+          function absUrl(href) {
+            if (!href) return '';
+            if (href.indexOf('javascript:') === 0 || href === '#') return '';
+            try {
+              return new URL(href, window.location.href).href;
+            } catch (e) {
+              return '';
+            }
+          }
+
+          var host = (window.location.hostname || '').toLowerCase();
+          var isQidian = host.indexOf('qidian.com') !== -1;
+          var siteName = isQidian ? 'Qidian' : (host.replace(/^www\./, '').replace(/^m\./, '') || 'Web');
+
+          // 1. Series title
+          var titleSelectors = isQidian
+            ? ['h1.book-title', '.book-info h1 em', '.book-info h1', '.info h1', 'h2.book-title', 'h1', '.title']
+            : ['h1', '.book-title', '.book-info h2', '#info h1', '.detail-title', '.title'];
+          var seriesTitle = '';
+          for (var i = 0; i < titleSelectors.length; i++) {
+            var el = document.querySelector(titleSelectors[i]);
+            if (el) {
+              var t = cleanText(el.innerText || el.textContent);
+              if (t.length >= 1 && t.length <= 60) {
+                seriesTitle = t;
+                break;
+              }
+            }
+          }
+          if (!seriesTitle) {
+            seriesTitle = cleanText((document.title || '').split(/[-_|_《》]/)[0] || document.title);
+          }
+
+          // 2. Author
+          var author = '';
+          var authorEl = document.querySelector('.writer, a.writer, .author, [class*="author-name"], .book-info .author, #info p');
+          if (authorEl) {
+            author = cleanText(authorEl.innerText || authorEl.textContent)
+              .replace(/^(作者|作\s*者|著)[:：\s]*/, '')
+              .replace(/\s*(著|连载|完本|完结).*$/, '')
+              .slice(0, 40);
+          }
+
+          // 3. Catalog URL
+          var catalogUrl = window.location.href;
+          var catLink = document.querySelector('a[href*="/catalog"], a[href*="/dir"], a.catalog-btn');
+          if (catLink) {
+            var cu = absUrl(catLink.getAttribute('href'));
+            if (cu) catalogUrl = cu;
+          } else if (isQidian) {
+            var qm = window.location.pathname.match(/\/(?:book|chapter)\/(\d+)/);
+            if (qm && qm[1]) {
+              catalogUrl = 'https://m.qidian.com/book/' + qm[1] + '/catalog/';
+            }
+          }
+
+          // 4. Collect ordered chapter links
+          var chapterContainers = document.querySelectorAll(
+            '.chapter-list, .volume-list, .catalog-content, #chapterList, #list, .listmain, ul.cf, .dirlist, .book-chapters, main'
+          );
+          var linkPool = [];
+          if (chapterContainers.length > 0) {
+            chapterContainers.forEach(function(c) {
+              c.querySelectorAll('a[href]').forEach(function(a) { linkPool.push(a); });
+            });
+          } else {
+            document.querySelectorAll('a[href]').forEach(function(a) { linkPool.push(a); });
+          }
+
+          var seen = {};
+          var chapters = [];
+          var chapterWordRe = /(第\s*[0-9零一二三四五六七八九十百千万两]+\s*[章回节卷集话]|chapter\s*\d+|^\d+[\.、\s]+)/i;
+          var chapterUrlRe = /(\/chapter\/|\/read\/|\/\d{4,}\.html|\/\d+\/\d+\.html|chapterid=|\/c\d+)/i;
+
+          for (var j = 0; j < linkPool.length; j++) {
+            var link = linkPool[j];
+            var href = absUrl(link.getAttribute('href'));
+            if (!href || seen[href]) continue;
+            var label = cleanText(link.innerText || link.textContent);
+            if (label.length < 2 || label.length > 75) continue;
+            if (/^(目录|上一章|下一章|首页|书架|登录|注册|下载|客户端|打开App|开始阅读|立即阅读|免费试读)$/i.test(label)) continue;
+
+            var looksLikeChapter = chapterWordRe.test(label) || (chapterUrlRe.test(href) && label.length >= 2);
+            if (!looksLikeChapter) continue;
+
+            var isVip = false;
+            var rowCls = ((link.className || '') + ' ' + ((link.parentElement && link.parentElement.className) || '')).toLowerCase();
+            if (rowCls.indexOf('vip') !== -1 || rowCls.indexOf('lock') !== -1 || link.querySelector('.icon-lock, [class*="lock"], [class*="vip"]')) {
+              isVip = true;
+            }
+            if (href.indexOf('vipreader.qidian.com') !== -1) isVip = true;
+
+            seen[href] = true;
+            chapters.push({
+              title: label,
+              url: href,
+              isVip: isVip
+            });
+            if (chapters.length >= 500) break;
+          }
+
+          return JSON.stringify({
+            seriesTitle: seriesTitle || 'Saved Series',
+            author: author,
+            siteName: siteName,
+            sourceUrl: window.location.href,
+            catalogUrl: catalogUrl,
+            chapters: chapters
+          });
+        })();
+    """.trimIndent()
+}

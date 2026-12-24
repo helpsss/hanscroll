@@ -1,0 +1,6 @@
+{
+  "name": "HanScroll",
+  "description": "Personal Chinese reading app with Pinyin annotations, tap-to-lookup dictionary, HSK highlighting, text-to-speech, article importer, and synced flashcard wordbook.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
