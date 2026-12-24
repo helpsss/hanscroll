@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.ChineseTtsManager
 import com.example.audio.TtsState
 import com.example.data.dictionary.ChineseDictionary
+import com.example.data.dictionary.ClauseDiscourseSplitter
 import com.example.data.dictionary.DictionaryEntry
+import com.example.data.dictionary.DiscourseClause
 import com.example.data.dictionary.PinyinUtils
 import com.example.data.dictionary.TextToken
 import com.example.data.local.ArticleEntity
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -39,6 +42,7 @@ data class SelectedWordDetail(
     val pinyin: String,
     val definition: String,
     val hskLevel: Int,
+    val frequencyTier: Int = 0,
     val contextSentence: String,
     val isSaved: Boolean,
     val personalNote: String,
@@ -57,13 +61,34 @@ data class SentenceGlossItem(
 
 data class SelectedSentenceDetail(
     val sentenceIndex: Int,
-    val chineseText: String,
+    val fullSentenceText: String,
+    val clauses: List<DiscourseClause> = emptyList(),
+    val activeClauseIndex: Int = 0,
+    val isExpandedFullSentence: Boolean = false,
     val translatedText: String? = null,
     val isTranslating: Boolean = false,
     val errorMessage: String? = null,
     val glossItems: List<SentenceGlossItem> = emptyList(),
     val anchorRect: Rect? = null
-)
+) {
+    val isMultiClause: Boolean get() = clauses.size > 1
+
+    val activeClause: DiscourseClause?
+        get() = clauses.getOrNull(activeClauseIndex.coerceIn(0, (clauses.size - 1).coerceAtLeast(0)))
+
+    val chineseText: String
+        get() = if (isExpandedFullSentence || !isMultiClause) {
+            fullSentenceText
+        } else {
+            activeClause?.text ?: fullSentenceText
+        }
+
+    val highlightStartOffset: Int
+        get() = if (isExpandedFullSentence || !isMultiClause) 0 else (activeClause?.startOffset ?: 0)
+
+    val highlightEndOffset: Int
+        get() = if (isExpandedFullSentence || !isMultiClause) 0 else (activeClause?.endOffset ?: 0)
+}
 
 private data class SegmentedChapterData(
     val articleId: Long = -1L,
@@ -71,7 +96,6 @@ private data class SegmentedChapterData(
     val bookTitleParagraph: PreparedParagraph? = null,
     val paragraphs: List<PreparedParagraph> = emptyList(),
     val sentences: List<String> = emptyList(),
-    val savedWordsMap: Map<String, SavedWordEntity> = emptyMap(),
     val resolvedPrevUrl: String = "",
     val resolvedNextUrl: String = "",
     val resolvedCatalogUrl: String = ""
@@ -88,6 +112,7 @@ data class ReaderUiState(
     val catalogUrl: String = "",
     val settings: ReaderSettings = ReaderSettings(),
     val savedWordsMap: Map<String, SavedWordEntity> = emptyMap(),
+    val savedHanziSet: Set<String> = emptySet(),
     val ttsState: TtsState = TtsState(),
     val selectedWord: SelectedWordDetail? = null,
     val selectedSentence: SelectedSentenceDetail? = null,
@@ -117,9 +142,28 @@ class ReaderViewModel(
 
     private val _selectionState = combine(_selectedWord, _selectedSentence) { w, s -> w to s }
 
+    // Emit only when the actual text / navigation fields change — NEVER on scroll progress writes!
+    private val articleTextFlow = repository.observeArticle(articleId)
+        .distinctUntilChanged { old, new ->
+            old?.id == new?.id &&
+                old?.title == new?.title &&
+                old?.englishTitle == new?.englishTitle &&
+                old?.body == new?.body &&
+                old?.sourceUrl == new?.sourceUrl &&
+                old?.nextChapterUrl == new?.nextChapterUrl &&
+                old?.prevChapterUrl == new?.prevChapterUrl
+        }
+
+    // Decoupled saved words map — saving/unsaving a word is O(1) and NEVER re-segments the chapter!
+    private val savedWordsMapFlow = repository.savedWords
+        .map { list -> list.associateBy { it.hanzi } }
+        .flowOn(Dispatchers.Default)
+
     private val _offlineBundleFlow = combine(
-        repository.observeArticle(articleId),
-        repository.articles,
+        articleTextFlow,
+        repository.articles.distinctUntilChanged { old, new ->
+            old.size == new.size && old.map { it.id } == new.map { it.id }
+        },
         seriesDownloader.progress
     ) { currentArticle, allArticles, dlProgress ->
         val bookArticles = if (currentArticle == null) {
@@ -149,33 +193,18 @@ class ReaderViewModel(
         }
     }
 
-    // Emit only when the actual text / navigation fields change — NEVER on scroll progress writes!
-    private val articleTextFlow = repository.observeArticle(articleId)
-        .distinctUntilChanged { old, new ->
-            old?.id == new?.id &&
-                old?.title == new?.title &&
-                old?.englishTitle == new?.englishTitle &&
-                old?.body == new?.body &&
-                old?.sourceUrl == new?.sourceUrl &&
-                old?.nextChapterUrl == new?.nextChapterUrl &&
-                old?.prevChapterUrl == new?.prevChapterUrl
-        }
-
-    // Heavy segmentation & name detection runs ONCE on Dispatchers.Default, completely off the UI thread.
+    // Heavy segmentation & name detection runs ONCE per chapter on Dispatchers.Default, completely off the UI thread.
     private val segmentedChapterFlow = combine(
         articleTextFlow,
-        repository.savedWords,
         ChineseDictionary.readyVersion
-    ) { article, savedWords, _ ->
-        val savedMap = savedWords.associateBy { it.hanzi }
+    ) { article, _ ->
         if (article == null) {
-            SegmentedChapterData(savedWordsMap = savedMap)
+            SegmentedChapterData()
         } else {
             val detectedNames = ChineseDictionary.detectCharacterNames(article.title + "\n" + article.body)
             val titleParagraph = if (article.title.any { PinyinUtils.isCjkChar(it) }) {
                 val toks = ChineseDictionary.segmentParagraph(
                     paragraph = article.title,
-                    savedWords = savedMap,
                     sentenceOffset = TITLE_SENTENCE_INDEX,
                     detectedNames = detectedNames
                 ).first.map { it.copy(sentenceIndex = TITLE_SENTENCE_INDEX) }
@@ -185,7 +214,6 @@ class ReaderViewModel(
             val bookTitleParagraph = if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
                 val toks = ChineseDictionary.segmentParagraph(
                     paragraph = article.englishTitle,
-                    savedWords = savedMap,
                     sentenceOffset = BOOK_TITLE_SENTENCE_INDEX,
                     detectedNames = detectedNames
                 ).first.map { it.copy(sentenceIndex = BOOK_TITLE_SENTENCE_INDEX) }
@@ -198,7 +226,6 @@ class ReaderViewModel(
             for (para in rawParagraphs) {
                 val (tokens, nextOffset) = ChineseDictionary.segmentParagraph(
                     paragraph = para,
-                    savedWords = savedMap,
                     sentenceOffset = offset,
                     detectedNames = detectedNames
                 )
@@ -215,7 +242,6 @@ class ReaderViewModel(
                 bookTitleParagraph = bookTitleParagraph,
                 paragraphs = preparedParagraphs,
                 sentences = allSentences,
-                savedWordsMap = savedMap,
                 resolvedPrevUrl = prevUrl,
                 resolvedNextUrl = nextUrl,
                 resolvedCatalogUrl = catalogUrl
@@ -223,19 +249,27 @@ class ReaderViewModel(
         }
     }.flowOn(Dispatchers.Default)
 
+    private val chapterWithSavedFlow = combine(
+        repository.observeArticle(articleId),
+        segmentedChapterFlow,
+        savedWordsMapFlow
+    ) { article, seg, savedMap ->
+        Triple(article, seg, savedMap)
+    }
+
     val uiState: StateFlow<ReaderUiState> = combine(
-        combine(repository.observeArticle(articleId), segmentedChapterFlow) { a, seg -> a to seg },
+        chapterWithSavedFlow,
         preferences.settings,
         ttsManager.state,
         _selectionState,
         _offlineBundleFlow
-    ) { (article, segmented), settings, ttsState, (selectedWord, selectedSentence), (seriesChapters, offlineArticles, dlProgress) ->
+    ) { (article, segmented, savedMap), settings, ttsState, (selectedWord, selectedSentence), (seriesChapters, offlineArticles, dlProgress) ->
         if (article != null && maxParagraphLogged < 0) {
             maxParagraphLogged = article.currentParagraphIndex
         }
 
         val syncedSelectedWord = selectedWord?.let { current ->
-            val saved = segmented.savedWordsMap[current.hanzi]
+            val saved = savedMap[current.hanzi]
             current.copy(
                 isSaved = saved != null,
                 personalNote = saved?.personalNote ?: current.personalNote,
@@ -254,7 +288,8 @@ class ReaderViewModel(
             nextChapterUrl = segmented.resolvedNextUrl.ifBlank { article?.nextChapterUrl.orEmpty() },
             catalogUrl = segmented.resolvedCatalogUrl,
             settings = settings,
-            savedWordsMap = segmented.savedWordsMap,
+            savedWordsMap = savedMap,
+            savedHanziSet = savedMap.keys,
             ttsState = ttsState,
             selectedWord = syncedSelectedWord,
             selectedSentence = selectedSentence,
@@ -305,7 +340,8 @@ class ReaderViewModel(
                 charBreakdown.isNotEmpty() -> charBreakdown
                 else -> ""
             },
-            hskLevel = saved?.hskLevel ?: entry?.hskLevel ?: 0,
+            hskLevel = saved?.hskLevel?.takeIf { it > 0 } ?: entry?.hskLevel ?: 0,
+            frequencyTier = entry?.frequencyTier ?: 0,
             contextSentence = contextSentence,
             isSaved = saved != null,
             personalNote = saved?.personalNote ?: "",
@@ -380,20 +416,74 @@ class ReaderViewModel(
         seriesDownloader.clearFinishedNotice()
     }
 
-    fun onSentenceDoubleTapped(token: TextToken, anchorRect: Rect? = null) {
+    fun onSentenceDoubleTapped(token: TextToken, anchorRect: Rect? = null, charOffsetInSentence: Int = -1) {
         wordLookupJob?.cancel()
         _selectedWord.value = null
         translateJob?.cancel()
         val state = uiState.value
-        val sentenceText = resolveSentenceText(state, token.sentenceIndex, token.text)
+        val fullSentence = resolveSentenceText(state, token.sentenceIndex, token.text)
+        val splitResult = ClauseDiscourseSplitter.splitAndLocate(
+            sentence = fullSentence,
+            targetToken = token.text,
+            approxCharOffset = charOffsetInSentence
+        )
+        val initialDetail = SelectedSentenceDetail(
+            sentenceIndex = token.sentenceIndex,
+            fullSentenceText = fullSentence,
+            clauses = splitResult.clauses,
+            activeClauseIndex = splitResult.activeIndex,
+            isExpandedFullSentence = !splitResult.isMultiClause,
+            translatedText = null,
+            isTranslating = true,
+            errorMessage = null,
+            glossItems = buildGlossItems(splitResult.activeClause.text, state.savedWordsMap),
+            anchorRect = anchorRect
+        )
+        _selectedSentence.value = initialDetail
+        translateActiveSelection(initialDetail)
+    }
 
-        val (tokens, _) = ChineseDictionary.segmentParagraph(sentenceText, state.savedWordsMap, 0)
-        val glossItems = tokens
+    fun stepSelectedClause(delta: Int) {
+        val current = _selectedSentence.value ?: return
+        if (!current.isMultiClause) return
+        val nextIdx = (current.activeClauseIndex + delta).coerceIn(0, current.clauses.lastIndex)
+        if (nextIdx == current.activeClauseIndex && !current.isExpandedFullSentence) return
+        val updated = current.copy(
+            activeClauseIndex = nextIdx,
+            isExpandedFullSentence = false,
+            translatedText = null,
+            isTranslating = true,
+            errorMessage = null,
+            glossItems = buildGlossItems(current.clauses[nextIdx].text, uiState.value.savedWordsMap)
+        )
+        _selectedSentence.value = updated
+        translateActiveSelection(updated)
+    }
+
+    fun toggleExpandFullSentence() {
+        val current = _selectedSentence.value ?: return
+        if (!current.isMultiClause) return
+        val nextExpanded = !current.isExpandedFullSentence
+        val targetText = if (nextExpanded) current.fullSentenceText else (current.activeClause?.text ?: current.fullSentenceText)
+        val updated = current.copy(
+            isExpandedFullSentence = nextExpanded,
+            translatedText = null,
+            isTranslating = true,
+            errorMessage = null,
+            glossItems = buildGlossItems(targetText, uiState.value.savedWordsMap)
+        )
+        _selectedSentence.value = updated
+        translateActiveSelection(updated)
+    }
+
+    private fun buildGlossItems(text: String, savedMap: Map<String, SavedWordEntity>): List<SentenceGlossItem> {
+        val (tokens, _) = ChineseDictionary.segmentParagraph(text, savedMap, 0)
+        return tokens
             .filter { it.isCjk }
             .distinctBy { it.text }
             .take(8)
             .map { tok ->
-                val e = tok.entry ?: ChineseDictionary.lookup(tok.text, state.savedWordsMap)
+                val e = tok.entry ?: ChineseDictionary.lookup(tok.text, savedMap)
                 val shortDef = e?.definition
                     ?.substringBefore(';')
                     ?.substringBefore(',')
@@ -405,22 +495,27 @@ class ReaderViewModel(
                     shortMeaning = shortDef
                 )
             }
+    }
 
-        _selectedSentence.value = SelectedSentenceDetail(
-            sentenceIndex = token.sentenceIndex,
-            chineseText = sentenceText,
-            translatedText = null,
-            isTranslating = true,
-            errorMessage = null,
-            glossItems = glossItems,
-            anchorRect = anchorRect
-        )
-
+    private fun translateActiveSelection(selection: SelectedSentenceDetail) {
+        translateJob?.cancel()
+        val targetText = selection.chineseText
+        val sentIdx = selection.sentenceIndex
+        val clauseIdx = selection.activeClauseIndex
+        val expanded = selection.isExpandedFullSentence
         translateJob = viewModelScope.launch {
-            val cached = sentenceTranslator.getCached(sentenceText)
-            val result = if (cached != null) Result.success(cached) else sentenceTranslator.translateToEnglish(sentenceText, kind = "sentence")
+            val cached = sentenceTranslator.getCached(targetText)
+            val result = if (cached != null) {
+                Result.success(cached)
+            } else {
+                sentenceTranslator.translateToEnglish(targetText, kind = "sentence")
+            }
             val current = _selectedSentence.value ?: return@launch
-            if (current.sentenceIndex != token.sentenceIndex) return@launch
+            if (current.sentenceIndex != sentIdx ||
+                current.activeClauseIndex != clauseIdx ||
+                current.isExpandedFullSentence != expanded
+            ) return@launch
+
             result.fold(
                 onSuccess = { translated ->
                     _selectedSentence.value = current.copy(
@@ -505,7 +600,6 @@ class ReaderViewModel(
         }
     }
 
-    // Debounced so scrolling never spams SQLite writes or causes frame drops
     fun reportScrollProgress(firstVisibleIndex: Int, totalItems: Int) {
         val article = uiState.value.article ?: return
         if (totalItems <= 0) return
@@ -541,7 +635,8 @@ class ReaderViewModel(
     }
 
     fun speakWord(text: String) {
-        ttsManager.setSpeechRate(uiState.value.settings.ttsSpeechRate)
+        val s = uiState.value.settings
+        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsBackendMode, s.ttsSystemVoiceName, s.ttsNeuralPackId)
         ttsManager.speakWord(text)
     }
 
@@ -551,13 +646,15 @@ class ReaderViewModel(
             ttsManager.pause()
         } else {
             val startIdx = if (state.ttsState.activeSentenceIndex >= 0) state.ttsState.activeSentenceIndex else 0
-            ttsManager.setSpeechRate(state.settings.ttsSpeechRate)
+            val s = state.settings
+            ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsBackendMode, s.ttsSystemVoiceName, s.ttsNeuralPackId)
             ttsManager.startReadingSentences(state.sentences, startIdx)
         }
     }
 
     fun stepSentence(delta: Int) {
-        ttsManager.setSpeechRate(uiState.value.settings.ttsSpeechRate)
+        val s = uiState.value.settings
+        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsBackendMode, s.ttsSystemVoiceName, s.ttsNeuralPackId)
         ttsManager.stepSentence(delta, uiState.value.sentences)
     }
 
@@ -575,6 +672,11 @@ class ReaderViewModel(
         }
         ttsManager.setSpeechRate(next)
         viewModelScope.launch { preferences.updateTtsSpeechRate(next) }
+    }
+
+    fun toggleQuickDarkReader(currentlyDark: Boolean) {
+        val target = if (currentlyDark) "PAPER" else "INK"
+        viewModelScope.launch { preferences.updateReaderTheme(target) }
     }
 
     fun updateTheme(themeId: String) {
@@ -597,6 +699,10 @@ class ReaderViewModel(
         viewModelScope.launch { preferences.updateShowHskUnderlines(enabled) }
     }
 
+    fun updateShowCommonFreqUnderlines(enabled: Boolean) {
+        viewModelScope.launch { preferences.updateShowCommonFreqUnderlines(enabled) }
+    }
+
     fun updateToneColorPinyin(enabled: Boolean) {
         viewModelScope.launch { preferences.updateToneColorPinyin(enabled) }
     }
@@ -613,8 +719,8 @@ class ReaderViewModel(
         viewModelScope.launch { preferences.resetPinyinColors() }
     }
 
-    fun updateSpacedWords(enabled: Boolean) {
-        viewModelScope.launch { preferences.updateSpacedWords(enabled) }
+    fun updateWordSpacingDp(spacingDp: Float) {
+        viewModelScope.launch { preferences.updateWordSpacingDp(spacingDp) }
     }
 
     override fun onCleared() {

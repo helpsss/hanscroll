@@ -52,13 +52,15 @@ val Tone3Dark = Color(0xFF5C9DFF) // 3rd tone (ǎ) — Blue (dark contrast)
 val Tone4Dark = Color(0xFFC77DFF) // 4th tone (à) — Purple (dark contrast)
 val Tone5Dark = Color(0xFF9E9E9E) // 5th tone (a) — Gray (dark contrast)
 
-// HSK Level Indicator Colors
+// HSK 3.0 Level & SUBTLEX-CH Frequency Indicator Colors
 val Hsk1Color = Color(0xFF2E7D6B)
 val Hsk2Color = Color(0xFF3F8A5B)
 val Hsk3Color = Color(0xFF2B608A)
 val Hsk4Color = Color(0xFF9C6B16)
 val Hsk5Color = Color(0xFFC45B2C)
 val Hsk6Color = Color(0xFF9E2F3A)
+val Hsk7Color = Color(0xFF6B4C9A)       // HSK 3.0 Band 7–9
+val FreqCommonColor = Color(0xFF5A7870) // SUBTLEX-CH Common+ (non-HSK high-frequency)
 
 // Dedicated Reader Canvas Themes
 data class ReaderPalette(
@@ -111,7 +113,7 @@ val JadeReaderPalette = ReaderPalette(
 
 val InkReaderPalette = ReaderPalette(
     id = "INK",
-    label = "Ink",
+    label = "Dark Ink",
     background = Color(0xFF161817),
     surface = Color(0xFF212624),
     text = Color(0xFFEDE7DC),
@@ -121,10 +123,24 @@ val InkReaderPalette = ReaderPalette(
     isDark = true
 )
 
-fun readerPaletteFor(themeId: String): ReaderPalette = when (themeId) {
+val OledReaderPalette = ReaderPalette(
+    id = "OLED",
+    label = "OLED Black",
+    background = Color(0xFF000000),
+    surface = Color(0xFF141618),
+    text = Color(0xFFE2DDD5),
+    secondaryText = Color(0xFF969188),
+    highlightBg = Color(0x40F08A7D),
+    activeSentenceBg = Color(0x30E9BA6E),
+    isDark = true
+)
+
+fun readerPaletteFor(themeId: String, isAppDark: Boolean = false): ReaderPalette = when (themeId) {
+    "FOLLOW_APP" -> if (isAppDark) InkReaderPalette else PaperReaderPalette
     "PURE" -> PureReaderPalette
     "JADE" -> JadeReaderPalette
     "INK" -> InkReaderPalette
+    "OLED" -> OledReaderPalette
     else -> PaperReaderPalette
 }
 
@@ -135,5 +151,6 @@ fun hskBadgeColor(level: Int): Color = when (level) {
     4 -> Hsk4Color
     5 -> Hsk5Color
     6 -> Hsk6Color
+    7 -> Hsk7Color
     else -> InkMuted
 }

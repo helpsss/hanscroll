@@ -134,7 +134,7 @@ fun WordbookScreen(
                             onClick = {
                                 val exportIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "HanScroll Anki Export")
+                                    putExtra(Intent.EXTRA_SUBJECT, "Cètīng Anki Export")
                                     putExtra(Intent.EXTRA_TEXT, viewModel.exportText())
                                 }
                                 context.startActivity(Intent.createChooser(exportIntent, "Export Anki TSV"))

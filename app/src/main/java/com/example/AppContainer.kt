@@ -9,22 +9,38 @@ import com.example.data.remote.ArticleFetcher
 import com.example.data.remote.SentenceTranslator
 import com.example.data.remote.SeriesDownloader
 import com.example.data.repository.HanScrollRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val database = AppDatabase.getInstance(appContext)
-
-    init {
-        ChineseDictionary.initAsync(appContext)
-    }
 
     val preferences = PreferencesRepository(appContext)
     val articleFetcher = ArticleFetcher()
     val sentenceTranslator = SentenceTranslator(database.translationCacheDao())
     val ttsManager = ChineseTtsManager(appContext)
+
+    init {
+        ChineseDictionary.initAsync(appContext)
+        appScope.launch {
+            preferences.settings.collect { s ->
+                ttsManager.applySettings(
+                    speechRate = s.ttsSpeechRate,
+                    pitch = s.ttsPitch,
+                    backendMode = s.ttsBackendMode,
+                    systemVoiceName = s.ttsSystemVoiceName,
+                    neuralPackId = s.ttsNeuralPackId
+                )
+            }
+        }
+    }
     val repository = HanScrollRepository(
         articleDao = database.articleDao(),
         savedWordDao = database.savedWordDao(),

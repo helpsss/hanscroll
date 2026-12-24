@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.dictionary.CcCedictStore
 import com.example.data.dictionary.ChineseDictionary
+import com.example.data.dictionary.ClauseDiscourseSplitter
 import com.example.data.dictionary.HanLpEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -12,13 +13,21 @@ import java.io.File
 class DictionaryAndHanLpTest {
 
     @Test
-    fun ccCedictLoadsAndLooksUpCompoundsAndPolyphonicChars() {
-        val asset = File("src/main/assets/cc_cedict.tsv.gz")
-        assertTrue("cc_cedict.tsv.gz must exist at ${asset.absolutePath}", asset.exists())
+    fun ccCedictLoadsFullDictionaryWithHsk3AndSubtlexFrequency() {
+        val asset = File("src/main/assets/cc_cedict.dat")
+        assertTrue("cc_cedict.dat must exist at ${asset.absolutePath}", asset.exists())
         asset.inputStream().use { stream ->
             assertTrue(CcCedictStore.loadFromGzipStream(stream))
         }
-        assertTrue("Expected >120,000 CC-CEDICT entries, got ${CcCedictStore.size}", CcCedictStore.size > 120_000)
+        assertTrue("Expected >121,000 CC-CEDICT entries, got ${CcCedictStore.size}", CcCedictStore.size > 121_000)
+
+        // Complete HSK 3.0 Levels 1-6 + Band 7-9
+        val hsk1 = ChineseDictionary.entriesByHsk(1)
+        val hsk6 = ChineseDictionary.entriesByHsk(6)
+        val hsk79 = ChineseDictionary.entriesByHsk(7)
+        assertTrue("Expected HSK 1 >= 450 words, got ${hsk1.size}", hsk1.size >= 450)
+        assertTrue("Expected HSK 6 >= 1000 words, got ${hsk6.size}", hsk6.size >= 1000)
+        assertTrue("Expected HSK 7-9 >= 5000 words, got ${hsk79.size}", hsk79.size >= 5000)
 
         val field = ChineseDictionary.lookup("田")
         assertNotNull(field)
@@ -27,6 +36,7 @@ class DictionaryAndHanLpTest {
         val ceiling = ChineseDictionary.lookup("天花板")
         assertNotNull(ceiling)
         assertTrue(ceiling!!.definition.contains("ceiling", ignoreCase = true))
+        assertTrue("Expected 天花板 to have HSK or SUBTLEX frequency metadata", ceiling.hskLevel > 0 || ceiling.frequencyTier in 1..3)
 
         val idiom = ChineseDictionary.lookup("不知不觉")
         assertNotNull(idiom)
@@ -70,10 +80,7 @@ class DictionaryAndHanLpTest {
         val sample = "周明瑞缓缓睁开眼睛，看着天花板上的金色波纹，不知不觉站了起来。" +
             "林凡和陈默在北京大学图书馆讨论了这个问题。克莱恩·莫雷蒂点了点头，奥黛丽微微一笑。"
 
-        val rawHanLp = HanLpEngine.segment(sample)
-        println("Raw HanLP tokens: ${rawHanLp?.joinToString(" | ") { "${it.word}/${it.nature}" }}")
         val detectedNames = ChineseDictionary.detectCharacterNames(sample)
-        println("Detected names: $detectedNames")
         assertTrue("Expected Chinese name 周明瑞 in $detectedNames", detectedNames.contains("周明瑞"))
         assertTrue("Expected Chinese name 林凡 in $detectedNames", detectedNames.contains("林凡"))
         assertTrue("Expected Chinese name 陈默 in $detectedNames", detectedNames.contains("陈默"))
@@ -85,7 +92,6 @@ class DictionaryAndHanLpTest {
             detectedNames = detectedNames
         )
         val texts = tokens.filter { it.isCjk }.map { it.text }
-        println("Segmented tokens: $texts")
         assertTrue("Expected 周明瑞 kept together: $texts", texts.contains("周明瑞"))
         assertTrue("Expected 天花板 kept together: $texts", texts.contains("天花板"))
         assertTrue("Expected 不知不觉 kept together: $texts", texts.contains("不知不觉"))
@@ -93,7 +99,43 @@ class DictionaryAndHanLpTest {
 
         // Verify HanLP contextual pinyin works for unknown/rare compounds
         val py = ChineseDictionary.fallbackPinyin("周明瑞")
-        println("HanLP pinyin for 周明瑞: $py")
         assertTrue("Expected valid pinyin for 周明瑞, got '$py'", py.contains("zhōu") && py.contains("míng"))
+    }
+
+    @Test
+    fun discourseClauseSplitterPreservesShortAndCorrelativesWhileSplittingLongSentences() {
+        HanLpEngine.ensureInitialized()
+
+        // 1. Short sentence with one comma must NOT be unnecessarily fragmented
+        val shortSentence = "他推开木门，走进了温暖的茶馆。"
+        val shortClauses = ClauseDiscourseSplitter.split(shortSentence)
+        assertEquals("Short sentence should stay intact: $shortClauses", 1, shortClauses.size)
+
+        // 2. Correlative pair (虽然...但是...) under length budget stays together
+        val correlative = "虽然外面下着瓢泼大雨，但是茶馆里却十分暖和，让人不想离开。"
+        val corrClauses = ClauseDiscourseSplitter.split(correlative)
+        assertTrue(
+            "Correlative 虽然...但是 should remain in the same clause: ${corrClauses.map { it.text }}",
+            corrClauses.first().text.contains("虽然") && corrClauses.first().text.contains("但是")
+        )
+
+        // 3. Long multi-comma novel sentence MUST split cleanly at discourse boundaries
+        val longNovel = "周明瑞缓缓睁开眼睛，看着天花板上微微晃动的吊灯，脑袋里仍残留着一阵剧烈的抽痛，他扶着桌沿站起身来，走到窗边拉开厚重的窗帘，却发现外面笼罩着一层淡淡的绯红月光，街角煤气路灯正安静地燃烧着。"
+        val longClauses = ClauseDiscourseSplitter.split(longNovel)
+        assertTrue(
+            "Long 90+ char multi-comma sentence should split into 2..5 discourse clauses, got ${longClauses.size}: ${longClauses.map { it.text }}",
+            longClauses.size in 2..5
+        )
+        // Reconstructing clauses covers the entire sentence
+        assertEquals(0, longClauses.first().startOffset)
+        assertEquals(longNovel.length, longClauses.last().endOffset)
+
+        // Locating a token inside the middle of the long sentence picks the exact containing clause
+        val targetOffset = longNovel.indexOf("窗帘")
+        val located = ClauseDiscourseSplitter.splitAndLocate(longNovel, "窗帘", targetOffset)
+        assertTrue(
+            "Active clause must contain 窗帘, got '${located.activeClause.text}'",
+            located.activeClause.text.contains("窗帘")
+        )
     }
 }

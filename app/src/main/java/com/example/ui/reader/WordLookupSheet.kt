@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Edit
@@ -36,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -45,8 +47,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.components.FrequencyBadge
 import com.example.ui.components.HskBadge
 import com.example.ui.components.ToneColoredPinyinText
+import com.example.util.PlecoLauncher
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,6 +62,7 @@ fun WordLookupSheet(
     onSaveNote: (hanzi: String, note: String, definition: String, pinyin: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNoteEditor by remember(word.hanzi) { mutableStateOf(false) }
     var noteDraft by remember(word.hanzi, word.personalNote) { mutableStateOf(word.personalNote) }
@@ -94,8 +99,10 @@ fun WordLookupSheet(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onBackground
                         )
-                        if (word.hskLevel in 1..6) {
+                        if (word.hskLevel in 1..7) {
                             HskBadge(level = word.hskLevel)
+                        } else if (word.frequencyTier in 1..3) {
+                            FrequencyBadge(tier = word.frequencyTier)
                         }
                     }
                     ToneColoredPinyinText(
@@ -219,6 +226,20 @@ fun WordLookupSheet(
                         Text("Save Entry & Note")
                     }
                 }
+            }
+
+            // Open in Pleco link button
+            OutlinedButton(
+                onClick = { PlecoLauncher.openDefinition(context, word.hanzi, word.pinyin) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("lookup_pleco_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Open in Pleco Dictionary")
             }
 
             // Action row

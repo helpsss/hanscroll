@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentCopy
@@ -33,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -58,9 +63,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.components.FrequencyBadge
 import com.example.ui.components.HskBadge
 import com.example.ui.components.ToneColoredPinyinText
 import com.example.ui.theme.ReaderPalette
+import com.example.util.PlecoLauncher
 import kotlin.math.roundToInt
 
 /**
@@ -200,18 +207,19 @@ fun WordAnchorPopover(
     onToggleSave: () -> Unit,
     onEditDetails: () -> Unit
 ) {
+    val context = LocalContext.current
     AnchoredCalloutBubble(
         anchorRect = anchorRect,
         containerSize = containerSize,
         safeTopPx = safeTopPx,
         safeBottomPx = safeBottomPx,
         palette = palette,
-        minWidth = 220.dp,
-        maxWidth = 316.dp,
+        minWidth = 228.dp,
+        maxWidth = 324.dp,
         testTag = "word_anchor_popover"
-    ) { _, _ ->
+    ) { _, borderColor ->
         Column(
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
@@ -230,8 +238,10 @@ fun WordAnchorPopover(
                             color = palette.text,
                             maxLines = 1
                         )
-                        if (word.hskLevel in 1..6) {
+                        if (word.hskLevel in 1..7) {
                             HskBadge(level = word.hskLevel, compact = true)
+                        } else if (word.frequencyTier in 1..3) {
+                            FrequencyBadge(tier = word.frequencyTier, compact = true)
                         } else if (word.isDetectedName) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
@@ -318,14 +328,6 @@ fun WordAnchorPopover(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 8.dp)
                 )
-                if (word.isLiveTranslation) {
-                    Text(
-                        text = "Online · MyMemory",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.padding(top = 2.dp, end = 8.dp)
-                    )
-                }
             }
 
             if (word.personalNote.isNotBlank()) {
@@ -338,13 +340,63 @@ fun WordAnchorPopover(
                     modifier = Modifier.padding(top = 2.dp, end = 8.dp)
                 )
             }
+
+            // Footer strip: source indicator + Open in Pleco link
+            HorizontalDivider(
+                modifier = Modifier.padding(top = 4.dp, end = 8.dp),
+                color = borderColor.copy(alpha = 0.55f)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = when {
+                        word.isLiveTranslation -> "Online · MyMemory"
+                        word.hskLevel in 1..7 && word.frequencyTier in 1..3 -> "CC-CEDICT · Frequent"
+                        else -> "CC-CEDICT"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.secondaryText.copy(alpha = 0.85f),
+                    maxLines = 1
+                )
+
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            PlecoLauncher.openDefinition(context, word.hanzi, word.pinyin)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("popover_pleco_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Open in Pleco",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Open ${word.hanzi} in Pleco",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
         }
     }
 }
 
 /**
- * Floating whole-sentence translation popover shown on double-tap, attached directly
- * above or below the tapped sentence with live translation + offline word gloss.
+ * Floating discourse-aware clause / sentence translation popover shown on double-tap,
+ * attached directly above or below the tapped text with live translation + offline gloss.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -357,6 +409,8 @@ fun SentenceAnchorPopover(
     palette: ReaderPalette,
     useToneColors: Boolean,
     onSpeakSentence: () -> Unit,
+    onStepClause: (Int) -> Unit,
+    onToggleExpandFull: () -> Unit,
     onCopyTranslation: (String) -> Unit
 ) {
     AnchoredCalloutBubble(
@@ -365,22 +419,32 @@ fun SentenceAnchorPopover(
         safeTopPx = safeTopPx,
         safeBottomPx = safeBottomPx,
         palette = palette,
-        minWidth = 248.dp,
-        maxWidth = 340.dp,
+        minWidth = 256.dp,
+        maxWidth = 344.dp,
         testTag = "sentence_anchor_popover"
     ) { _, borderColor ->
         Column(
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 12.dp),
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val headerLabel = when {
+                    sentence.isMultiClause && !sentence.isExpandedFullSentence ->
+                        "CLAUSE ${sentence.activeClauseIndex + 1} OF ${sentence.clauses.size}"
+                    sentence.isMultiClause ->
+                        "FULL SENTENCE (${sentence.clauses.size} CLAUSES)"
+                    else -> "SENTENCE TRANSLATION"
+                }
                 Text(
-                    text = "SENTENCE TRANSLATION",
+                    text = headerLabel,
                     style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
@@ -389,7 +453,7 @@ fun SentenceAnchorPopover(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Speak full sentence",
+                        contentDescription = "Speak translated text",
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -404,14 +468,97 @@ fun SentenceAnchorPopover(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = "Copy sentence translation",
+                        contentDescription = "Copy translation",
                         tint = palette.secondaryText,
                         modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            // Live sentence translation state
+            // Discourse-clause stepper & Full/Clause toggle for long multi-comma sentences
+            if (sentence.isMultiClause) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = { onStepClause(-1) },
+                        enabled = !sentence.isExpandedFullSentence && sentence.activeClauseIndex > 0,
+                        modifier = Modifier.testTag("clause_prev_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Previous clause",
+                            tint = if (!sentence.isExpandedFullSentence && sentence.activeClauseIndex > 0) {
+                                palette.text
+                            } else {
+                                palette.secondaryText.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { onStepClause(1) },
+                        enabled = !sentence.isExpandedFullSentence && sentence.activeClauseIndex < sentence.clauses.lastIndex,
+                        modifier = Modifier.testTag("clause_next_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Next clause",
+                            tint = if (!sentence.isExpandedFullSentence && sentence.activeClauseIndex < sentence.clauses.lastIndex) {
+                                palette.text
+                            } else {
+                                palette.secondaryText.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (sentence.isExpandedFullSentence) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            palette.surface
+                        },
+                        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleExpandFull)
+                            .testTag("clause_expand_full_button")
+                    ) {
+                        Text(
+                            text = if (sentence.isExpandedFullSentence) "Back to Clause" else "Full Sentence",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (sentence.isExpandedFullSentence) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                palette.text
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                // Subtle preview of the exact clause currently being translated
+                if (!sentence.isExpandedFullSentence) {
+                    Text(
+                        text = sentence.chineseText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.secondaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                }
+            }
+
+            // Live sentence/clause translation state
             when {
                 sentence.isTranslating -> {
                     Row(
@@ -425,7 +572,11 @@ fun SentenceAnchorPopover(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Translating sentence…",
+                            text = if (sentence.isMultiClause && !sentence.isExpandedFullSentence) {
+                                "Translating clause…"
+                            } else {
+                                "Translating sentence…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.secondaryText
                         )

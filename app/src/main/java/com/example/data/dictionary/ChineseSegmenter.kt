@@ -15,14 +15,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Offline Chinese dictionary and word segmenter powered by:
- *  - HanLP Portable 1.8.5 (Apache 2.0): bigram Viterbi shortest-path segmentation
- *    and HMM role-tagging NER for Chinese person names (nr), translated foreign names (nrf),
- *    Japanese names (nrj), places (ns), and organizations (nt).
- *  - CC-CEDICT (CC BY-SA 4.0): 121,863 Simplified Chinese headwords with tone-marked Pinyin
- *    and full English definitions.
+ *  - Unified CC-CEDICT + HSK 3.0 (Levels 1–6 & Band 7–9) + SUBTLEX-CH dataset (~121,890 entries)
+ *  - HanLP Portable 1.8.5 (Apache 2.0): bigram Viterbi shortest-path segmentation & HMM NER
  *
- * Gracefully falls back to the built-in curated lexicon and Bidirectional Maximum Matching
- * (BMM) if assets or HanLP resources are not yet loaded.
+ * Emits [readyVersion] immediately once the 121k+ dictionary loads (~200 ms), without blocking
+ * behind HanLP warm-up.
  */
 object ChineseDictionary {
 
@@ -47,59 +44,81 @@ object ChineseDictionary {
         }
     }
 
-    // Curated lexicon: preserves HSK levels and human-verified primary readings for polyphonic chars
-    private val entryMap: Map<String, DictionaryEntry> by lazy {
-        val map = LinkedHashMap<String, DictionaryEntry>(8000)
-        for (entry in ChineseLexiconCore.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconExtended.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconCommon.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconWebNovel.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconCompoundsCore.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconCompoundsHsk.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconCompoundsPhrases.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconChars.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconCharsMore.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        for (entry in ChineseLexiconCharsExtended.entries) {
-            map.putIfAbsent(entry.hanzi, entry)
-        }
-        map
-    }
+    /**
+     * Compact table of everyday primary readings for high-frequency polyphonic characters
+     * where CC-CEDICT's first listed reading is sometimes an uncommon surname or literary reading.
+     */
+    private val polyphonicPinyinOverrides: Map<String, String> = mapOf(
+        "的" to "de",
+        "了" to "le",
+        "着" to "zhe",
+        "得" to "de",
+        "地" to "dì",
+        "和" to "hé",
+        "为" to "wèi",
+        "行" to "xíng",
+        "长" to "cháng",
+        "绿" to "lǜ",
+        "乐" to "lè",
+        "还" to "hái",
+        "都" to "dōu",
+        "重" to "zhòng",
+        "好" to "hǎo",
+        "少" to "shǎo",
+        "发" to "fā",
+        "会" to "huì",
+        "分" to "fēn",
+        "看" to "kàn",
+        "说" to "shuō",
+        "只" to "zhǐ",
+        "没" to "méi",
+        "那" to "nà",
+        "哪" to "nǎ",
+        "要" to "yào",
+        "中" to "zhōng",
+        "种" to "zhǒng",
+        "大" to "dà",
+        "觉" to "jué",
+        "教" to "jiào",
+        "难" to "nán",
+        "干" to "gàn",
+        "空" to "kōng",
+        "当" to "dāng",
+        "应" to "yīng",
+        "数" to "shù",
+        "相" to "xiāng",
+        "量" to "liàng",
+        "便" to "biàn",
+        "传" to "chuán",
+        "转" to "zhuǎn",
+        "倒" to "dào",
+        "结" to "jié",
+        "朝" to "cháo",
+        "调" to "diào",
+        "参" to "cān",
+        "落" to "luò",
+        "省" to "shěng",
+        "处" to "chù",
+        "背" to "bèi",
+        "角" to "jiǎo",
+        "解" to "jiě",
+        "曾" to "céng",
+        "单" to "dān",
+        "给" to "gěi",
+        "将" to "jiāng",
+        "称" to "chēng",
+        "藏" to "cáng"
+    )
 
-    val allEntries: List<DictionaryEntry> by lazy {
-        entryMap.values.toList()
-    }
+    val isDictionaryLoaded: Boolean
+        get() = CcCedictStore.isLoaded
 
     val totalEntryCount: Int
-        get() = if (CcCedictStore.isLoaded) maxOf(CcCedictStore.size, entryMap.size) else entryMap.size
-
-    private val entriesByHskCache: Map<Int, List<DictionaryEntry>> by lazy {
-        (1..6).associateWith { level ->
-            allEntries
-                .filter { it.hskLevel == level }
-                .sortedWith(compareBy({ it.hanzi.length }, { it.pinyinPlain }))
-        }
-    }
+        get() = CcCedictStore.size
 
     /**
-     * Asynchronously loads CC-CEDICT (3.3 MB gzipped asset) and warms up HanLP off the main thread.
+     * Asynchronously loads the 121k+ unified dictionary asset first and notifies UI immediately,
+     * then warms up HanLP on a background thread.
      */
     fun initAsync(context: Context) {
         if (initStarted) return
@@ -107,19 +126,22 @@ object ChineseDictionary {
         val appContext = context.applicationContext
         initScope.launch {
             val cedictOk = CcCedictStore.ensureLoaded(appContext)
+            if (cedictOk) {
+                _readyVersion.value += 1
+            }
             val hanLpOk = HanLpEngine.ensureInitialized()
-            if (cedictOk || hanLpOk) {
+            if (hanLpOk) {
                 _readyVersion.value += 1
             }
         }
     }
 
-    fun entriesByHsk(level: Int): List<DictionaryEntry> = entriesByHskCache[level].orEmpty()
+    fun entriesByHsk(level: Int): List<DictionaryEntry> =
+        CcCedictStore.entriesByHsk(level).map { applyPolyphonicOverride(it) }
 
-    fun hskCounts(): Map<Int, Int> = entriesByHskCache.mapValues { it.value.size }
+    fun hskCounts(): Map<Int, Int> = CcCedictStore.hskCounts()
 
-    fun hasEntry(hanzi: String): Boolean =
-        entryMap.containsKey(hanzi) || CcCedictStore.contains(hanzi)
+    fun hasEntry(hanzi: String): Boolean = CcCedictStore.contains(hanzi)
 
     /**
      * Detects character names across full chapter text using HanLP's HMM role-tagging
@@ -144,110 +166,36 @@ object ChineseDictionary {
 
     private fun isCommonNonNamePronounOrWord(word: String): Boolean {
         if (word.length < 2) return true
-        // Never mis-tag ultra-common dictionary compounds/pronouns as names
-        val curated = entryMap[word]
-        if (curated != null && curated.hskLevel in 1..4) return true
-        return false
+        val hsk = CcCedictStore.hskLevelOf(word)
+        return hsk in 1..4
+    }
+
+    private fun applyPolyphonicOverride(entry: DictionaryEntry): DictionaryEntry {
+        val preferred = polyphonicPinyinOverrides[entry.hanzi] ?: return entry
+        return if (entry.pinyin != preferred) entry.copy(pinyin = preferred) else entry
     }
 
     fun lookup(hanzi: String, savedWords: Map<String, SavedWordEntity> = emptyMap()): DictionaryEntry? {
         savedWords[hanzi]?.let { saved ->
+            val base = CcCedictStore.lookup(hanzi)
             return DictionaryEntry(
                 hanzi = saved.hanzi,
                 pinyin = saved.pinyin,
                 definition = saved.definition,
-                hskLevel = saved.hskLevel
+                hskLevel = if (saved.hskLevel > 0) saved.hskLevel else (base?.hskLevel ?: 0),
+                frequencyTier = base?.frequencyTier ?: 0
             )
         }
-        val curated = entryMap[hanzi]
-        val cedict = CcCedictStore.lookup(hanzi, curated?.hskLevel ?: 0)
-        return when {
-            curated != null && cedict != null -> {
-                // Keep curated primary reading & HSK level so polyphonic chars like 行(xíng) and 绿(lǜ)
-                // always display their everyday reading first; prefer CC-CEDICT's fuller gloss for compounds.
-                val def = if (hanzi.length >= 2 && cedict.definition.length > curated.definition.length) {
-                    cedict.definition
-                } else {
-                    curated.definition
-                }
-                curated.copy(definition = def)
-            }
-            curated != null -> curated
-            else -> cedict
-        }
+        return CcCedictStore.lookup(hanzi)?.let { applyPolyphonicOverride(it) }
     }
 
     fun search(query: String, hskFilter: Int? = null): List<DictionaryEntry> {
-        val trimmed = query.trim().lowercase()
-        val plainQuery = PinyinUtils.stripTones(trimmed)
-
-        if (hskFilter != null && hskFilter in 1..6) {
-            return searchCurated(trimmed, plainQuery, hskFilter, limit = 120)
-        }
-        if (trimmed.isEmpty()) {
-            return allEntries
-                .sortedWith(compareBy({ if (it.hskLevel == 0) 99 else it.hskLevel }, { it.hanzi.length }, { it.pinyinPlain }))
-                .take(120)
-        }
-
-        val curatedHits = searchCurated(trimmed, plainQuery, null, limit = 40)
-        if (!CcCedictStore.isLoaded) return curatedHits
-
-        val cedictHits = CcCedictStore.search(trimmed, limit = 80) { word ->
-            entryMap[word]?.hskLevel ?: 0
-        }
-
-        // Merge: exact Hanzi match first, then curated HSK hits, then remaining CC-CEDICT matches
-        val merged = LinkedHashMap<String, DictionaryEntry>(100)
-        val exactCurated = curatedHits.firstOrNull { it.hanzi == trimmed }
-        if (exactCurated != null) merged[exactCurated.hanzi] = exactCurated
-        val exactCedict = cedictHits.firstOrNull { it.hanzi == trimmed }
-        if (exactCedict != null && !merged.containsKey(exactCedict.hanzi)) {
-            merged[exactCedict.hanzi] = exactCedict
-        }
-        for (c in curatedHits) {
-            merged.putIfAbsent(c.hanzi, c)
-        }
-        for (d in cedictHits) {
-            merged.putIfAbsent(d.hanzi, d)
-            if (merged.size >= 80) break
-        }
-        return merged.values.take(80)
-    }
-
-    private fun searchCurated(
-        trimmed: String,
-        plainQuery: String,
-        hskFilter: Int?,
-        limit: Int
-    ): List<DictionaryEntry> {
-        val filtered = allEntries.filter { entry ->
-            if (hskFilter != null && hskFilter in 1..6 && entry.hskLevel != hskFilter) {
-                return@filter false
-            }
-            if (trimmed.isEmpty()) return@filter true
-            entry.hanzi.contains(trimmed) ||
-                entry.pinyin.lowercase().contains(trimmed) ||
-                (plainQuery.isNotEmpty() && entry.pinyinPlain.contains(plainQuery)) ||
-                entry.definition.lowercase().contains(trimmed)
-        }
-
-        if (trimmed.isEmpty()) {
-            return filtered.sortedWith(
-                compareBy({ if (it.hskLevel == 0) 99 else it.hskLevel }, { it.hanzi.length }, { it.pinyinPlain })
-            ).take(limit)
-        }
-
-        return filtered.sortedBy { entry ->
-            when {
-                entry.hanzi == trimmed -> 0
-                entry.pinyinPlain == plainQuery -> 1
-                entry.hanzi.startsWith(trimmed) -> 2
-                entry.pinyinPlain.startsWith(plainQuery) -> 3
-                entry.definition.lowercase().startsWith(trimmed) -> 4
-                else -> 5
-            }
-        }.take(limit)
+        return CcCedictStore.search(
+            query = query,
+            hskFilter = hskFilter,
+            limit = 80,
+            overrideEntry = ::applyPolyphonicOverride
+        )
     }
 
     /**
@@ -286,7 +234,6 @@ object ChineseDictionary {
                 continue
             }
 
-            // Collect contiguous CJK run
             val runStart = i
             while (i < n && PinyinUtils.isCjkChar(paragraph[i])) i++
             val run = paragraph.substring(runStart, i)
@@ -304,7 +251,7 @@ object ChineseDictionary {
             for ((piece, isNerName) in resolved) {
                 val isSaved = savedWords.containsKey(piece)
                 val dictEntry = lookup(piece, savedWords)
-                val isNameMatch = isSaved.not() && dictEntry == null &&
+                val isNameMatch = !isSaved && dictEntry == null &&
                     piece.length >= 2 && (isNerName || detectedNames.contains(piece))
                 tokens.add(
                     TextToken(
@@ -324,12 +271,6 @@ object ChineseDictionary {
         return tokens to nextOffset
     }
 
-    /**
-     * Preserves HanLP's Viterbi/NER boundaries while ensuring:
-     *  - Saved user words and cross-paragraph detected names are never split across tokens.
-     *  - Known 3-4 character idioms/compounds in CC-CEDICT (e.g., 不知不觉, 一举两得) stay grouped
-     *    when none of the constituent tokens is a detected person name.
-     */
     private fun refineHanLpTokens(
         rawTokens: List<HanLpToken>,
         savedWords: Map<String, SavedWordEntity>,
@@ -343,7 +284,6 @@ object ChineseDictionary {
             val cur = rawTokens[i]
             val curIsName = cur.isPersonName && !isCommonNonNamePronounOrWord(cur.word)
 
-            // Try merging up to 4 adjacent tokens if they form a saved word, detected name, or CC-CEDICT idiom
             var merged = false
             val maxSpan = minOf(4, count - i)
             for (span in maxSpan downTo 2) {
@@ -362,7 +302,6 @@ object ChineseDictionary {
                 val isSaved = savedWords.containsKey(combined)
                 val isGlobalName = combined.length in 2..4 && detectedNames.contains(combined) &&
                     !isCommonNonNamePronounOrWord(combined)
-                // Only merge dictionary compounds if we won't swallow an already-identified person name
                 val isIdiomOrCompound = !containsNerPerson &&
                     combined.length in 3..4 &&
                     hasEntry(combined)
@@ -452,10 +391,6 @@ object ChineseDictionary {
         }
     }
 
-    /**
-     * Synthesizes a best-effort tone-marked Pinyin string using curated entries,
-     * CC-CEDICT, HanLP's contextual pinyin dictionary, and ICU Han-Latin as final fallback.
-     */
     fun fallbackPinyin(hanzi: String): String {
         if (hanzi.isEmpty()) return ""
         lookup(hanzi)?.pinyin?.takeIf { it.isNotBlank() }?.let { return it }
@@ -475,9 +410,6 @@ object ChineseDictionary {
         }.joinToString(" ")
     }
 
-    /**
-     * Builds an instant offline character-by-character breakdown for multi-character words.
-     */
     fun characterBreakdown(
         hanzi: String,
         savedWords: Map<String, SavedWordEntity> = emptyMap()

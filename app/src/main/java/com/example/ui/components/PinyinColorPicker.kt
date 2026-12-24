@@ -148,8 +148,15 @@ fun PinyinColorPickerSection(
             )
         }
 
-        // Live preview (shows both pinyin and matching Hanzi color!)
+        // Live preview — showcases all 5 Mandarin tones (T1 ā, T2 á, T3 ǎ, T4 à, T5 a) with matching Hanzi!
         val fallback = MaterialTheme.colorScheme.onSurfaceVariant
+        val toneExamples = listOf(
+            Triple("shū", "书", "T1"),
+            Triple("xué", "学", "T2"),
+            Triple("hǎo", "好", "T3"),
+            Triple("dù", "度", "T4"),
+            Triple("ma", "吗", "T5")
+        )
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -158,90 +165,80 @@ fun PinyinColorPickerSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ToneColoredPinyinText(
-                        pinyin = "nǐ hǎo",
-                        style = MaterialTheme.typography.labelLarge,
-                        useToneColors = useToneColors,
-                        isDark = isDark,
-                        fallbackColor = fallback,
-                        maxLines = 1
-                    )
-                    ToneColoredHanziText(
-                        hanzi = "你好",
-                        pinyin = "nǐ hǎo",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
-                        useToneColors = useToneColors,
-                        isDark = isDark,
-                        fallbackColor = fallback,
-                        maxLines = 1
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ToneColoredPinyinText(
-                        pinyin = "xué xí",
-                        style = MaterialTheme.typography.labelLarge,
-                        useToneColors = useToneColors,
-                        isDark = isDark,
-                        fallbackColor = fallback,
-                        maxLines = 1
-                    )
-                    ToneColoredHanziText(
-                        hanzi = "学习",
-                        pinyin = "xué xí",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
-                        useToneColors = useToneColors,
-                        isDark = isDark,
-                        fallbackColor = fallback,
-                        maxLines = 1
-                    )
-                }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    ToneColoredPinyinText(
-                        pinyin = "mā ma",
-                        style = MaterialTheme.typography.labelLarge,
-                        useToneColors = useToneColors,
-                        isDark = isDark,
-                        fallbackColor = fallback,
-                        maxLines = 1
-                    )
-                    ToneColoredHanziText(
-                        hanzi = "妈妈",
-                        pinyin = "mā ma",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
-                        useToneColors = useToneColors,
-                        isDark = isDark,
-                        fallbackColor = fallback,
-                        maxLines = 1
-                    )
+                toneExamples.forEach { (py, hz, tag) ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        ToneColoredPinyinText(
+                            pinyin = py,
+                            style = MaterialTheme.typography.labelLarge,
+                            useToneColors = useToneColors,
+                            isDark = isDark,
+                            fallbackColor = fallback,
+                            maxLines = 1
+                        )
+                        ToneColoredHanziText(
+                            hanzi = hz,
+                            pinyin = py,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
+                            useToneColors = useToneColors,
+                            isDark = isDark,
+                            fallbackColor = fallback,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = tag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fallback.copy(alpha = 0.7f)
+                        )
+                    }
                 }
             }
         }
 
-        // Tone selector when in By Tone mode
+        // Tone selector when in By Tone mode — all 5 tones visible together
         if (useToneColors) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(ToneLabels, key = { it.first }) { (tone, label) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                ToneLabels.forEach { (tone, label) ->
                     val swatchColor = toneColorFor(tone, isDark, colors)
-                    FilterChip(
-                        selected = selectedTone == tone,
+                    val isSelected = selectedTone == tone
+                    Surface(
                         onClick = { selectedTone = tone },
-                        leadingIcon = {
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("select_tone_$tone")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(12.dp)
                                     .clip(CircleShape)
                                     .background(swatchColor)
                             )
-                        },
-                        label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("select_tone_$tone")
-                    )
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
             }
         }

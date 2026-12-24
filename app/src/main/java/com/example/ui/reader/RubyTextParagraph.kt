@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import com.example.data.dictionary.TextToken
 import com.example.data.local.ReaderSettings
 import com.example.ui.theme.ReaderPalette
-import kotlin.math.abs
 
 /**
  * Non-observable coordinate holder so scrolling never triggers Compose state writes or recompositions.
@@ -34,10 +33,8 @@ class CoordsRef(var coords: LayoutCoordinates? = null)
 
 /**
  * Ultra-fast native-Canvas ruby text paragraph.
- * - Zero BoxWithConstraints / SubcomposeLayout
- * - Zero Compose TextMeasurer / StaticLayout / AnnotatedString
- * - Zero onGloballyPositioned state writes during scroll
- * - Zero ICU transliteration on the UI thread
+ * Supports decoupled O(1) saved-word highlighting, continuous word spacing,
+ * HSK 3.0 + SUBTLEX-CH underlines, and exact discourse-clause span highlights.
  */
 @Composable
 fun RubyTextParagraph(
@@ -46,13 +43,16 @@ fun RubyTextParagraph(
     paintSet: ReaderPaintSet,
     settings: ReaderSettings,
     palette: ReaderPalette,
+    savedHanziSet: Set<String>,
     activeSentenceIndex: Int,
     selectedHanzi: String?,
     selectedSentenceIndex: Int?,
     translatedSentenceIndex: Int?,
+    translatedClauseStart: Int,
+    translatedClauseEnd: Int,
     rootCoordsRef: CoordsRef,
     onWordTap: (TextToken, Rect?) -> Unit,
-    onSentenceDoubleTap: (TextToken, Rect?) -> Unit,
+    onSentenceDoubleTap: (TextToken, Rect?, Int) -> Unit,
     modifier: Modifier = Modifier,
     onEmptyTap: () -> Unit = {},
     textColorOverride: Color? = null,
@@ -77,7 +77,9 @@ fun RubyTextParagraph(
         settings.lineSpacingMultiplier,
         settings.pinyinMode,
         settings.showHskUnderlines,
-        settings.spacedWords,
+        settings.showCommonFreqUnderlines,
+        settings.wordSpacingDp,
+        savedHanziSet,
         palette.isDark,
         forceHidePinyin,
         isTitle
@@ -88,6 +90,7 @@ fun RubyTextParagraph(
             paints = paintSet,
             settings = settings,
             palette = palette,
+            savedHanziSet = savedHanziSet,
             forceHidePinyin = forceHidePinyin,
             isTitle = isTitle
         )
@@ -162,7 +165,11 @@ fun RubyTextParagraph(
                         val idx = findSlotIndex(offset)
                         if (idx >= 0) {
                             val l = latestLayout
-                            latestOnSentenceDoubleTap(l.tokens[idx], toRootRect(l, idx))
+                            latestOnSentenceDoubleTap(
+                                l.tokens[idx],
+                                toRootRect(l, idx),
+                                l.charOffsetsInSentence[idx]
+                            )
                         } else {
                             latestOnEmptyTap()
                         }
@@ -175,6 +182,7 @@ fun RubyTextParagraph(
                 canvas = canvas.nativeCanvas,
                 layout = layout,
                 paints = paintSet,
+                savedHanziSet = savedHanziSet,
                 textColorArgb = textColorArgb,
                 secondaryColorArgb = secondaryColorArgb,
                 highlightBgArgb = highlightBgArgb,
@@ -185,6 +193,8 @@ fun RubyTextParagraph(
                 selectedHanzi = selectedHanzi,
                 selectedSentenceIndex = selectedSentenceIndex,
                 translatedSentenceIndex = translatedSentenceIndex,
+                translatedClauseStart = translatedClauseStart,
+                translatedClauseEnd = translatedClauseEnd,
                 cornerRadiusPx = cornerRadiusPx,
                 underlineRadiusPx = underlineRadiusPx
             )

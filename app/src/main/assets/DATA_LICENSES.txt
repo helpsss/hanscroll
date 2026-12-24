@@ -1,0 +1,17 @@
+Cètīng (册汀) Bundled Lexical Data Licenses & Citations
+
+1. CC-CEDICT (cc_cedict.dat)
+   Source: MDBG CC-CEDICT community Chinese-English dictionary
+   License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+   https://cc-cedict.org/wiki/
+
+2. HSK 3.0 Official Vocabulary Lists (Levels 1–6 & Band 7–9)
+   Source: drkameleon/complete-hsk-vocabulary (compiled from official HSK 3.0 standard)
+   License: MIT License
+   https://github.com/drkameleon/complete-hsk-vocabulary
+
+3. SUBTLEX-CH Word Frequency Corpus
+   Source: Ghent University, Center for Reading Research
+   Citation: Cai, Q., & Brysbaert, M. (2010). SUBTLEX-CH: Chinese word and character
+   frequencies based on film subtitles. PLoS ONE, 5(6), e10729.
+   https://www.ugent.be/pp/experimentele-psychologie/en/research/documents/subtlexch

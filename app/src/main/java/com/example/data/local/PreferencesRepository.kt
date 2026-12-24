@@ -34,6 +34,11 @@ enum class FlashcardStudyMode(val label: String, val shortLabel: String) {
     LISTENING("Audio → Meaning", "Listen")
 }
 
+enum class TtsBackendMode(val label: String) {
+    SYSTEM("System TTS"),
+    NEURAL_ONNX("On-Device Neural")
+}
+
 /**
  * User-customizable pinyin color configuration.
  * A value of 0L means "use the default theme-aware color".
@@ -60,15 +65,23 @@ data class PinyinColorConfig(
 }
 
 data class ReaderSettings(
-    val readerThemeId: String = "PAPER",
+    /** "FOLLOW_APP" syncs Paper/Dark Ink with app dark mode; or explicit PAPER/PURE/JADE/INK/OLED. */
+    val readerThemeId: String = "FOLLOW_APP",
     val fontSizeSp: Float = 22f,
     val lineSpacingMultiplier: Float = 1.65f,
     val pinyinMode: PinyinMode = PinyinMode.ALWAYS,
     val showHskUnderlines: Boolean = true,
+    /** Underlines high-frequency non-HSK everyday words from SUBTLEX-CH (Common+). */
+    val showCommonFreqUnderlines: Boolean = true,
     val toneColorPinyin: Boolean = true,
     val pinyinColors: PinyinColorConfig = PinyinColorConfig(),
-    val spacedWords: Boolean = false,
+    /** Continuous inter-word gap in dp (0.0..10.0, balanced default 2.5 dp). */
+    val wordSpacingDp: Float = 2.5f,
     val ttsSpeechRate: Float = 0.95f,
+    val ttsPitch: Float = 1.0f,
+    val ttsBackendMode: TtsBackendMode = TtsBackendMode.SYSTEM,
+    val ttsSystemVoiceName: String = "",
+    val ttsNeuralPackId: String = "xiao_ya_int8",
     val dailyGoalWords: Int = 10,
     val appDarkMode: AppDarkMode = AppDarkMode.SYSTEM,
     val fsrsDesiredRetention: Float = 0.90f,
@@ -95,9 +108,15 @@ class PreferencesRepository(private val context: Context) {
         val LINE_SPACING = floatPreferencesKey("line_spacing")
         val PINYIN_MODE = stringPreferencesKey("pinyin_mode")
         val SHOW_HSK_UNDERLINES = booleanPreferencesKey("show_hsk_underlines")
+        val SHOW_COMMON_FREQ_UNDERLINES = booleanPreferencesKey("show_common_freq_underlines")
         val TONE_COLOR_PINYIN = booleanPreferencesKey("tone_color_pinyin")
         val SPACED_WORDS = booleanPreferencesKey("spaced_words")
+        val WORD_SPACING_DP = floatPreferencesKey("word_spacing_dp")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
+        val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val TTS_BACKEND_MODE = stringPreferencesKey("tts_backend_mode")
+        val TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
+        val TTS_NEURAL_PACK = stringPreferencesKey("tts_neural_pack")
         val DAILY_GOAL_WORDS = intPreferencesKey("daily_goal_words")
         val APP_DARK_MODE = stringPreferencesKey("app_dark_mode")
         val FSRS_RETENTION = floatPreferencesKey("fsrs_retention")
@@ -127,12 +146,21 @@ class PreferencesRepository(private val context: Context) {
             FlashcardStudyMode.entries.firstOrNull { it.name == raw }
         } ?: FlashcardStudyMode.RECOGNITION
 
+        val ttsBackend = prefs[Keys.TTS_BACKEND_MODE]?.let { raw ->
+            TtsBackendMode.entries.firstOrNull { it.name == raw }
+        } ?: TtsBackendMode.SYSTEM
+
+        // Smooth migration from legacy boolean spacedWords -> continuous wordSpacingDp
+        val resolvedWordSpacing = prefs[Keys.WORD_SPACING_DP]
+            ?: if (prefs[Keys.SPACED_WORDS] == true) 5.5f else 2.5f
+
         ReaderSettings(
-            readerThemeId = prefs[Keys.READER_THEME] ?: "PAPER",
+            readerThemeId = prefs[Keys.READER_THEME] ?: "FOLLOW_APP",
             fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 22f).coerceIn(16f, 34f),
             lineSpacingMultiplier = (prefs[Keys.LINE_SPACING] ?: 1.65f).coerceIn(1.3f, 2.2f),
             pinyinMode = pinyinMode,
             showHskUnderlines = prefs[Keys.SHOW_HSK_UNDERLINES] ?: true,
+            showCommonFreqUnderlines = prefs[Keys.SHOW_COMMON_FREQ_UNDERLINES] ?: true,
             toneColorPinyin = prefs[Keys.TONE_COLOR_PINYIN] ?: true,
             pinyinColors = PinyinColorConfig(
                 solidColorArgb = prefs[Keys.PINYIN_SOLID_ARGB] ?: 0L,
@@ -142,8 +170,12 @@ class PreferencesRepository(private val context: Context) {
                 tone4Argb = prefs[Keys.PINYIN_TONE4_ARGB] ?: 0L,
                 tone5Argb = prefs[Keys.PINYIN_TONE5_ARGB] ?: 0L
             ),
-            spacedWords = prefs[Keys.SPACED_WORDS] ?: false,
-            ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 0.95f).coerceIn(0.6f, 1.8f),
+            wordSpacingDp = resolvedWordSpacing.coerceIn(0f, 10f),
+            ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 0.95f).coerceIn(0.55f, 1.8f),
+            ttsPitch = (prefs[Keys.TTS_PITCH] ?: 1.0f).coerceIn(0.7f, 1.3f),
+            ttsBackendMode = ttsBackend,
+            ttsSystemVoiceName = prefs[Keys.TTS_SYSTEM_VOICE] ?: "",
+            ttsNeuralPackId = prefs[Keys.TTS_NEURAL_PACK] ?: "xiao_ya_int8",
             dailyGoalWords = (prefs[Keys.DAILY_GOAL_WORDS] ?: 10).coerceIn(5, 100),
             appDarkMode = darkMode,
             fsrsDesiredRetention = (prefs[Keys.FSRS_RETENTION] ?: 0.90f).coerceIn(0.75f, 0.97f),
@@ -175,16 +207,36 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SHOW_HSK_UNDERLINES] = enabled }
     }
 
+    suspend fun updateShowCommonFreqUnderlines(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_COMMON_FREQ_UNDERLINES] = enabled }
+    }
+
     suspend fun updateToneColorPinyin(enabled: Boolean) {
         context.dataStore.edit { it[Keys.TONE_COLOR_PINYIN] = enabled }
     }
 
-    suspend fun updateSpacedWords(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.SPACED_WORDS] = enabled }
+    suspend fun updateWordSpacingDp(spacingDp: Float) {
+        context.dataStore.edit { it[Keys.WORD_SPACING_DP] = spacingDp.coerceIn(0f, 10f) }
     }
 
     suspend fun updateTtsSpeechRate(rate: Float) {
-        context.dataStore.edit { it[Keys.TTS_SPEECH_RATE] = rate.coerceIn(0.6f, 1.8f) }
+        context.dataStore.edit { it[Keys.TTS_SPEECH_RATE] = rate.coerceIn(0.55f, 1.8f) }
+    }
+
+    suspend fun updateTtsPitch(pitch: Float) {
+        context.dataStore.edit { it[Keys.TTS_PITCH] = pitch.coerceIn(0.7f, 1.3f) }
+    }
+
+    suspend fun updateTtsBackendMode(mode: TtsBackendMode) {
+        context.dataStore.edit { it[Keys.TTS_BACKEND_MODE] = mode.name }
+    }
+
+    suspend fun updateTtsSystemVoiceName(voiceName: String) {
+        context.dataStore.edit { it[Keys.TTS_SYSTEM_VOICE] = voiceName }
+    }
+
+    suspend fun updateTtsNeuralPackId(packId: String) {
+        context.dataStore.edit { it[Keys.TTS_NEURAL_PACK] = packId }
     }
 
     suspend fun updateDailyGoalWords(goal: Int) {

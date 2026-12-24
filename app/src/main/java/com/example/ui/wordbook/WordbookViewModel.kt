@@ -20,12 +20,14 @@ import com.example.data.repository.ReviewUndoSnapshot
 import com.example.data.srs.FsrsRating
 import com.example.data.srs.FsrsSchedule
 import com.example.data.srs.FsrsScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -143,8 +145,6 @@ class WordbookViewModel(
     private val _tickNow = MutableStateFlow(System.currentTimeMillis())
     private val undoStack = ArrayDeque<ReviewUndoSnapshot>()
 
-    private val hskAvailableCounts = ChineseDictionary.hskCounts()
-
     init {
         // Tick every 20s so intraday learning-step cards (1m / 10m) return automatically
         viewModelScope.launch {
@@ -167,7 +167,11 @@ class WordbookViewModel(
         LocalWordbookState(WordbookTab.DECKS, DeckIds.ALL, DeckIds.ALL, WordFilter.ALL, "", reviewed, undo, importing, banner, now)
     }
 
-    private val localState = combine(localPart1, localPart2) { p1, p2 ->
+    private val localState = combine(
+        localPart1,
+        localPart2,
+        ChineseDictionary.readyVersion
+    ) { p1, p2, _ ->
         p1.copy(
             reviewedThisSession = p2.reviewedThisSession,
             canUndo = p2.canUndo,
@@ -224,7 +228,8 @@ class WordbookViewModel(
         }
 
         val deckIdSet = effectiveDecks.map { it.id }.toSet()
-        val hskPacks = (1..6).map { level ->
+        val hskAvailableCounts = ChineseDictionary.hskCounts()
+        val hskPacks = (1..7).map { level ->
             val deckId = DeckIds.hsk(level)
             val dWords = wordsByDeck[deckId].orEmpty()
             HskPackStatus(
@@ -326,7 +331,7 @@ class WordbookViewModel(
             isImportingHskLevel = local.importingHsk,
             statusBanner = local.banner
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = WordbookUiState()
@@ -441,8 +446,9 @@ class WordbookViewModel(
         viewModelScope.launch {
             _importingHsk.value = level
             try {
+                val label = if (level == 7) "HSK 7–9" else "HSK $level"
                 val count = repository.addHskDeck(level, uiState.value.settings.flashcardNewCardsPerDay)
-                _statusBanner.value = "Added HSK $level deck ($count words with examples)."
+                _statusBanner.value = "Added $label deck ($count words with examples)."
             } finally {
                 _importingHsk.value = null
             }
@@ -455,7 +461,8 @@ class WordbookViewModel(
             if (_activeDeckId.value == DeckIds.hsk(level)) {
                 _activeDeckId.value = DeckIds.ALL
             }
-            _statusBanner.value = "Removed HSK $level deck."
+            val label = if (level == 7) "HSK 7–9" else "HSK $level"
+            _statusBanner.value = "Removed $label deck."
         }
     }
 

@@ -20,6 +20,13 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    }
+  }
+
+  androidResources {
+    noCompress += listOf("dat")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -125,6 +132,8 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.hanlp)
+  implementation(libs.commons.compress)
+  implementation(files("libs/sherpa-onnx-2.0.4.aar"))
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

@@ -391,22 +391,24 @@ class HanScrollRepository(
     // -------------------------------------------------------------------------
 
     suspend fun addHskDeck(level: Int, newCardsPerDay: Int = 20): Int = withContext(Dispatchers.Default) {
-        val safeLevel = level.coerceIn(1, 6)
+        val safeLevel = level.coerceIn(1, 7)
         val deckId = DeckIds.hsk(safeLevel)
+        val deckTitle = if (safeLevel == 7) "HSK 7–9" else "HSK $safeLevel"
         val entries = ChineseDictionary.entriesByHsk(safeLevel)
         val descriptions = mapOf(
-            1 to "Essential everyday foundation words",
-            2 to "Daily conversation & core reading verbs",
-            3 to "Intermediate stories & expressions",
-            4 to "Fluency vocabulary for web novels & news",
-            5 to "Advanced literary & narrative terms",
-            6 to "Mastery vocabulary & formal idioms"
+            1 to "Essential everyday foundation words (HSK 3.0)",
+            2 to "Daily conversation & core reading verbs (HSK 3.0)",
+            3 to "Intermediate stories & expressions (HSK 3.0)",
+            4 to "Fluency vocabulary for web novels & news (HSK 3.0)",
+            5 to "Advanced literary & narrative terms (HSK 3.0)",
+            6 to "Mastery vocabulary & formal idioms (HSK 3.0)",
+            7 to "Advanced literary, academic & idiomatic band (HSK 3.0 Band 7–9)"
         )
         deckDao.upsert(
             FlashcardDeckEntity(
                 id = deckId,
-                name = "HSK $safeLevel",
-                description = descriptions[safeLevel] ?: "HSK Level $safeLevel vocabulary",
+                name = deckTitle,
+                description = descriptions[safeLevel] ?: "$deckTitle vocabulary",
                 hskLevel = safeLevel,
                 newCardsPerDay = newCardsPerDay.coerceIn(5, 200),
                 maxReviewsPerDay = 150,
@@ -432,20 +434,22 @@ class HanScrollRepository(
                 contextSentence = example.chinese,
                 examplePinyin = example.pinyin,
                 exampleTranslation = example.english,
-                sourceArticleTitle = "HSK $safeLevel",
+                sourceArticleTitle = deckTitle,
                 deckId = deckId,
                 status = WordStatus.LEARNING,
                 cardState = CardState.NEW,
-                nextReviewAt = now + idx, // preserve clean study ordering
+                nextReviewAt = now + idx,
                 savedAt = now - idx
             )
         }
-        savedWordDao.insertIgnoreAll(cards)
+        cards.chunked(500).forEach { batch ->
+            savedWordDao.insertIgnoreAll(batch)
+        }
         cards.size
     }
 
     suspend fun removeHskDeck(level: Int, deleteAllCards: Boolean = false) {
-        val deckId = DeckIds.hsk(level.coerceIn(1, 6))
+        val deckId = DeckIds.hsk(level.coerceIn(1, 7))
         if (deleteAllCards) {
             savedWordDao.deleteAllInDeck(deckId)
         } else {
@@ -539,7 +543,7 @@ class HanScrollRepository(
                     pinyin = resolvedPinyin,
                     pinyinPlain = PinyinUtils.stripTones(resolvedPinyin),
                     definition = resolvedDef,
-                    hskLevel = hskLevel.coerceIn(0, 6),
+                    hskLevel = hskLevel.coerceIn(0, 7),
                     contextSentence = contextSentence.trim().ifBlank { resolvedExample?.chinese.orEmpty() },
                     examplePinyin = examplePinyin.trim().ifBlank { resolvedExample?.pinyin.orEmpty() },
                     exampleTranslation = exampleTranslation.trim().ifBlank { resolvedExample?.english.orEmpty() },

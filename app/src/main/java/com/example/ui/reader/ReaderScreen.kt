@@ -37,7 +37,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -100,7 +102,8 @@ fun ReaderScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val palette = readerPaletteFor(uiState.settings.readerThemeId)
+    val isAppDark = MaterialTheme.colorScheme.background.red < 0.3f
+    val palette = readerPaletteFor(uiState.settings.readerThemeId, isAppDark)
     val density = LocalDensity.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -308,6 +311,8 @@ fun ReaderScreen(
                                 )
                             }
                             val effectiveWidthPx = if (readerWidthPx > 1f) readerWidthPx else (rootSize.width.toFloat() - horizontalPaddingPx).coerceAtLeast(1f)
+                            val clauseStart = uiState.selectedSentence?.highlightStartOffset ?: 0
+                            val clauseEnd = uiState.selectedSentence?.highlightEndOffset ?: 0
                             if (uiState.titleParagraph != null) {
                                 RubyTextParagraph(
                                     paragraph = uiState.titleParagraph!!,
@@ -315,10 +320,13 @@ fun ReaderScreen(
                                     paintSet = titlePaintSet,
                                     settings = uiState.settings,
                                     palette = palette,
+                                    savedHanziSet = uiState.savedHanziSet,
                                     activeSentenceIndex = uiState.ttsState.activeSentenceIndex,
                                     selectedHanzi = uiState.selectedWord?.hanzi,
                                     selectedSentenceIndex = uiState.selectedWord?.sentenceIndex,
                                     translatedSentenceIndex = uiState.selectedSentence?.sentenceIndex,
+                                    translatedClauseStart = clauseStart,
+                                    translatedClauseEnd = clauseEnd,
                                     rootCoordsRef = rootCoordsRef,
                                     onWordTap = viewModel::onWordTapped,
                                     onSentenceDoubleTap = viewModel::onSentenceDoubleTapped,
@@ -342,10 +350,13 @@ fun ReaderScreen(
                                     paintSet = bookTitlePaintSet,
                                     settings = uiState.settings,
                                     palette = palette,
+                                    savedHanziSet = uiState.savedHanziSet,
                                     activeSentenceIndex = uiState.ttsState.activeSentenceIndex,
                                     selectedHanzi = uiState.selectedWord?.hanzi,
                                     selectedSentenceIndex = uiState.selectedWord?.sentenceIndex,
                                     translatedSentenceIndex = uiState.selectedSentence?.sentenceIndex,
+                                    translatedClauseStart = clauseStart,
+                                    translatedClauseEnd = clauseEnd,
                                     rootCoordsRef = rootCoordsRef,
                                     onWordTap = viewModel::onWordTapped,
                                     onSentenceDoubleTap = viewModel::onSentenceDoubleTapped,
@@ -390,10 +401,13 @@ fun ReaderScreen(
                             paintSet = bodyPaintSet,
                             settings = uiState.settings,
                             palette = palette,
+                            savedHanziSet = uiState.savedHanziSet,
                             activeSentenceIndex = uiState.ttsState.activeSentenceIndex,
                             selectedHanzi = uiState.selectedWord?.hanzi,
                             selectedSentenceIndex = uiState.selectedWord?.sentenceIndex,
                             translatedSentenceIndex = uiState.selectedSentence?.sentenceIndex,
+                            translatedClauseStart = uiState.selectedSentence?.highlightStartOffset ?: 0,
+                            translatedClauseEnd = uiState.selectedSentence?.highlightEndOffset ?: 0,
                             rootCoordsRef = rootCoordsRef,
                             onWordTap = viewModel::onWordTapped,
                             onSentenceDoubleTap = viewModel::onSentenceDoubleTapped,
@@ -591,6 +605,16 @@ fun ReaderScreen(
                                     imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                     contentDescription = stringResource(R.string.cd_toggle_audio),
                                     tint = if (showAudioBar || uiState.ttsState.isPlaying) MaterialTheme.colorScheme.primary else palette.text
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.toggleQuickDarkReader(palette.isDark) },
+                                modifier = Modifier.testTag("reader_dark_mode_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (palette.isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                    contentDescription = if (palette.isDark) "Switch to light reader" else "Switch to dark reader",
+                                    tint = palette.text
                                 )
                             }
                             IconButton(
@@ -830,10 +854,12 @@ fun ReaderScreen(
                     palette = palette,
                     useToneColors = uiState.settings.toneColorPinyin,
                     onSpeakSentence = { viewModel.speakWord(selectedSentence.chineseText) },
+                    onStepClause = viewModel::stepSelectedClause,
+                    onToggleExpandFull = viewModel::toggleExpandFullSentence,
                     onCopyTranslation = { text ->
                         clipboard.setText(AnnotatedString(text))
                         scope.launch {
-                            snackbarHostState.showSnackbar("Copied sentence translation")
+                            snackbarHostState.showSnackbar("Copied translation")
                         }
                     }
                 )
@@ -866,16 +892,18 @@ fun ReaderScreen(
     if (showSettingsSheet) {
         ReaderSettingsSheet(
             settings = uiState.settings,
+            isAppDark = isAppDark,
             onSelectTheme = viewModel::updateTheme,
             onFontSizeChange = viewModel::updateFontSize,
             onLineSpacingChange = viewModel::updateLineSpacing,
+            onWordSpacingChange = viewModel::updateWordSpacingDp,
             onPinyinModeChange = viewModel::updatePinyinMode,
             onToggleHskUnderlines = viewModel::updateShowHskUnderlines,
+            onToggleCommonFreqUnderlines = viewModel::updateShowCommonFreqUnderlines,
             onToggleToneColors = viewModel::updateToneColorPinyin,
             onSelectSolidPinyinColor = viewModel::updatePinyinSolidColor,
             onSelectTonePinyinColor = viewModel::updatePinyinToneColor,
             onResetPinyinColors = viewModel::resetPinyinColors,
-            onToggleSpacedWords = viewModel::updateSpacedWords,
             onDismiss = { showSettingsSheet = false }
         )
     }

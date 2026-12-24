@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_launcher_icon_1798126620703"
+        android:drawable="@drawable/ceting_monogram_icon_1798152504445"
         android:gravity="center" />
 </layer-list>

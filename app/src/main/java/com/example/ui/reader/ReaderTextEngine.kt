@@ -10,18 +10,20 @@ import com.example.data.local.PinyinColorConfig
 import com.example.data.local.PinyinMode
 import com.example.data.local.ReaderSettings
 import com.example.ui.components.toneColorFor
+import com.example.ui.theme.FreqCommonColor
 import com.example.ui.theme.ReaderPalette
 import com.example.ui.theme.hskBadgeColor
 import kotlin.math.max
 
 /**
  * Precomputed, UI-thread-free token representation built once on Dispatchers.Default.
- * Eliminates all ICU Han-Latin transliteration and pinyin splitting during scrolling.
+ * Also stores each token's exact character offset within its sentence for clause highlighting.
  */
 class PreparedToken(
     val token: TextToken,
     val syllables: Array<String>,
-    val tones: IntArray
+    val tones: IntArray,
+    val charOffsetInSentence: Int
 )
 
 class PreparedParagraph(
@@ -32,10 +34,19 @@ class PreparedParagraph(
         fun from(tokens: List<TextToken>): PreparedParagraph {
             val sb = StringBuilder(tokens.size * 2)
             val prepared = ArrayList<PreparedToken>(tokens.size)
+            var currentSentenceIdx = Int.MIN_VALUE
+            var offsetInSentence = 0
             for (tok in tokens) {
+                if (tok.sentenceIndex != currentSentenceIdx) {
+                    currentSentenceIdx = tok.sentenceIndex
+                    offsetInSentence = 0
+                }
+                val startOff = offsetInSentence
+                offsetInSentence += tok.text.length
                 sb.append(tok.text)
+
                 if (!tok.isCjk) {
-                    prepared.add(PreparedToken(tok, EMPTY_STRINGS, EMPTY_INTS))
+                    prepared.add(PreparedToken(tok, EMPTY_STRINGS, EMPTY_INTS, startOff))
                     continue
                 }
                 val rawPy = tok.entry?.pinyin?.takeIf { it.isNotBlank() } ?: run {
@@ -43,13 +54,13 @@ class PreparedParagraph(
                     if (fb == tok.text) "" else fb
                 }
                 if (rawPy.isEmpty()) {
-                    prepared.add(PreparedToken(tok, EMPTY_STRINGS, EMPTY_INTS))
+                    prepared.add(PreparedToken(tok, EMPTY_STRINGS, EMPTY_INTS, startOff))
                 } else {
                     val parts = splitSyllablesFast(rawPy)
                     val tones = IntArray(parts.size) { idx ->
                         PinyinUtils.toneOfSyllable(parts[idx])
                     }
-                    prepared.add(PreparedToken(tok, parts, tones))
+                    prepared.add(PreparedToken(tok, parts, tones, startOff))
                 }
             }
             return PreparedParagraph(prepared, sb.toString())
@@ -75,7 +86,6 @@ class PreparedParagraph(
 
 /**
  * Shared native Android Paint set + width cache reused across every paragraph in a chapter.
- * Measuring with Paint.measureText() + caching is ~100x faster than Compose TextMeasurer.
  */
 class ReaderPaintSet(
     val density: Float,
@@ -111,12 +121,10 @@ class ReaderPaintSet(
     val pinyinHeight: Float
     val pinyinSpaceWidth: Float
 
-    // Width caches keyed by text (separate for normal/saved hanzi & pinyin)
     private val hanziWidthCache = HashMap<String, Float>(512)
     private val savedWidthCache = HashMap<String, Float>(128)
     private val pinyinWidthCache = HashMap<String, Float>(512)
 
-    // Precomputed ARGB tone & solid pinyin colors for zero-allocation drawing
     val toneColorsArgb: IntArray = IntArray(6) { tone ->
         if (tone in 1..4 || pinyinColors.tone5Argb != 0L) {
             toneColorFor(tone, isDark, pinyinColors).toArgb()
@@ -161,6 +169,7 @@ class ReaderPaintSet(
 class FastParagraphLayout(
     val count: Int,
     val tokens: Array<TextToken>,
+    val charOffsetsInSentence: IntArray,
     val syllables: Array<Array<String>>,
     val tones: Array<IntArray>,
     val showRuby: BooleanArray,
@@ -192,6 +201,7 @@ object ReaderTextEngine {
         paints: ReaderPaintSet,
         settings: ReaderSettings,
         palette: ReaderPalette,
+        savedHanziSet: Set<String>,
         forceHidePinyin: Boolean,
         isTitle: Boolean
     ): FastParagraphLayout {
@@ -200,8 +210,9 @@ object ReaderTextEngine {
         val density = paints.density
 
         val verticalGapPx = ((settings.lineSpacingMultiplier - 1f) * 18f).coerceIn(6f, 24f) * density
-        val horizontalGapPx = if (settings.spacedWords) 6f * density else 0f
-        val rubyPadXPx = 2.5f * density
+        // Continuous customizable word spacing (0..10 dp, default 2.5 dp)
+        val horizontalGapPx = settings.wordSpacingDp.coerceIn(0f, 10f) * density
+        val rubyPadXPx = 2.0f * density
         val compactPadXPx = 0.5f * density
         val rubyHanziGapPx = 1f * density
         val underlineTopGapPx = 1.5f * density
@@ -213,6 +224,7 @@ object ReaderTextEngine {
         val maxHanziH = paints.hanziHeight
 
         val tokens = Array(n) { list[it].token }
+        val charOffsets = IntArray(n) { list[it].charOffsetInSentence }
         val syllables = Array(n) { list[it].syllables }
         val tones = Array(n) { list[it].tones }
         val showRuby = BooleanArray(n)
@@ -225,19 +237,21 @@ object ReaderTextEngine {
         val spaceW = paints.pinyinSpaceWidth
         val nameArgb = if (palette.isDark) DETECTED_NAME_DARK else DETECTED_NAME_LIGHT
         val uAlpha = if (palette.isDark) 0.78f else 0.56f
+        val freqUnderlineArgb = FreqCommonColor.copy(alpha = if (palette.isDark) 0.62f else 0.42f).toArgb()
 
         for (i in 0 until n) {
             val pt = list[i]
             val tok = pt.token
-            val isSaved = tok.isCjk && tok.isSaved
+            val isSaved = tok.isCjk && (tok.isSaved || savedHanziSet.contains(tok.text))
             val hw = paints.measureHanzi(tok.text, isSaved)
             hanziW[i] = hw
 
             val hskLevel = tok.entry?.hskLevel ?: 0
+            val freqTier = tok.entry?.frequencyTier ?: 0
             val ruby = tok.isCjk && !forceHidePinyin && pt.syllables.isNotEmpty() && when (settings.pinyinMode) {
                 PinyinMode.ALWAYS -> true
-                PinyinMode.HSK3_PLUS -> hskLevel >= 3 || hskLevel == 0 || tok.isSaved
-                PinyinMode.SAVED_ONLY -> tok.isSaved
+                PinyinMode.HSK3_PLUS -> hskLevel >= 3 || hskLevel == 0 || isSaved
+                PinyinMode.SAVED_ONLY -> isSaved
                 PinyinMode.OFF -> false
             }
             showRuby[i] = ruby
@@ -255,12 +269,14 @@ object ReaderTextEngine {
             }
             pinyinW[i] = pw
 
-            val padX = if (!tok.isCjk) 0f else if (ruby || settings.spacedWords) rubyPadXPx else compactPadXPx
+            val padX = if (!tok.isCjk) 0f else if (ruby) rubyPadXPx else compactPadXPx
             slotW[i] = max(hw, pw) + padX * 2f
 
             uColor[i] = when {
-                !isTitle && tok.isCjk && settings.showHskUnderlines && hskLevel in 3..6 ->
+                !isTitle && tok.isCjk && settings.showHskUnderlines && hskLevel in 3..7 ->
                     hskBadgeColor(hskLevel).copy(alpha = uAlpha).toArgb()
+                !isTitle && tok.isCjk && settings.showCommonFreqUnderlines && hskLevel == 0 && freqTier in 1..3 && tok.text.length >= 2 ->
+                    freqUnderlineArgb
                 !isTitle && tok.isCjk && tok.isDetectedName ->
                     nameArgb
                 else -> 0
@@ -324,20 +340,23 @@ object ReaderTextEngine {
                     uBottom[k] = ut + underlineHeightPx
                 }
 
-                x += w + horizontalGapPx
+                // Only apply customizable inter-word spacing after CJK tokens (not after opening quotes/punctuation)
+                val gapAfter = if (tokens[k].isCjk && k + 1 < toExclusive && tokens[k + 1].isCjk) horizontalGapPx else 0f
+                x += w + gapAfter
             }
             curY += lineHeight + verticalGapPx
         }
 
         val safeMaxW = maxWidthPx.coerceAtLeast(40f)
         for (i in 0 until n) {
-            val needed = if (i == lineStart) slotW[i] else lineX + horizontalGapPx + slotW[i]
+            val gapBefore = if (i > lineStart && tokens[i - 1].isCjk && tokens[i].isCjk) horizontalGapPx else 0f
+            val needed = if (i == lineStart) slotW[i] else lineX + gapBefore + slotW[i]
             if (i > lineStart && needed > safeMaxW) {
                 flush(lineStart, i)
                 lineStart = i
                 lineX = 0f
             }
-            if (i > lineStart) lineX += horizontalGapPx
+            if (i > lineStart) lineX += gapBefore
             lineX += slotW[i]
         }
         flush(lineStart, n)
@@ -346,6 +365,7 @@ object ReaderTextEngine {
         return FastParagraphLayout(
             count = n,
             tokens = tokens,
+            charOffsetsInSentence = charOffsets,
             syllables = syllables,
             tones = tones,
             showRuby = showRuby,
@@ -371,6 +391,7 @@ object ReaderTextEngine {
         canvas: android.graphics.Canvas,
         layout: FastParagraphLayout,
         paints: ReaderPaintSet,
+        savedHanziSet: Set<String>,
         textColorArgb: Int,
         secondaryColorArgb: Int,
         highlightBgArgb: Int,
@@ -381,6 +402,8 @@ object ReaderTextEngine {
         selectedHanzi: String?,
         selectedSentenceIndex: Int?,
         translatedSentenceIndex: Int?,
+        translatedClauseStart: Int,
+        translatedClauseEnd: Int,
         cornerRadiusPx: Float,
         underlineRadiusPx: Float
     ) {
@@ -392,6 +415,7 @@ object ReaderTextEngine {
         val uPaint = paints.underlinePaint
         val toneColors = paints.toneColorsArgb
         val spaceW = paints.pinyinSpaceWidth
+        val hasClauseRange = translatedClauseEnd > translatedClauseStart
 
         hPaint.color = textColorArgb
         sPaint.color = textColorArgb
@@ -399,8 +423,15 @@ object ReaderTextEngine {
         for (i in 0 until n) {
             val tok = layout.tokens[i]
             val sentIdx = tok.sentenceIndex
+            val isSaved = tok.isCjk && (tok.isSaved || savedHanziSet.contains(tok.text))
             val isSpeaking = activeSentenceIndex >= 0 && sentIdx == activeSentenceIndex
-            val isTranslated = translatedSentenceIndex != null && sentIdx == translatedSentenceIndex
+            val isTranslated = translatedSentenceIndex != null && sentIdx == translatedSentenceIndex && (
+                !hasClauseRange || run {
+                    val tokStart = layout.charOffsetsInSentence[i]
+                    val tokEnd = tokStart + tok.text.length
+                    tokEnd > translatedClauseStart && tokStart < translatedClauseEnd
+                }
+            )
             val isSelected = selectedHanzi != null &&
                 tok.isCjk &&
                 tok.text == selectedHanzi &&
@@ -409,7 +440,7 @@ object ReaderTextEngine {
             val bgArgb = when {
                 isSelected -> highlightBgArgb
                 isTranslated || isSpeaking -> activeSentenceBgArgb
-                tok.isCjk && tok.isSaved -> savedBgArgb
+                isSaved -> savedBgArgb
                 else -> 0
             }
             if (bgArgb != 0) {
@@ -445,7 +476,7 @@ object ReaderTextEngine {
                 tok.text,
                 layout.hanziX[i],
                 layout.hanziBaselineY[i],
-                if (tok.isCjk && tok.isSaved) sPaint else hPaint
+                if (isSaved) sPaint else hPaint
             )
 
             val uc = layout.underlineColorArgb[i]

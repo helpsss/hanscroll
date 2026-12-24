@@ -31,6 +31,7 @@ data class DictionaryUiState(
     val savedHanziSet: Set<String> = emptySet(),
     val decks: List<FlashcardDeckEntity> = emptyList(),
     val totalLexiconSize: Int = 0,
+    val isDictionaryLoaded: Boolean = false,
     val selectedEntry: DictionaryEntry? = null,
     val selectedExamples: List<ExampleSentence> = emptyList(),
     val selectedBreakdown: String = "",
@@ -95,6 +96,7 @@ class DictionaryViewModel(
             savedHanziSet = saved.map(SavedWordEntity::hanzi).toSet(),
             decks = effectiveDecks,
             totalLexiconSize = ChineseDictionary.totalEntryCount,
+            isDictionaryLoaded = ChineseDictionary.isDictionaryLoaded,
             selectedEntry = sel.entry,
             selectedExamples = sel.examples,
             selectedBreakdown = sel.breakdown,
@@ -107,7 +109,8 @@ class DictionaryViewModel(
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = DictionaryUiState(
             results = ChineseDictionary.search("", null),
-            totalLexiconSize = ChineseDictionary.totalEntryCount
+            totalLexiconSize = ChineseDictionary.totalEntryCount,
+            isDictionaryLoaded = ChineseDictionary.isDictionaryLoaded
         )
     )
 

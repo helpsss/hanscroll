@@ -61,14 +61,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.data.dictionary.ChineseExampleSentences
 import com.example.data.dictionary.DictionaryEntry
 import com.example.data.dictionary.ExampleSentence
 import com.example.data.local.DeckIds
 import com.example.data.local.FlashcardDeckEntity
+import com.example.ui.components.FrequencyBadge
 import com.example.ui.components.HskBadge
 import com.example.ui.components.ToneColoredPinyinText
+import com.example.util.PlecoLauncher
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,7 +110,11 @@ fun DictionaryScreen(
                         )
                         val countLabel = java.text.NumberFormat.getIntegerInstance().format(uiState.totalLexiconSize)
                         Text(
-                            text = "$countLabel offline CC-CEDICT entries · Tap any word for examples & deck save",
+                            text = if (uiState.isDictionaryLoaded && uiState.totalLexiconSize > 0) {
+                                "$countLabel offline CC-CEDICT + HSK 3.0 entries · Tap any word for examples"
+                            } else {
+                                "Loading offline CC-CEDICT dictionary…"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -185,11 +193,11 @@ fun DictionaryScreen(
                                 shape = RoundedCornerShape(12.dp)
                             )
                         }
-                        items((1..6).toList(), key = { it }) { level ->
+                        items((1..7).toList(), key = { it }) { level ->
                             FilterChip(
                                 selected = uiState.selectedHsk == level,
                                 onClick = { viewModel.selectHsk(level) },
-                                label = { Text("HSK $level") },
+                                label = { Text(if (level == 7) "HSK 7–9" else "HSK $level") },
                                 shape = RoundedCornerShape(12.dp)
                             )
                         }
@@ -311,8 +319,10 @@ private fun DictionaryResultRow(
                         fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
-                    if (entry.hskLevel in 1..6) {
+                    if (entry.hskLevel in 1..7) {
                         HskBadge(level = entry.hskLevel, compact = true)
+                    } else if (entry.frequencyTier in 1..3) {
+                        FrequencyBadge(tier = entry.frequencyTier, compact = true)
                     }
                 }
                 Text(
@@ -368,6 +378,7 @@ private fun WordDetailSheetContent(
     onAddToDeck: (String, ExampleSentence?) -> Unit,
     onRemove: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectedDeckId by remember(decks) { mutableStateOf(decks.firstOrNull()?.id ?: DeckIds.SAVED) }
     val primaryExample = examples.firstOrNull()
 
@@ -386,7 +397,7 @@ private fun WordDetailSheetContent(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = entry.hanzi,
@@ -394,8 +405,10 @@ private fun WordDetailSheetContent(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (entry.hskLevel in 1..6) {
+                    if (entry.hskLevel in 1..7) {
                         HskBadge(level = entry.hskLevel)
+                    } else if (entry.frequencyTier in 1..3) {
+                        FrequencyBadge(tier = entry.frequencyTier)
                     }
                 }
                 ToneColoredPinyinText(
@@ -406,16 +419,30 @@ private fun WordDetailSheetContent(
                     fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(
-                onClick = { onSpeak(entry.hanzi) },
-                modifier = Modifier.testTag("dict_detail_speak_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = stringResource(R.string.cd_speak_word),
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(28.dp)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    onClick = { PlecoLauncher.openDefinition(context, entry.hanzi, entry.pinyin) },
+                    modifier = Modifier.testTag("dict_detail_pleco_button")
+                ) {
+                    Text("Pleco")
+                    Spacer(Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Open in Pleco",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { onSpeak(entry.hanzi) },
+                    modifier = Modifier.testTag("dict_detail_speak_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = stringResource(R.string.cd_speak_word),
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
         }
 

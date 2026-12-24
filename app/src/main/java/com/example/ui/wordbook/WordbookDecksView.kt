@@ -208,7 +208,7 @@ fun WordbookDecksView(
                     onOptions = { onOpenDeckOptions(summary.deck.id) },
                     onDelete = {
                         when {
-                            summary.deck.hskLevel in 1..6 -> onRemoveHskDeck(summary.deck.hskLevel)
+                            summary.deck.hskLevel in 1..7 -> onRemoveHskDeck(summary.deck.hskLevel)
                             summary.deck.id != DeckIds.SAVED -> onDeleteCustomDeck(summary.deck.id)
                         }
                     }
@@ -222,12 +222,12 @@ fun WordbookDecksView(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "Official HSK Word Lists",
+                        text = "Official HSK 3.0 Word Lists",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Add any offline HSK level deck directly into FSRS review with example sentences.",
+                        text = "Complete HSK 1–6 and Band 7–9 (~11k words) ready for offline FSRS review.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -400,7 +400,7 @@ private fun DeckCard(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        if (summary.deck.hskLevel in 1..6) {
+                        if (summary.deck.hskLevel in 1..7) {
                             HskBadge(level = summary.deck.hskLevel, compact = true)
                         }
                     }

@@ -37,6 +37,7 @@ import com.example.ui.theme.Tone3Light
 import com.example.ui.theme.Tone4Dark
 import com.example.ui.theme.Tone4Light
 import com.example.ui.theme.Tone5Dark
+import com.example.ui.theme.FreqCommonColor
 import com.example.ui.theme.Tone5Light
 import com.example.ui.theme.hskBadgeColor
 
@@ -76,8 +77,9 @@ fun HskBadge(
     modifier: Modifier = Modifier,
     compact: Boolean = false
 ) {
-    if (level !in 1..6) return
+    if (level !in 1..7) return
     val baseColor = hskBadgeColor(level)
+    val label = if (level == 7) "HSK 7–9" else "HSK $level"
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
@@ -90,10 +92,42 @@ fun HskBadge(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = "HSK $level",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = baseColor
+        )
+    }
+}
+
+@Composable
+fun FrequencyBadge(
+    tier: Int,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    if (tier !in 1..3) return
+    val label = when (tier) {
+        1 -> "Top 3k"
+        2 -> "Top 8k"
+        else -> "Common+"
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(FreqCommonColor.copy(alpha = 0.13f))
+            .border(0.75.dp, FreqCommonColor.copy(alpha = 0.34f), RoundedCornerShape(6.dp))
+            .padding(
+                horizontal = if (compact) 6.dp else 8.dp,
+                vertical = if (compact) 2.dp else 3.dp
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = FreqCommonColor
         )
     }
 }
