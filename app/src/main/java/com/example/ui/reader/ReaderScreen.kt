@@ -37,9 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -637,16 +635,6 @@ fun ReaderScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { viewModel.toggleQuickDarkReader(palette.isDark) },
-                                modifier = Modifier.testTag("reader_dark_mode_toggle")
-                            ) {
-                                Icon(
-                                    imageVector = if (palette.isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                    contentDescription = if (palette.isDark) "Switch to light reader" else "Switch to dark reader",
-                                    tint = palette.text
-                                )
-                            }
-                            IconButton(
                                 onClick = { showSettingsSheet = true },
                                 modifier = Modifier.testTag("reader_settings_button")
                             ) {
@@ -945,6 +933,7 @@ fun ReaderScreen(
             onWordSpacingChange = viewModel::updateWordSpacingDp,
             onPinyinModeChange = viewModel::updatePinyinMode,
             onToggleHskUnderlines = viewModel::updateShowHskUnderlines,
+            onToggleUnderlineHskLevel = viewModel::toggleUnderlineHskLevel,
             onToggleCommonFreqUnderlines = viewModel::updateShowCommonFreqUnderlines,
             onToggleToneColors = viewModel::updateToneColorPinyin,
             onSelectSolidPinyinColor = viewModel::updatePinyinSolidColor,

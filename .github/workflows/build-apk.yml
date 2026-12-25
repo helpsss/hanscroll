@@ -61,17 +61,32 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;37.0.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
 
-      - name: Ensure debug keystore exists
+      - name: Restore cached persistent debug keystore (fallback)
+        id: keystore-cache
+        uses: actions/cache@v4
+        with:
+          path: .ci-keystore
+          key: ceting-persistent-debug-keystore-v1
+
+      - name: Ensure consistent debug keystore exists
         shell: bash
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ ! -f debug.keystore ]; then
             if [ -s debug.keystore.base64 ]; then
               tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            elif [ -n "$SECRET_KEYSTORE_B64" ]; then
+              printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            elif [ -s .ci-keystore/debug.keystore ]; then
+              cp .ci-keystore/debug.keystore debug.keystore
             else
-              keytool -genkeypair -v -keystore debug.keystore \
+              mkdir -p .ci-keystore
+              keytool -genkeypair -v -keystore .ci-keystore/debug.keystore \
                 -storepass android -alias androiddebugkey -keypass android \
                 -keyalg RSA -keysize 2048 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
+              cp .ci-keystore/debug.keystore debug.keystore
             fi
           fi
 

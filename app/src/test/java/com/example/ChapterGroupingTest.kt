@@ -116,4 +116,35 @@ class ChapterGroupingTest {
         assertEquals(listOf(1L, 2L, 3L), groups.first().chapters.map { it.article.id })
         assertEquals(listOf("Ch. 1", "Ch. 2", "Ch. 3"), groups.first().chapters.map { it.displayNumberLabel })
     }
+
+    @Test
+    fun deriveAndResolveWebnovelCoverUrl_picksQidianCdnAndExplicitCovers() {
+        val qidianChapter = "https://www.qidian.com/chapter/1010868264/405976997/"
+        val expectedQidianCover = "https://bookcover.yuewen.com/qdbimg/349573/1010868264/180"
+        assertEquals(expectedQidianCover, ChapterGrouping.deriveQidianCoverUrl(qidianChapter))
+        assertEquals(
+            expectedQidianCover,
+            ChapterGrouping.resolveCoverKey(sourceUrl = qidianChapter, existingCoverKey = "scholar")
+        )
+        assertEquals(
+            "https://cdn.example.com/book42.jpg",
+            ChapterGrouping.resolveCoverKey(
+                explicitCoverUrl = "https://cdn.example.com/book42.jpg",
+                sourceUrl = qidianChapter,
+                existingCoverKey = "scholar"
+            )
+        )
+
+        val legacyQidianArticle = ArticleEntity(
+            id = 99L,
+            title = "第一章 绯红",
+            englishTitle = "",
+            sourceUrl = qidianChapter,
+            coverKey = "scholar",
+            body = "正文",
+            isImported = true
+        )
+        val group = ChapterGrouping.groupOnlineArticles(listOf(legacyQidianArticle)).first()
+        assertEquals(expectedQidianCover, group.coverKey)
+    }
 }

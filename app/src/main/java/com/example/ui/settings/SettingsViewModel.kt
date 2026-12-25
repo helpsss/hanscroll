@@ -116,6 +116,10 @@ class SettingsViewModel(
         viewModelScope.launch { preferences.updateShowHskUnderlines(enabled) }
     }
 
+    fun toggleUnderlineHskLevel(level: Int) {
+        viewModelScope.launch { preferences.toggleUnderlineHskLevel(level) }
+    }
+
     fun setShowCommonFreqUnderlines(enabled: Boolean) {
         viewModelScope.launch { preferences.updateShowCommonFreqUnderlines(enabled) }
     }

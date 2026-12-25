@@ -14,6 +14,7 @@ data class FetchedArticle(
     val body: String,
     val sourceUrl: String,
     val bookTitle: String = "",
+    val coverUrl: String = "",
     val nextChapterUrl: String = "",
     val prevChapterUrl: String = "",
     val isVipLocked: Boolean = false
@@ -274,16 +275,60 @@ class ArticleFetcher {
 
         val validatedNext = if (ChapterGrouping.isValidChapterUrl(nextUrl, url)) nextUrl else ""
         val validatedPrev = if (ChapterGrouping.isValidChapterUrl(prevUrl, url)) prevUrl else ""
+        val extractedCoverUrl = extractCoverUrl(html, url)
 
         return FetchedArticle(
             title = rawTitle.take(80),
             body = body.take(60_000),
             sourceUrl = url,
             bookTitle = bookTitle.take(60),
+            coverUrl = extractedCoverUrl,
             nextChapterUrl = validatedNext,
             prevChapterUrl = validatedPrev,
             isVipLocked = isVipLocked
         )
+    }
+
+    private fun extractCoverUrl(html: String, pageUrl: String): String {
+        fun cleanCandidate(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            val unescaped = decodeEntities(raw.replace("\\u002F", "/").replace("\\/", "/")).trim()
+            val abs = resolveUrl(pageUrl, unescaped)
+            if (!ChapterGrouping.isRemoteCoverUrl(abs)) return ""
+            val lower = abs.lowercase()
+            if (lower.contains("favicon") || lower.contains("logo") || lower.contains("avatar") || lower.contains("qrcode")) {
+                return ""
+            }
+            return abs
+        }
+
+        // 1. Qidian / Yuewen CDN book cover (fast & reliable from book ID)
+        val qidianCover = ChapterGrouping.deriveQidianCoverUrl(pageUrl)
+        if (qidianCover.isNotBlank()) return qidianCover
+
+        // 2. OpenGraph / Twitter image metadata
+        val metaPatterns = listOf(
+            """<meta[^>]+(?:property|name)\s*=\s*["'](?:og:image|twitter:image|og:novel:image)["'][^>]+content\s*=\s*["']([^"']+)["']""",
+            """<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]+(?:property|name)\s*=\s*["'](?:og:image|twitter:image|og:novel:image)["']"""
+        )
+        for (pat in metaPatterns) {
+            val found = Regex(pat, RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+            val resolved = cleanCandidate(found)
+            if (resolved.isNotBlank()) return resolved
+        }
+
+        // 3. Embedded JSON bookCover / coverUrl fields
+        val jsonCover = Regex("""["'](?:bookCover|coverUrl|bookImg|coverImg)["']\s*:\s*["']([^"']{6,300})["']""", RegexOption.IGNORE_CASE)
+            .find(html)?.groupValues?.get(1)
+        val resolvedJson = cleanCandidate(jsonCover)
+        if (resolvedJson.isNotBlank()) return resolvedJson
+
+        // 4. Common Chinese webnovel cover <img> containers
+        val imgCover = Regex(
+            """(?:id|class)\s*=\s*["'][^"']*(?:fmimg|book-?cover|book-?img|novel-?cover)[^"']*["'][^>]*>[\s\S]{0,400}?<img[^>]+(?:data-original|data-src|src)\s*=\s*["']([^"']+)["']""",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.get(1)
+        return cleanCandidate(imgCover)
     }
 
     private fun stripHtmlTags(input: String): String {

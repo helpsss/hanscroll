@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.PinyinMode
 import com.example.data.local.ReaderSettings
+import com.example.ui.components.HskUnderlineLevelSelector
 import com.example.ui.components.PinyinColorPickerSection
 import com.example.ui.theme.InkReaderPalette
 import com.example.ui.theme.JadeReaderPalette
@@ -61,6 +62,7 @@ fun ReaderSettingsSheet(
     onWordSpacingChange: (Float) -> Unit,
     onPinyinModeChange: (PinyinMode) -> Unit,
     onToggleHskUnderlines: (Boolean) -> Unit,
+    onToggleUnderlineHskLevel: (Int) -> Unit,
     onToggleCommonFreqUnderlines: (Boolean) -> Unit,
     onToggleToneColors: (Boolean) -> Unit,
     onSelectSolidPinyinColor: (Long) -> Unit,
@@ -240,7 +242,13 @@ fun ReaderSettingsSheet(
             )
 
             // Underlines toggles
-            ToggleRow("HSK 3.0 underlines (Levels 3–9)", settings.showHskUnderlines, onToggleHskUnderlines)
+            ToggleRow("HSK 3.0 underlines", settings.showHskUnderlines, onToggleHskUnderlines)
+            if (settings.showHskUnderlines) {
+                HskUnderlineLevelSelector(
+                    selectedLevels = settings.underlineHskLevels,
+                    onToggleLevel = onToggleUnderlineHskLevel
+                )
+            }
             ToggleRow("Common+ everyday words (SUBTLEX-CH)", settings.showCommonFreqUnderlines, onToggleCommonFreqUnderlines)
         }
     }

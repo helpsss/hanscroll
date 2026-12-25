@@ -434,10 +434,11 @@ object WebExtractorScript {
             }
           }
 
-          // 5. Find next / previous chapter links — Qidian-first deep extraction + general fallback
+          // 5. Find next / previous chapter links & cover URL — Qidian-first deep extraction + general fallback
           var nextUrl = '';
           var prevUrl = '';
           var catalogUrl = '';
+          var coverUrl = '';
 
           var qidianBookId = '';
           var qidianChapterId = '';
@@ -495,7 +496,11 @@ object WebExtractorScript {
                 if (!bookTitle && (lk === 'bookname' || lk === 'booktitle' || lk === 'novelname') && typeof val === 'string' && val.trim().length >= 2 && val.trim().length <= 60) {
                   bookTitle = cleanText(val);
                 }
-                if (val && typeof val === 'object' && (!nextUrl || !prevUrl || !bookTitle)) {
+                if (!coverUrl && (lk === 'bookcover' || lk === 'coverurl' || lk === 'bookimg' || lk === 'coverimg') && typeof val === 'string' && val.trim().length > 6) {
+                  var cu = absUrl(val.trim());
+                  if (cu && /^https?:\/\//i.test(cu)) coverUrl = cu;
+                }
+                if (val && typeof val === 'object' && (!nextUrl || !prevUrl || !bookTitle || !coverUrl)) {
                   extractQidianJsonIds(val, depth + 1);
                 }
               }
@@ -655,10 +660,48 @@ object WebExtractorScript {
             }
           }
 
+          // 6. Extract real book cover image URL (Qidian CDN / OpenGraph / cover <img>)
+          function isLikelyCoverUrl(u) {
+            if (!u || !/^https?:\/\//i.test(u)) return false;
+            var lu = u.toLowerCase();
+            if (lu.indexOf('data:') === 0 || lu.indexOf('favicon') !== -1 || lu.indexOf('logo') !== -1 || lu.indexOf('avatar') !== -1 || lu.indexOf('qrcode') !== -1) return false;
+            return true;
+          }
+          if (!coverUrl && isQidian && qidianBookId) {
+            coverUrl = 'https://bookcover.yuewen.com/qdbimg/349573/' + qidianBookId + '/180';
+          }
+          if (!coverUrl) {
+            var metaCoverSelectors = [
+              'meta[property="og:image"]',
+              'meta[name="og:image"]',
+              'meta[name="twitter:image"]',
+              'meta[property="og:novel:image"]'
+            ];
+            for (var mc = 0; mc < metaCoverSelectors.length && !coverUrl; mc++) {
+              var mNode = document.querySelector(metaCoverSelectors[mc]);
+              var mUrl = mNode ? absUrl(mNode.getAttribute('content') || '') : '';
+              if (isLikelyCoverUrl(mUrl)) coverUrl = mUrl;
+            }
+          }
+          if (!coverUrl) {
+            var imgSelectors = [
+              '.book-cover img', '.book-img img', '#fmimg img', '.cover img',
+              '[class*="bookCover"] img', '[class*="book-cover"] img', 'img[class*="cover"]'
+            ];
+            for (var ic = 0; ic < imgSelectors.length && !coverUrl; ic++) {
+              var img = document.querySelector(imgSelectors[ic]);
+              if (!img) continue;
+              var rawSrc = img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('src') || '';
+              var iUrl = absUrl(rawSrc);
+              if (isLikelyCoverUrl(iUrl)) coverUrl = iUrl;
+            }
+          }
+
           return JSON.stringify({
             title: chapterTitle || 'Web Chapter',
             bookTitle: bookTitle,
             author: author,
+            coverUrl: coverUrl,
             body: body,
             cjkCount: bodyCjk,
             sourceUrl: window.location.href,
@@ -781,10 +824,42 @@ object WebExtractorScript {
             if (chapters.length >= 500) break;
           }
 
+          // 5. Extract real book cover image URL
+          var coverUrl = '';
+          function isLikelySeriesCover(u) {
+            if (!u || !/^https?:\/\//i.test(u)) return false;
+            var lu = u.toLowerCase();
+            if (lu.indexOf('data:') === 0 || lu.indexOf('favicon') !== -1 || lu.indexOf('logo') !== -1 || lu.indexOf('avatar') !== -1 || lu.indexOf('qrcode') !== -1) return false;
+            return true;
+          }
+          var coverImgs = [
+            '.book-img img', '.book-cover img', '#bookImg img', '#fmimg img',
+            '[class*="bookCover"] img', '[class*="book-cover"] img', '.cover img', 'img[class*="cover"]'
+          ];
+          for (var ci = 0; ci < coverImgs.length && !coverUrl; ci++) {
+            var cImg = document.querySelector(coverImgs[ci]);
+            if (!cImg) continue;
+            var cSrc = cImg.getAttribute('data-original') || cImg.getAttribute('data-src') || cImg.getAttribute('src') || '';
+            var cAbs = absUrl(cSrc);
+            if (isLikelySeriesCover(cAbs)) coverUrl = cAbs;
+          }
+          if (!coverUrl) {
+            var ogImg = document.querySelector('meta[property="og:image"], meta[name="og:image"], meta[name="twitter:image"]');
+            var ogUrl = ogImg ? absUrl(ogImg.getAttribute('content') || '') : '';
+            if (isLikelySeriesCover(ogUrl)) coverUrl = ogUrl;
+          }
+          if (!coverUrl && isQidian) {
+            var qBookCoverMatch = window.location.pathname.match(/\/(?:book|chapter)\/(\d+)/);
+            if (qBookCoverMatch && qBookCoverMatch[1]) {
+              coverUrl = 'https://bookcover.yuewen.com/qdbimg/349573/' + qBookCoverMatch[1] + '/180';
+            }
+          }
+
           return JSON.stringify({
             seriesTitle: seriesTitle || 'Saved Series',
             author: author,
             siteName: siteName,
+            coverUrl: coverUrl,
             sourceUrl: window.location.href,
             catalogUrl: catalogUrl,
             chapters: chapters

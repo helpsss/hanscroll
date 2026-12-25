@@ -147,7 +147,13 @@ class LibraryViewModel(
         combine(_isFetchingUrl, _fetchError, _fetchedPreview) { f, e, p -> Triple(f, e, p) },
         _seriesBundle
     ) { articles, savedWords, qs, fetchState, sb ->
-        val localList = articles.filter { !isOnlineArticle(it) }
+        val localList = articles
+            .filter { !isOnlineArticle(it) }
+            .sortedWith(
+                compareBy<ArticleEntity> { it.hskLevel }
+                    .thenBy { it.isImported }
+                    .thenBy { it.id }
+            )
         val onlineList = articles.filter { isOnlineArticle(it) }
         val allOnlineGroups = ChapterGrouping.groupOnlineArticles(onlineList, sb.series)
         val trimmed = qs.query.trim().lowercase()
@@ -365,6 +371,7 @@ class LibraryViewModel(
         onCreated: (Long) -> Unit
     ) {
         if (body.isBlank()) return
+        val previewCover = _fetchedPreview.value?.coverUrl.orEmpty()
         viewModelScope.launch {
             val id = repository.importArticle(
                 title = title,
@@ -372,7 +379,8 @@ class LibraryViewModel(
                 body = body,
                 sourceUrl = sourceUrl,
                 category = if (sourceUrl.isNotBlank()) "Web" else "Pasted",
-                hskLevel = hskLevel
+                hskLevel = hskLevel,
+                coverUrl = previewCover
             )
             clearFetchState()
             onCreated(id)

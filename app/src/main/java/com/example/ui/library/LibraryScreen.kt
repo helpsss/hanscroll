@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.ArticleEntity
+import com.example.data.local.ChapterGrouping
 import com.example.data.local.SeriesEntity
 import com.example.data.remote.SeriesDownloadProgress
 import com.example.ui.components.HskBadge
@@ -862,8 +863,12 @@ private fun ContinueReadingCard(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val heroCoverKey = ChapterGrouping.resolveCoverKey(
+                    sourceUrl = article.sourceUrl,
+                    existingCoverKey = article.coverKey
+                )
                 StoryCoverImage(
-                    coverKey = article.coverKey,
+                    coverKey = heroCoverKey,
                     contentDescription = stringResource(R.string.cd_hero_cover),
                     cornerRadius = 16.dp,
                     modifier = Modifier

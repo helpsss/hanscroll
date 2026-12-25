@@ -66,6 +66,8 @@ data class ReaderSettings(
     val lineSpacingMultiplier: Float = 1.65f,
     val pinyinMode: PinyinMode = PinyinMode.ALWAYS,
     val showHskUnderlines: Boolean = true,
+    /** Which HSK 3.0 bands (1..6, 7 = Band 7–9) show underlines when showHskUnderlines is enabled. */
+    val underlineHskLevels: Set<Int> = DEFAULT_UNDERLINE_HSK_LEVELS,
     /** Underlines high-frequency non-HSK everyday words from SUBTLEX-CH (Common+). */
     val showCommonFreqUnderlines: Boolean = true,
     val toneColorPinyin: Boolean = true,
@@ -83,7 +85,11 @@ data class ReaderSettings(
     val flashcardShowExampleOnFront: Boolean = false,
     val flashcardNewCardsPerDay: Int = 20,
     val flashcardMaxReviewsPerDay: Int = 100
-)
+) {
+    companion object {
+        val DEFAULT_UNDERLINE_HSK_LEVELS: Set<Int> = setOf(1, 2, 3, 4, 5, 6, 7)
+    }
+}
 
 class PreferencesRepository(private val context: Context) {
     private val syncPrefs by lazy {
@@ -101,6 +107,7 @@ class PreferencesRepository(private val context: Context) {
         val LINE_SPACING = floatPreferencesKey("line_spacing")
         val PINYIN_MODE = stringPreferencesKey("pinyin_mode")
         val SHOW_HSK_UNDERLINES = booleanPreferencesKey("show_hsk_underlines")
+        val UNDERLINE_HSK_LEVELS = stringPreferencesKey("underline_hsk_levels")
         val SHOW_COMMON_FREQ_UNDERLINES = booleanPreferencesKey("show_common_freq_underlines")
         val TONE_COLOR_PINYIN = booleanPreferencesKey("tone_color_pinyin")
         val SPACED_WORDS = booleanPreferencesKey("spaced_words")
@@ -141,12 +148,21 @@ class PreferencesRepository(private val context: Context) {
         val resolvedWordSpacing = prefs[Keys.WORD_SPACING_DP]
             ?: if (prefs[Keys.SPACED_WORDS] == true) 5.5f else 2.5f
 
+        val resolvedUnderlineLevels = prefs[Keys.UNDERLINE_HSK_LEVELS]?.let { raw ->
+            if (raw.isBlank()) {
+                emptySet()
+            } else {
+                raw.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+            }
+        } ?: ReaderSettings.DEFAULT_UNDERLINE_HSK_LEVELS
+
         ReaderSettings(
             readerThemeId = prefs[Keys.READER_THEME] ?: "FOLLOW_APP",
             fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 22f).coerceIn(16f, 34f),
             lineSpacingMultiplier = (prefs[Keys.LINE_SPACING] ?: 1.65f).coerceIn(1.3f, 2.2f),
             pinyinMode = pinyinMode,
             showHskUnderlines = prefs[Keys.SHOW_HSK_UNDERLINES] ?: true,
+            underlineHskLevels = resolvedUnderlineLevels,
             showCommonFreqUnderlines = prefs[Keys.SHOW_COMMON_FREQ_UNDERLINES] ?: true,
             toneColorPinyin = prefs[Keys.TONE_COLOR_PINYIN] ?: true,
             pinyinColors = PinyinColorConfig(
@@ -190,6 +206,18 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun updateShowHskUnderlines(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SHOW_HSK_UNDERLINES] = enabled }
+    }
+
+    suspend fun toggleUnderlineHskLevel(level: Int) {
+        if (level !in 1..7) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.UNDERLINE_HSK_LEVELS]?.let { raw ->
+                if (raw.isBlank()) emptySet()
+                else raw.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+            } ?: ReaderSettings.DEFAULT_UNDERLINE_HSK_LEVELS
+            val updated = if (level in current) current - level else current + level
+            prefs[Keys.UNDERLINE_HSK_LEVELS] = updated.sorted().joinToString(",")
+        }
     }
 
     suspend fun updateShowCommonFreqUnderlines(enabled: Boolean) {

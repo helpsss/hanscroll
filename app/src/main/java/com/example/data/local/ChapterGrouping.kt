@@ -102,6 +102,44 @@ object ChapterGrouping {
         return true
     }
 
+    fun isRemoteCoverUrl(key: String?): Boolean {
+        val trimmed = key?.trim().orEmpty()
+        return trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)
+    }
+
+    /**
+     * Derives the official Qidian / Yuewen CDN book cover URL directly from any
+     * Qidian `/book/<id>` or `/chapter/<id>/<chapterId>` URL.
+     */
+    fun deriveQidianCoverUrl(url: String?): String {
+        val clean = url?.trim().orEmpty()
+        if (clean.isEmpty() || !clean.contains("qidian.com", ignoreCase = true)) return ""
+        val match = QIDIAN_BOOK_RE.find(clean) ?: return ""
+        val bookId = match.groupValues[1]
+        if (bookId.isBlank()) return ""
+        return "https://bookcover.yuewen.com/qdbimg/349573/$bookId/180"
+    }
+
+    /**
+     * Resolves the best available cover key (preferring a real remote cover URL, then
+     * a derived Qidian cover URL, then a bundled cover key fallback).
+     */
+    fun resolveCoverKey(
+        explicitCoverUrl: String = "",
+        sourceUrl: String = "",
+        existingCoverKey: String = "",
+        fallbackKey: String = "scholar"
+    ): String {
+        val cleanExplicit = explicitCoverUrl.trim()
+        if (isRemoteCoverUrl(cleanExplicit)) return cleanExplicit
+        val cleanExisting = existingCoverKey.trim()
+        if (isRemoteCoverUrl(cleanExisting)) return cleanExisting
+        val qidianCover = deriveQidianCoverUrl(sourceUrl)
+        if (qidianCover.isNotBlank()) return qidianCover
+        return cleanExisting.ifBlank { fallbackKey }
+    }
+
     /**
      * Derives a stable grouping key representing the parent novel/story for an online article.
      */
@@ -415,12 +453,19 @@ object ChapterGrouping {
             ?: sortedArticles.firstNotNullOfOrNull { extractBookKey(it) }
             ?: "article:${sortedArticles.first().id}"
 
+        val resolvedCoverKey = listOfNotNull(
+            linkedSeries?.coverKey?.takeIf(::isRemoteCoverUrl),
+            sortedArticles.firstNotNullOfOrNull { it.coverKey.takeIf(::isRemoteCoverUrl) },
+            linkedSeries?.sourceUrl?.let(::deriveQidianCoverUrl)?.ifBlank { null },
+            sortedArticles.firstNotNullOfOrNull { deriveQidianCoverUrl(it.sourceUrl).ifBlank { null } }
+        ).firstOrNull() ?: linkedSeries?.coverKey ?: activeChapter.article.coverKey
+
         return OnlineBookGroup(
             groupKey = groupKey,
             bookTitle = derivedBookTitle,
             author = author,
             category = category,
-            coverKey = linkedSeries?.coverKey ?: activeChapter.article.coverKey,
+            coverKey = resolvedCoverKey,
             hskLevel = activeChapter.article.hskLevel,
             seriesId = linkedSeries?.id ?: sortedArticles.firstNotNullOfOrNull { it.seriesId },
             chapters = groupedItems,

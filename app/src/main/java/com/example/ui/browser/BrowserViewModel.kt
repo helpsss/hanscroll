@@ -289,6 +289,7 @@ class BrowserViewModel(
         val title = parsed.optString("seriesTitle").trim().ifBlank { _uiState.value.pageTitle.ifBlank { "Saved Series" } }
         val author = parsed.optString("author").trim()
         val siteName = parsed.optString("siteName").trim().ifBlank { "Web" }
+        val coverUrl = parsed.optString("coverUrl").trim()
         val sourceUrl = parsed.optString("sourceUrl").trim().ifBlank { _uiState.value.currentUrl }
         val catalogUrl = parsed.optString("catalogUrl").trim().ifBlank { sourceUrl }
         val chaptersArray = parsed.optJSONArray("chapters")
@@ -313,7 +314,8 @@ class BrowserViewModel(
                 sourceUrl = sourceUrl,
                 catalogUrl = catalogUrl,
                 siteName = siteName,
-                chapters = chapters
+                chapters = chapters,
+                coverUrl = coverUrl
             )
             val msg = if (chapters.isNotEmpty()) {
                 "Saved \"$title\" (${chapters.size} chapters) to Library."
@@ -355,6 +357,7 @@ class BrowserViewModel(
         val title = parsed.optString("title").trim()
         val bookTitle = parsed.optString("bookTitle").trim()
         val author = parsed.optString("author").trim()
+        val coverUrl = parsed.optString("coverUrl").trim()
         val body = parsed.optString("body").trim()
         val cjkCount = parsed.optInt("cjkCount", PinyinUtils.countCjkChars(body))
         val sourceUrl = parsed.optString("sourceUrl").ifBlank { _uiState.value.currentUrl }
@@ -395,7 +398,8 @@ class BrowserViewModel(
                 category = if (isQidian) "Qidian" else "Web",
                 hskLevel = estimatedHsk,
                 nextChapterUrl = nextChapterUrl,
-                prevChapterUrl = prevChapterUrl
+                prevChapterUrl = prevChapterUrl,
+                coverUrl = coverUrl
             )
             _uiState.update { it.copy(isExtracting = false, extractionNotice = null) }
             onOpenReader(articleId)

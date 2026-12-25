@@ -21,13 +21,21 @@ class DictionaryAndHanLpTest {
         }
         assertTrue("Expected >121,000 CC-CEDICT entries, got ${CcCedictStore.size}", CcCedictStore.size > 121_000)
 
-        // Complete HSK 3.0 Levels 1-6 + Band 7-9
+        // Official 2025/2026 CLEC HSK 3.0 Syllabus (300 / 200 / 500 / 1000 / 1600 / 1800 / 5600)
         val hsk1 = ChineseDictionary.entriesByHsk(1)
+        val hsk2 = ChineseDictionary.entriesByHsk(2)
+        val hsk3 = ChineseDictionary.entriesByHsk(3)
+        val hsk4 = ChineseDictionary.entriesByHsk(4)
+        val hsk5 = ChineseDictionary.entriesByHsk(5)
         val hsk6 = ChineseDictionary.entriesByHsk(6)
         val hsk79 = ChineseDictionary.entriesByHsk(7)
-        assertTrue("Expected HSK 1 >= 450 words, got ${hsk1.size}", hsk1.size >= 450)
-        assertTrue("Expected HSK 6 >= 1000 words, got ${hsk6.size}", hsk6.size >= 1000)
-        assertTrue("Expected HSK 7-9 >= 5000 words, got ${hsk79.size}", hsk79.size >= 5000)
+        assertTrue("Expected HSK 1 in 290..310, got ${hsk1.size}", hsk1.size in 290..310)
+        assertTrue("Expected HSK 2 in 190..210, got ${hsk2.size}", hsk2.size in 190..210)
+        assertTrue("Expected HSK 3 in 480..510, got ${hsk3.size}", hsk3.size in 480..510)
+        assertTrue("Expected HSK 4 in 970..1010, got ${hsk4.size}", hsk4.size in 970..1010)
+        assertTrue("Expected HSK 5 in 1550..1620, got ${hsk5.size}", hsk5.size in 1550..1620)
+        assertTrue("Expected HSK 6 in 1750..1820, got ${hsk6.size}", hsk6.size in 1750..1820)
+        assertTrue("Expected HSK 7-9 in 5500..5650, got ${hsk79.size}", hsk79.size in 5500..5650)
 
         val field = ChineseDictionary.lookup("田")
         assertNotNull(field)
@@ -68,9 +76,12 @@ class DictionaryAndHanLpTest {
         val breakdown = ChineseDictionary.characterBreakdown("周明瑞")
         assertTrue("Expected breakdown for 周明瑞 to contain characters, got '$breakdown'", breakdown.contains("明") && breakdown.contains("瑞"))
 
-        // Starter stories start unread & unbookmarked
+        // Starter stories start unread, unbookmarked, sorted by HSK ascending, each with a unique cover
         val starters = com.example.data.local.StarterLibrary.starterArticles()
+        assertEquals(9, starters.size)
         assertTrue(starters.all { !it.isBookmarked && it.scrollProgress == 0f && it.lastReadAt == 0L })
+        assertEquals(starters.map { it.hskLevel }.sorted(), starters.map { it.hskLevel })
+        assertEquals("Every starter reader must have its own unique coverKey", starters.size, starters.map { it.coverKey }.toSet().size)
     }
 
     @Test

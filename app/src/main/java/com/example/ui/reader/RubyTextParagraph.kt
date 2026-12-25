@@ -77,6 +77,7 @@ fun RubyTextParagraph(
         settings.lineSpacingMultiplier,
         settings.pinyinMode,
         settings.showHskUnderlines,
+        settings.underlineHskLevels,
         settings.showCommonFreqUnderlines,
         settings.wordSpacingDp,
         savedHanziSet,

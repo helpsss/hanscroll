@@ -83,8 +83,26 @@ class HanScrollRepository(
     }
 
     suspend fun ensureSeeded() {
+        val starter = StarterLibrary.starterArticles()
         if (articleDao.count() == 0) {
-            articleDao.insertAll(StarterLibrary.starterArticles())
+            articleDao.insertAll(starter)
+        } else {
+            // Upgrade path for existing installs: sync unique cover keys on bundled stories
+            // and add any newly bundled public-domain graded readers without disturbing user progress.
+            val existingBundled = articleDao.getBundledArticles()
+            val byTitle = existingBundled.associateBy { it.title }
+            val toInsert = mutableListOf<ArticleEntity>()
+            for (item in starter) {
+                val existing = byTitle[item.title]
+                if (existing == null) {
+                    toInsert.add(item)
+                } else if (existing.coverKey != item.coverKey) {
+                    articleDao.update(existing.copy(coverKey = item.coverKey))
+                }
+            }
+            if (toInsert.isNotEmpty()) {
+                articleDao.insertAll(toInsert)
+            }
         }
         if (deckDao.getById(DeckIds.SAVED) == null) {
             deckDao.upsert(
@@ -117,19 +135,28 @@ class HanScrollRepository(
         prevChapterUrl: String = "",
         seriesId: Long? = null,
         chapterIndex: Int = -1,
+        coverUrl: String = "",
         markAsReadNow: Boolean = true
     ): Long {
         val cleanUrl = sourceUrl.trim()
         val cleanNext = if (ChapterGrouping.isValidChapterUrl(nextChapterUrl, cleanUrl)) nextChapterUrl.trim() else ""
         val cleanPrev = if (ChapterGrouping.isValidChapterUrl(prevChapterUrl, cleanUrl)) prevChapterUrl.trim() else ""
         val readTimestamp = if (markAsReadNow) System.currentTimeMillis() else 0L
+        val defaultCover = if (cleanUrl.isNotBlank()) "scholar" else "starlight"
         if (cleanUrl.isNotBlank()) {
             val existing = getArticleBySourceUrl(cleanUrl)
             if (existing != null) {
+                val resolvedCover = ChapterGrouping.resolveCoverKey(
+                    explicitCoverUrl = coverUrl,
+                    sourceUrl = cleanUrl,
+                    existingCoverKey = existing.coverKey,
+                    fallbackKey = defaultCover
+                )
                 val updated = existing.copy(
                     title = title.trim().ifBlank { existing.title },
                     englishTitle = englishTitle.trim().ifBlank { existing.englishTitle },
                     author = author.trim().ifBlank { existing.author },
+                    coverKey = resolvedCover,
                     body = body.trim().ifBlank { existing.body },
                     nextChapterUrl = cleanNext.ifBlank { existing.nextChapterUrl },
                     prevChapterUrl = cleanPrev.ifBlank { existing.prevChapterUrl },
@@ -146,6 +173,11 @@ class HanScrollRepository(
         val cleanTitle = title.trim().ifBlank {
             cleanBody.lineSequence().firstOrNull { it.isNotBlank() }?.take(18)?.trim() ?: "Untitled"
         }
+        val resolvedCoverKey = ChapterGrouping.resolveCoverKey(
+            explicitCoverUrl = coverUrl,
+            sourceUrl = cleanUrl,
+            fallbackKey = defaultCover
+        )
         val article = ArticleEntity(
             title = cleanTitle,
             englishTitle = englishTitle.trim(),
@@ -153,7 +185,7 @@ class HanScrollRepository(
             sourceUrl = cleanUrl,
             category = category,
             hskLevel = hskLevel.coerceIn(1, 6),
-            coverKey = if (cleanUrl.isNotBlank()) "scholar" else "starlight",
+            coverKey = resolvedCoverKey,
             body = cleanBody,
             characterCount = cjkCount,
             estimatedMinutes = PinyinUtils.estimateReadingMinutes(cjkCount),
@@ -175,25 +207,30 @@ class HanScrollRepository(
                 seriesChapterDao.markDownloaded(matchedChapter.id, id)
                 refreshSeriesCounts(matchedChapter.seriesId)
             }
-            // Keep bidirectional links & bookTitle synced with adjacent already-saved chapters
+            val hasRemoteCover = ChapterGrouping.isRemoteCoverUrl(resolvedCoverKey)
+            // Keep bidirectional links, bookTitle & remote cover synced with adjacent already-saved chapters
             if (cleanPrev.isNotBlank()) {
                 val prevArt = getArticleBySourceUrl(cleanPrev)
-                if (prevArt != null && (prevArt.nextChapterUrl.isBlank() || (prevArt.englishTitle.isBlank() && englishTitle.isNotBlank()))) {
+                val needsCover = hasRemoteCover && prevArt != null && !ChapterGrouping.isRemoteCoverUrl(prevArt.coverKey)
+                if (prevArt != null && (prevArt.nextChapterUrl.isBlank() || (prevArt.englishTitle.isBlank() && englishTitle.isNotBlank()) || needsCover)) {
                     articleDao.update(
                         prevArt.copy(
                             nextChapterUrl = prevArt.nextChapterUrl.ifBlank { cleanUrl },
-                            englishTitle = prevArt.englishTitle.ifBlank { englishTitle.trim() }
+                            englishTitle = prevArt.englishTitle.ifBlank { englishTitle.trim() },
+                            coverKey = if (needsCover) resolvedCoverKey else prevArt.coverKey
                         )
                     )
                 }
             }
             if (cleanNext.isNotBlank()) {
                 val nextArt = getArticleBySourceUrl(cleanNext)
-                if (nextArt != null && (nextArt.prevChapterUrl.isBlank() || (nextArt.englishTitle.isBlank() && englishTitle.isNotBlank()))) {
+                val needsCover = hasRemoteCover && nextArt != null && !ChapterGrouping.isRemoteCoverUrl(nextArt.coverKey)
+                if (nextArt != null && (nextArt.prevChapterUrl.isBlank() || (nextArt.englishTitle.isBlank() && englishTitle.isNotBlank()) || needsCover)) {
                     articleDao.update(
                         nextArt.copy(
                             prevChapterUrl = nextArt.prevChapterUrl.ifBlank { cleanUrl },
-                            englishTitle = nextArt.englishTitle.ifBlank { englishTitle.trim() }
+                            englishTitle = nextArt.englishTitle.ifBlank { englishTitle.trim() },
+                            coverKey = if (needsCover) resolvedCoverKey else nextArt.coverKey
                         )
                     )
                 }
@@ -289,11 +326,19 @@ class HanScrollRepository(
         sourceUrl: String,
         catalogUrl: String,
         siteName: String,
-        chapters: List<ParsedChapterItem>
+        chapters: List<ParsedChapterItem>,
+        coverUrl: String = ""
     ): Long {
         val lookupUrl = catalogUrl.ifBlank { sourceUrl }
         val existing = seriesDao.getByUrl(lookupUrl) ?: seriesDao.getByUrl(sourceUrl)
         val now = System.currentTimeMillis()
+        val fallbackCover = if (siteName.equals("Qidian", true)) "lantern" else "scholar"
+        val resolvedCover = ChapterGrouping.resolveCoverKey(
+            explicitCoverUrl = coverUrl,
+            sourceUrl = lookupUrl.ifBlank { sourceUrl },
+            existingCoverKey = existing?.coverKey.orEmpty(),
+            fallbackKey = fallbackCover
+        )
 
         val seriesId = if (existing != null) {
             seriesDao.update(
@@ -302,6 +347,7 @@ class HanScrollRepository(
                     author = author.ifBlank { existing.author },
                     catalogUrl = catalogUrl.ifBlank { existing.catalogUrl },
                     siteName = siteName.ifBlank { existing.siteName },
+                    coverKey = resolvedCover,
                     lastUpdatedAt = now
                 )
             )
@@ -314,7 +360,7 @@ class HanScrollRepository(
                     sourceUrl = sourceUrl.trim(),
                     catalogUrl = catalogUrl.trim(),
                     siteName = siteName.ifBlank { "Web" },
-                    coverKey = if (siteName.equals("Qidian", true)) "lantern" else "scholar",
+                    coverKey = resolvedCover,
                     totalChapters = chapters.size,
                     lastUpdatedAt = now,
                     createdAt = now

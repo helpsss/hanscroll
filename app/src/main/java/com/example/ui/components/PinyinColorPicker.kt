@@ -63,12 +63,18 @@ private val PinyinColorSwatches = listOf(
     0xFFF4F0E8L  // Warm Ivory
 )
 
-private val ToneLabels = listOf(
-    1 to "T1 ā",
-    2 to "T2 á",
-    3 to "T3 ǎ",
-    4 to "T4 à",
-    5 to "T5 a"
+private data class ToneExampleWord(
+    val tone: Int,
+    val pinyin: String,
+    val hanzi: String
+)
+
+private val ToneExampleWords = listOf(
+    ToneExampleWord(1, "shū", "书"),
+    ToneExampleWord(2, "xué", "学"),
+    ToneExampleWord(3, "hǎo", "好"),
+    ToneExampleWord(4, "dù", "度"),
+    ToneExampleWord(5, "ma", "吗")
 )
 
 @Composable
@@ -148,31 +154,49 @@ fun PinyinColorPickerSection(
             )
         }
 
-        // Live preview — showcases all 5 Mandarin tones (T1 ā, T2 á, T3 ǎ, T4 à, T5 a) with matching Hanzi!
+        // Interactive live preview — all 5 Mandarin tones; tap any example word to edit its tone colour
         val fallback = MaterialTheme.colorScheme.onSurfaceVariant
-        val toneExamples = listOf(
-            Triple("shū", "书", "T1"),
-            Triple("xué", "学", "T2"),
-            Triple("hǎo", "好", "T3"),
-            Triple("dù", "度", "T4"),
-            Triple("ma", "吗", "T5")
-        )
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                toneExamples.forEach { (py, hz, tag) ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            ToneExampleWords.forEach { example ->
+                val isSelected = useToneColors && selectedTone == example.tone
+                val swatchColor = toneColorFor(example.tone, isDark, colors)
+                val containerColor = when {
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                }
+                val borderStroke = if (useToneColors) {
+                    androidx.compose.foundation.BorderStroke(
+                        width = if (isSelected) 1.75.dp else 1.dp,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    )
+                } else {
+                    androidx.compose.foundation.BorderStroke(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                }
+
+                Surface(
+                    onClick = { if (useToneColors) selectedTone = example.tone },
+                    enabled = useToneColors,
+                    shape = RoundedCornerShape(12.dp),
+                    color = containerColor,
+                    border = borderStroke,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("select_tone_${example.tone}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         ToneColoredPinyinText(
-                            pinyin = py,
+                            pinyin = example.pinyin,
                             style = MaterialTheme.typography.labelLarge,
                             useToneColors = useToneColors,
                             isDark = isDark,
@@ -180,62 +204,24 @@ fun PinyinColorPickerSection(
                             maxLines = 1
                         )
                         ToneColoredHanziText(
-                            hanzi = hz,
-                            pinyin = py,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
+                            hanzi = example.hanzi,
+                            pinyin = example.pinyin,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                fontSize = 22.sp
+                            ),
                             useToneColors = useToneColors,
                             isDark = isDark,
                             fallbackColor = fallback,
                             maxLines = 1
                         )
-                        Text(
-                            text = tag,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = fallback.copy(alpha = 0.7f)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Tone selector when in By Tone mode — all 5 tones visible together
-        if (useToneColors) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                ToneLabels.forEach { (tone, label) ->
-                    val swatchColor = toneColorFor(tone, isDark, colors)
-                    val isSelected = selectedTone == tone
-                    Surface(
-                        onClick = { selectedTone = tone },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = androidx.compose.foundation.BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("select_tone_$tone")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                        if (useToneColors) {
                             Box(
                                 modifier = Modifier
-                                    .size(12.dp)
+                                    .padding(top = 3.dp)
+                                    .size(if (isSelected) 8.dp else 6.dp)
                                     .clip(CircleShape)
                                     .background(swatchColor)
-                            )
-                            Text(
-                                text = label,
-                                maxLines = 1,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -307,6 +293,7 @@ fun PinyinColorPickerSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val selectedExample = ToneExampleWords.firstOrNull { it.tone == selectedTone }
             OutlinedTextField(
                 value = hexInput,
                 onValueChange = { raw ->
@@ -315,7 +302,13 @@ fun PinyinColorPickerSection(
                     hexError = false
                 },
                 label = {
-                    Text(if (useToneColors) "Custom hex for T$selectedTone" else "Custom hex colour")
+                    Text(
+                        if (useToneColors && selectedExample != null) {
+                            "Custom hex (${selectedExample.pinyin} ${selectedExample.hanzi})"
+                        } else {
+                            "Custom hex colour"
+                        }
+                    )
                 },
                 placeholder = { Text("#2B665D") },
                 isError = hexError,

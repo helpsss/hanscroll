@@ -24,6 +24,9 @@ interface ArticleDao {
     @Query("SELECT * FROM articles WHERE sourceUrl != '' OR seriesId IS NOT NULL")
     suspend fun getAllOnline(): List<ArticleEntity>
 
+    @Query("SELECT * FROM articles WHERE isImported = 0")
+    suspend fun getBundledArticles(): List<ArticleEntity>
+
     @Query("SELECT body FROM articles ORDER BY lastReadAt DESC LIMIT 20")
     suspend fun getRecentBodies(): List<String>
 

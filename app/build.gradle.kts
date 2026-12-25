@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.hanscroll.kqxmpv"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val ciRun = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+    versionCode = 2 + ciRun
+    versionName = "1.${2 + ciRun}"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

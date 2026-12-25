@@ -5,10 +5,10 @@ Cètīng (册汀) Bundled Lexical Data Licenses & Citations
    License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
    https://cc-cedict.org/wiki/
 
-2. HSK 3.0 Official Vocabulary Lists (Levels 1–6 & Band 7–9)
-   Source: drkameleon/complete-hsk-vocabulary (compiled from official HSK 3.0 standard)
-   License: MIT License
-   https://github.com/drkameleon/complete-hsk-vocabulary
+2. HSK 3.0 Official Examination Syllabus Vocabulary Lists (Levels 1–6 & Band 7–9, 11,000 entries)
+   Source: itsyujay/hsk3-vocabulary (compiled from official CLEC HSK 3.0 2025/2026 syllabus)
+   License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+   https://github.com/itsyujay/hsk3-vocabulary
 
 3. SUBTLEX-CH Word Frequency Corpus
    Source: Ghent University, Center for Reading Research

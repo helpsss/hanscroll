@@ -273,7 +273,7 @@ object ReaderTextEngine {
             slotW[i] = max(hw, pw) + padX * 2f
 
             uColor[i] = when {
-                !isTitle && tok.isCjk && settings.showHskUnderlines && hskLevel in 3..7 ->
+                !isTitle && tok.isCjk && settings.showHskUnderlines && hskLevel in settings.underlineHskLevels ->
                     hskBadgeColor(hskLevel).copy(alpha = uAlpha).toArgb()
                 !isTitle && tok.isCjk && settings.showCommonFreqUnderlines && hskLevel == 0 && freqTier in 1..3 && tok.text.length >= 2 ->
                     freqUnderlineArgb

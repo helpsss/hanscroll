@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.AppDarkMode
 import com.example.data.local.PinyinMode
+import com.example.ui.components.HskUnderlineLevelSelector
 import com.example.ui.components.PinyinColorPickerSection
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -194,10 +195,16 @@ fun SettingsScreen(
                         }
 
                         SettingsSwitchRow(
-                            label = "HSK 3.0 underlines (Levels 3–9)",
+                            label = "HSK 3.0 underlines",
                             checked = uiState.settings.showHskUnderlines,
                             onCheckedChange = viewModel::setShowHskUnderlines
                         )
+                        if (uiState.settings.showHskUnderlines) {
+                            HskUnderlineLevelSelector(
+                                selectedLevels = uiState.settings.underlineHskLevels,
+                                onToggleLevel = viewModel::toggleUnderlineHskLevel
+                            )
+                        }
                         SettingsSwitchRow(
                             label = "Common+ everyday words (SUBTLEX-CH)",
                             checked = uiState.settings.showCommonFreqUnderlines,
@@ -422,7 +429,7 @@ fun SettingsScreen(
                 item(key = "credits_card") {
                     SettingsCard(title = "Open-Source Data & Engines") {
                         Text(
-                            text = "Offline dictionary powered by CC-CEDICT (121,890 entries, MDBG, CC BY-SA 4.0) enriched with Complete HSK 3.0 Vocabulary (Levels 1–9, MIT) and Ghent University SUBTLEX-CH Top 20k corpus frequencies.",
+                            text = "Offline dictionary powered by CC-CEDICT (121,892 entries, MDBG, CC BY-SA 4.0) enriched with the Official HSK 3.0 Syllabus (2025/2026 CLEC Levels 1–9, CC BY 4.0) and Ghent University SUBTLEX-CH Top 20k corpus frequencies.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

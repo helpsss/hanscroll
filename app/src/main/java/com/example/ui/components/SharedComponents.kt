@@ -2,9 +2,16 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,9 +49,14 @@ import com.example.ui.theme.Tone5Light
 import com.example.ui.theme.hskBadgeColor
 
 fun coverDrawableFor(coverKey: String): Int = when (coverKey) {
+    "coffee" -> R.drawable.img_cover_coffee_1798162892138
+    "rabbit" -> R.drawable.img_cover_rabbit_1798162893255
     "tea" -> R.drawable.img_cover_tea_1798126622309
+    "fox" -> R.drawable.img_cover_fox_1798162892116
     "lantern" -> R.drawable.img_cover_lantern_1798126622386
+    "horse" -> R.drawable.img_cover_horse_1798162894767
     "starlight" -> R.drawable.img_cover_starlight_1798126623128
+    "bookshop" -> R.drawable.img_cover_bookshop_1798162895764
     else -> R.drawable.img_cover_scholar_1798126623838
 }
 
@@ -55,17 +67,19 @@ fun StoryCoverImage(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp
 ) {
-    val resId = coverDrawableFor(coverKey)
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(resId)
+    val isRemoteUrl = coverKey.startsWith("http://", ignoreCase = true) ||
+        coverKey.startsWith("https://", ignoreCase = true)
+    val fallbackResId = coverDrawableFor(if (isRemoteUrl) "scholar" else coverKey)
+    val fallbackPainter = if (isRemoteUrl || LocalInspectionMode.current) {
+        painterResource(fallbackResId)
     } else {
         null
     }
     AsyncImage(
-        model = resId,
+        model = if (isRemoteUrl) coverKey else fallbackResId,
         contentDescription = contentDescription,
-        placeholder = previewPainter,
-        error = previewPainter,
+        placeholder = fallbackPainter,
+        error = fallbackPainter,
         contentScale = ContentScale.Crop,
         modifier = modifier.clip(RoundedCornerShape(cornerRadius))
     )
@@ -97,6 +111,56 @@ fun HskBadge(
             fontWeight = FontWeight.SemiBold,
             color = baseColor
         )
+    }
+}
+
+@Composable
+fun HskUnderlineLevelSelector(
+    selectedLevels: Set<Int>,
+    onToggleLevel: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val levels = listOf(1, 2, 3, 4, 5, 6, 7)
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(levels.size, key = { levels[it] }) { idx ->
+            val level = levels[idx]
+            val selected = level in selectedLevels
+            val accent = hskBadgeColor(level)
+            val label = if (level == 7) "HSK 7–9" else "HSK $level"
+            FilterChip(
+                selected = selected,
+                onClick = { onToggleLevel(level) },
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                },
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) accent else accent.copy(alpha = 0.45f))
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = accent.copy(alpha = 0.16f),
+                    selectedLabelColor = MaterialTheme.colorScheme.onSurface
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    selectedBorderColor = accent.copy(alpha = 0.65f),
+                    selectedBorderWidth = 1.25.dp
+                ),
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
     }
 }
 

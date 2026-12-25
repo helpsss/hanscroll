@@ -70,7 +70,7 @@ class SeriesDownloader(
                     limit = safeCount
                 )
                 if (targets.isNotEmpty()) {
-                    downloadSeriesTargets(series.id, series.title, series.author, series.siteName, targets)
+                    downloadSeriesTargets(series.id, series.title, series.author, series.siteName, series.coverKey, targets)
                     return@launch
                 }
             }
@@ -157,6 +157,9 @@ class SeriesDownloader(
                             }
                             val resolvedPrev = fetched.prevChapterUrl.ifBlank { prevUrl }
                             val resolvedNext = fetched.nextChapterUrl.trim()
+                            val coverHint = fetched.coverUrl.ifBlank {
+                                startArticle.coverKey.takeIf { ChapterGrouping.isRemoteCoverUrl(it) }.orEmpty()
+                            }
                             repository.importArticle(
                                 title = fetched.title.ifBlank { "Chapter +$step" },
                                 englishTitle = discoveredBookTitle.ifBlank { fetched.bookTitle },
@@ -170,6 +173,7 @@ class SeriesDownloader(
                                 nextChapterUrl = resolvedNext,
                                 prevChapterUrl = resolvedPrev,
                                 seriesId = startArticle.seriesId,
+                                coverUrl = coverHint,
                                 markAsReadNow = false
                             )
                             succeeded++
@@ -228,7 +232,7 @@ class SeriesDownloader(
             } else {
                 repository.getNextFreeChapters(seriesId, limit)
             }
-            downloadSeriesTargets(seriesId, series.title, series.author, series.siteName, targets)
+            downloadSeriesTargets(seriesId, series.title, series.author, series.siteName, series.coverKey, targets)
         }
     }
 
@@ -237,6 +241,7 @@ class SeriesDownloader(
         seriesTitle: String,
         seriesAuthor: String,
         seriesSiteName: String,
+        seriesCoverKey: String,
         targets: List<SeriesChapterEntity>
     ) {
         if (targets.isEmpty()) {
@@ -290,6 +295,9 @@ class SeriesDownloader(
                         val nextUrl = fetched.nextChapterUrl.ifBlank {
                             allChapters.getOrNull(ch.chapterIndex + 1)?.chapterUrl.orEmpty()
                         }
+                        val coverHint = fetched.coverUrl.ifBlank {
+                            seriesCoverKey.takeIf { ChapterGrouping.isRemoteCoverUrl(it) }.orEmpty()
+                        }
                         val articleId = repository.importArticle(
                             title = ch.title.ifBlank { fetched.title },
                             englishTitle = seriesTitle,
@@ -302,6 +310,7 @@ class SeriesDownloader(
                             prevChapterUrl = prevUrl,
                             seriesId = seriesId,
                             chapterIndex = ch.chapterIndex,
+                            coverUrl = coverHint,
                             markAsReadNow = false
                         )
                         repository.markChapterDownloaded(ch.id, articleId, seriesId)
