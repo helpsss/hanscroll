@@ -34,11 +34,6 @@ enum class FlashcardStudyMode(val label: String, val shortLabel: String) {
     LISTENING("Audio → Meaning", "Listen")
 }
 
-enum class TtsBackendMode(val label: String) {
-    SYSTEM("System TTS"),
-    NEURAL_ONNX("On-Device Neural")
-}
-
 /**
  * User-customizable pinyin color configuration.
  * A value of 0L means "use the default theme-aware color".
@@ -79,9 +74,7 @@ data class ReaderSettings(
     val wordSpacingDp: Float = 2.5f,
     val ttsSpeechRate: Float = 0.95f,
     val ttsPitch: Float = 1.0f,
-    val ttsBackendMode: TtsBackendMode = TtsBackendMode.SYSTEM,
     val ttsSystemVoiceName: String = "",
-    val ttsNeuralPackId: String = "xiao_ya_int8",
     val dailyGoalWords: Int = 10,
     val appDarkMode: AppDarkMode = AppDarkMode.SYSTEM,
     val fsrsDesiredRetention: Float = 0.90f,
@@ -114,9 +107,7 @@ class PreferencesRepository(private val context: Context) {
         val WORD_SPACING_DP = floatPreferencesKey("word_spacing_dp")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
-        val TTS_BACKEND_MODE = stringPreferencesKey("tts_backend_mode")
         val TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
-        val TTS_NEURAL_PACK = stringPreferencesKey("tts_neural_pack")
         val DAILY_GOAL_WORDS = intPreferencesKey("daily_goal_words")
         val APP_DARK_MODE = stringPreferencesKey("app_dark_mode")
         val FSRS_RETENTION = floatPreferencesKey("fsrs_retention")
@@ -146,10 +137,6 @@ class PreferencesRepository(private val context: Context) {
             FlashcardStudyMode.entries.firstOrNull { it.name == raw }
         } ?: FlashcardStudyMode.RECOGNITION
 
-        val ttsBackend = prefs[Keys.TTS_BACKEND_MODE]?.let { raw ->
-            TtsBackendMode.entries.firstOrNull { it.name == raw }
-        } ?: TtsBackendMode.SYSTEM
-
         // Smooth migration from legacy boolean spacedWords -> continuous wordSpacingDp
         val resolvedWordSpacing = prefs[Keys.WORD_SPACING_DP]
             ?: if (prefs[Keys.SPACED_WORDS] == true) 5.5f else 2.5f
@@ -173,9 +160,7 @@ class PreferencesRepository(private val context: Context) {
             wordSpacingDp = resolvedWordSpacing.coerceIn(0f, 10f),
             ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 0.95f).coerceIn(0.55f, 1.8f),
             ttsPitch = (prefs[Keys.TTS_PITCH] ?: 1.0f).coerceIn(0.7f, 1.3f),
-            ttsBackendMode = ttsBackend,
             ttsSystemVoiceName = prefs[Keys.TTS_SYSTEM_VOICE] ?: "",
-            ttsNeuralPackId = prefs[Keys.TTS_NEURAL_PACK] ?: "xiao_ya_int8",
             dailyGoalWords = (prefs[Keys.DAILY_GOAL_WORDS] ?: 10).coerceIn(5, 100),
             appDarkMode = darkMode,
             fsrsDesiredRetention = (prefs[Keys.FSRS_RETENTION] ?: 0.90f).coerceIn(0.75f, 0.97f),
@@ -227,16 +212,8 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.TTS_PITCH] = pitch.coerceIn(0.7f, 1.3f) }
     }
 
-    suspend fun updateTtsBackendMode(mode: TtsBackendMode) {
-        context.dataStore.edit { it[Keys.TTS_BACKEND_MODE] = mode.name }
-    }
-
     suspend fun updateTtsSystemVoiceName(voiceName: String) {
         context.dataStore.edit { it[Keys.TTS_SYSTEM_VOICE] = voiceName }
-    }
-
-    suspend fun updateTtsNeuralPackId(packId: String) {
-        context.dataStore.edit { it[Keys.TTS_NEURAL_PACK] = packId }
     }
 
     suspend fun updateDailyGoalWords(goal: Int) {

@@ -134,7 +134,7 @@ fun LibraryScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "读",
+                                text = "册",
                                 color = MaterialTheme.colorScheme.onPrimary,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold
@@ -279,6 +279,7 @@ fun LibraryScreen(
                     item(key = "continue_hero") {
                         ContinueReadingCard(
                             article = hero,
+                            chapterLabel = uiState.continueChapterLabel,
                             savedWordCount = uiState.savedWordCount,
                             onClick = { onOpenArticle(hero.id) }
                         )
@@ -358,7 +359,7 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Bookmarked & Downloaded Web Articles header
+                    // Grouped Online Stories header
                     item(key = "online_section_title") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -367,22 +368,29 @@ fun LibraryScreen(
                         ) {
                             Text(
                                 text = if (uiState.selectedFilter == LibraryFilter.ALL) {
-                                    "Bookmarked & Downloaded"
+                                    "Online Stories"
                                 } else {
                                     "Online · ${uiState.selectedFilter.label}"
                                 },
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
+                            val totalCh = uiState.filteredOnlineGroups.sumOf { it.chapterCount }
                             Text(
-                                text = "${uiState.filteredArticles.size} saved",
+                                text = if (uiState.filteredOnlineGroups.size == 1) {
+                                    "1 story · $totalCh ch"
+                                } else {
+                                    "${uiState.filteredOnlineGroups.size} stories · $totalCh ch"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
 
-                    if (uiState.filteredArticles.isEmpty()) {
+                    if (uiState.filteredOnlineGroups.isEmpty()) {
                         if (uiState.filteredSeries.isEmpty() || uiState.selectedFilter != LibraryFilter.ALL) {
                             item(key = "empty_online_shelf") {
                                 Surface(
@@ -404,15 +412,15 @@ fun LibraryScreen(
                                         )
                                         Text(
                                             text = if (uiState.selectedFilter == LibraryFilter.ALL) {
-                                                "No online bookmarks saved yet"
+                                                "No online stories saved yet"
                                             } else {
-                                                "No online items match this filter"
+                                                "No online stories match this filter"
                                             },
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "Browse Qidian or any Chinese site, then save a series or bookmark chapters for offline reading.",
+                                            text = "Browse Qidian or any Chinese site, then open chapters in Reader to buffer and group them here.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -439,18 +447,22 @@ fun LibraryScreen(
                             }
                         }
                     } else {
-                        items(uiState.filteredArticles, key = { it.id }) { article ->
-                            ArticleShelfCard(
-                                article = article,
-                                isDownloading = dl != null && !dl.isFinished && (dl.seriesId == -article.id || dl.seriesId == article.seriesId),
-                                onClick = { onOpenArticle(article.id) },
-                                onToggleBookmark = { viewModel.toggleBookmark(article) },
-                                onDownloadAhead = if (article.nextChapterUrl.isNotBlank() || article.seriesId != null) {
-                                    { viewModel.downloadAheadFromArticle(article.id, count = 10) }
+                        items(uiState.filteredOnlineGroups, key = { it.groupKey }) { group ->
+                            val latestArt = group.latestChapter.article
+                            val groupDownloading = dl != null && !dl.isFinished && (
+                                (group.seriesId != null && dl.seriesId == group.seriesId) ||
+                                    group.articleIds.any { dl.seriesId == -it }
+                                )
+                            OnlineBookGroupCard(
+                                group = group,
+                                isDownloading = groupDownloading,
+                                onOpenActiveChapter = { onOpenArticle(group.activeChapter.article.id) },
+                                onOpenChaptersList = { viewModel.openBookGroupChapters(group.groupKey) },
+                                onToggleBookmark = { viewModel.toggleBookmarkForGroup(group) },
+                                onDownloadAhead = if (latestArt.nextChapterUrl.isNotBlank() || group.seriesId != null) {
+                                    { viewModel.downloadAheadFromArticle(latestArt.id, count = 10) }
                                 } else null,
-                                onDelete = if (article.isImported) {
-                                    { viewModel.deleteArticle(article.id) }
-                                } else null
+                                onDeleteGroup = { viewModel.deleteBookGroup(group) }
                             )
                         }
                     }
@@ -578,6 +590,28 @@ fun LibraryScreen(
             },
             onDeleteSeries = { viewModel.deleteSeries(activeSeries.id) },
             onDismiss = viewModel::closeSeriesDetail
+        )
+    }
+
+    val activeBookGroup = uiState.selectedBookGroup
+    if (activeBookGroup != null) {
+        val dl = uiState.downloadProgress
+        val groupDownloading = dl != null && !dl.isFinished && (
+            (activeBookGroup.seriesId != null && dl.seriesId == activeBookGroup.seriesId) ||
+                activeBookGroup.articleIds.any { dl.seriesId == -it }
+            )
+        OnlineBookChaptersSheet(
+            group = activeBookGroup,
+            isDownloading = groupDownloading,
+            onOpenChapter = { articleId ->
+                viewModel.closeBookGroupChapters()
+                onOpenArticle(articleId)
+            },
+            onDownloadAhead = {
+                viewModel.downloadAheadFromArticle(activeBookGroup.latestChapter.article.id, count = 10)
+            },
+            onDeleteChapter = { articleId -> viewModel.deleteArticle(articleId) },
+            onDismiss = viewModel::closeBookGroupChapters
         )
     }
 }
@@ -795,6 +829,7 @@ private fun SeriesShelfCard(
 @Composable
 private fun ContinueReadingCard(
     article: ArticleEntity,
+    chapterLabel: String = "",
     savedWordCount: Int,
     onClick: () -> Unit
 ) {
@@ -844,11 +879,6 @@ private fun ContinueReadingCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.continue_reading).uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                         HskBadge(level = article.hskLevel, compact = true)
                         val isOnline = isOnlineArticle(article)
                         Surface(
@@ -868,7 +898,18 @@ private fun ContinueReadingCard(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        if (chapterLabel.isNotBlank()) {
+                            Text(
+                                text = chapterLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -876,7 +917,7 @@ private fun ContinueReadingCard(
                     Text(
                         text = article.title,
                         fontFamily = NewsreaderFontFamily,
-                        fontSize = 24.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1026,7 +1067,8 @@ private fun ArticleShelfCard(
                             )
                         }
                     }
-                    if (!isOnline || article.category != "Web") {
+                    val sourceLabel = onlineSourceLabel(article)
+                    if (!isOnline || (article.category != "Web" && !article.category.equals(sourceLabel, ignoreCase = true))) {
                         Text(
                             text = article.category,
                             style = MaterialTheme.typography.labelSmall,
@@ -1058,7 +1100,7 @@ private fun ArticleShelfCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -1071,26 +1113,25 @@ private fun ArticleShelfCard(
                         Text(
                             text = "${article.estimatedMinutes} min",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Text(
                         text = "${article.characterCount} chars",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     if (progressPct > 0) {
                         Text(
                             text = "$progressPct%",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    if (isOnlineArticle(article)) {
-                        Text(
-                            text = "Offline",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

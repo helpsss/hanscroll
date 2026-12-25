@@ -3,6 +3,8 @@ package com.example.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.ArticleEntity
+import com.example.data.local.ChapterGrouping
+import com.example.data.local.OnlineBookGroup
 import com.example.data.local.SeriesChapterEntity
 import com.example.data.local.SeriesEntity
 import com.example.data.remote.ArticleFetcher
@@ -65,12 +67,16 @@ data class LibraryUiState(
     val localArticles: List<ArticleEntity> = emptyList(),
     val onlineArticles: List<ArticleEntity> = emptyList(),
     val filteredArticles: List<ArticleEntity> = emptyList(),
+    val onlineBookGroups: List<OnlineBookGroup> = emptyList(),
+    val filteredOnlineGroups: List<OnlineBookGroup> = emptyList(),
+    val selectedBookGroup: OnlineBookGroup? = null,
     val series: List<SeriesEntity> = emptyList(),
     val filteredSeries: List<SeriesEntity> = emptyList(),
     val selectedSeries: SeriesEntity? = null,
     val selectedSeriesChapters: List<SeriesChapterEntity> = emptyList(),
     val downloadProgress: SeriesDownloadProgress? = null,
     val continueArticle: ArticleEntity? = null,
+    val continueChapterLabel: String = "",
     val selectedSection: LibrarySection = LibrarySection.LOCAL,
     val selectedFilter: LibraryFilter = LibraryFilter.ALL,
     val localCount: Int = 0,
@@ -96,6 +102,7 @@ class LibraryViewModel(
     private val _fetchError = MutableStateFlow<String?>(null)
     private val _fetchedPreview = MutableStateFlow<FetchedArticle?>(null)
     private val _selectedSeriesId = MutableStateFlow<Long?>(null)
+    private val _selectedBookGroupKey = MutableStateFlow<String?>(null)
 
     private val _selectedSeriesChapters = _selectedSeriesId.flatMapLatest { id ->
         if (id == null) flowOf(emptyList()) else repository.observeSeriesChapters(id)
@@ -105,16 +112,18 @@ class LibraryViewModel(
         repository.series,
         _selectedSeriesId,
         _selectedSeriesChapters,
-        seriesDownloader.progress
-    ) { seriesList, selectedId, chapters, dlProgress ->
-        SeriesBundle(seriesList, seriesList.firstOrNull { it.id == selectedId }, chapters, dlProgress)
+        seriesDownloader.progress,
+        _selectedBookGroupKey
+    ) { seriesList, selectedId, chapters, dlProgress, selectedGroupKey ->
+        SeriesBundle(seriesList, seriesList.firstOrNull { it.id == selectedId }, chapters, dlProgress, selectedGroupKey)
     }
 
     private data class SeriesBundle(
         val series: List<SeriesEntity>,
         val selectedSeries: SeriesEntity?,
         val chapters: List<SeriesChapterEntity>,
-        val downloadProgress: SeriesDownloadProgress?
+        val downloadProgress: SeriesDownloadProgress?,
+        val selectedBookGroupKey: String?
     )
 
     private data class QueryState(
@@ -140,29 +149,44 @@ class LibraryViewModel(
     ) { articles, savedWords, qs, fetchState, sb ->
         val localList = articles.filter { !isOnlineArticle(it) }
         val onlineList = articles.filter { isOnlineArticle(it) }
-        val standaloneOnlineCount = onlineList.count { it.seriesId == null }
+        val allOnlineGroups = ChapterGrouping.groupOnlineArticles(onlineList, sb.series)
         val trimmed = qs.query.trim().lowercase()
 
-        val sectionBase = when (qs.section) {
-            LibrarySection.LOCAL -> localList
-            LibrarySection.ONLINE -> onlineList
-        }
-
-        val filtered = sectionBase.filter { article ->
+        val filteredLocal = localList.filter { article ->
             val matchesFilter = when (qs.filter) {
                 LibraryFilter.ALL -> true
                 LibraryFilter.HSK_1_2 -> article.hskLevel in 1..2
                 LibraryFilter.HSK_3_4 -> article.hskLevel in 3..4
                 LibraryFilter.HSK_5_6 -> article.hskLevel in 5..6
-                LibraryFilter.PASTED -> article.isImported && !isOnlineArticle(article)
+                LibraryFilter.PASTED -> article.isImported
                 LibraryFilter.BOOKMARKED -> article.isBookmarked
             }
             val matchesQuery = trimmed.isEmpty() ||
                 article.title.lowercase().contains(trimmed) ||
                 article.englishTitle.lowercase().contains(trimmed) ||
                 article.author.lowercase().contains(trimmed) ||
-                article.category.lowercase().contains(trimmed) ||
-                onlineSourceLabel(article).lowercase().contains(trimmed)
+                article.category.lowercase().contains(trimmed)
+            matchesFilter && matchesQuery
+        }
+
+        val filteredGroups = allOnlineGroups.filter { group ->
+            val matchesFilter = when (qs.filter) {
+                LibraryFilter.ALL -> true
+                LibraryFilter.HSK_1_2 -> group.hskLevel in 1..2
+                LibraryFilter.HSK_3_4 -> group.hskLevel in 3..4
+                LibraryFilter.HSK_5_6 -> group.hskLevel in 5..6
+                LibraryFilter.PASTED -> false
+                LibraryFilter.BOOKMARKED -> group.isBookmarked
+            }
+            val matchesQuery = trimmed.isEmpty() ||
+                group.bookTitle.lowercase().contains(trimmed) ||
+                group.author.lowercase().contains(trimmed) ||
+                group.category.lowercase().contains(trimmed) ||
+                group.chapters.any { ch ->
+                    ch.article.title.lowercase().contains(trimmed) ||
+                        ch.displayNumberLabel.lowercase().contains(trimmed) ||
+                        onlineSourceLabel(ch.article).lowercase().contains(trimmed)
+                }
             matchesFilter && matchesQuery
         }
 
@@ -180,21 +204,36 @@ class LibraryViewModel(
             .filter { it.lastReadAt > 0L || it.scrollProgress > 0f }
             .maxByOrNull { it.lastReadAt }
 
+        val continueChapterLabel = if (continueItem != null && isOnlineArticle(continueItem)) {
+            allOnlineGroups
+                .asSequence()
+                .flatMap { it.chapters.asSequence() }
+                .firstOrNull { it.article.id == continueItem.id }
+                ?.displayNumberLabel
+                .orEmpty()
+        } else ""
+
+        val ungroupedSeriesCount = sb.series.count { s -> allOnlineGroups.none { it.seriesId == s.id } }
+
         LibraryUiState(
             articles = articles,
             localArticles = localList,
             onlineArticles = onlineList,
-            filteredArticles = filtered,
+            filteredArticles = filteredLocal,
+            onlineBookGroups = allOnlineGroups,
+            filteredOnlineGroups = filteredGroups,
+            selectedBookGroup = allOnlineGroups.firstOrNull { it.groupKey == sb.selectedBookGroupKey },
             series = sb.series,
             filteredSeries = filteredSeries,
             selectedSeries = sb.selectedSeries,
             selectedSeriesChapters = sb.chapters,
             downloadProgress = sb.downloadProgress,
             continueArticle = continueItem,
+            continueChapterLabel = continueChapterLabel,
             selectedSection = qs.section,
             selectedFilter = qs.filter,
             localCount = localList.size,
-            onlineCount = sb.series.size + standaloneOnlineCount,
+            onlineCount = allOnlineGroups.size + ungroupedSeriesCount,
             searchQuery = qs.query,
             savedWordCount = savedWords.size,
             isFetchingUrl = fetchState.first,
@@ -226,6 +265,14 @@ class LibraryViewModel(
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun openBookGroupChapters(groupKey: String) {
+        _selectedBookGroupKey.value = groupKey
+    }
+
+    fun closeBookGroupChapters() {
+        _selectedBookGroupKey.value = null
     }
 
     fun openSeriesDetail(seriesId: Long) {
@@ -266,6 +313,19 @@ class LibraryViewModel(
     fun toggleBookmark(article: ArticleEntity) {
         viewModelScope.launch {
             repository.toggleBookmark(article.id, article.isBookmarked)
+        }
+    }
+
+    fun toggleBookmarkForGroup(group: OnlineBookGroup) {
+        viewModelScope.launch {
+            repository.setBookmarkForArticles(group.articleIds, !group.isBookmarked)
+        }
+    }
+
+    fun deleteBookGroup(group: OnlineBookGroup) {
+        if (_selectedBookGroupKey.value == group.groupKey) _selectedBookGroupKey.value = null
+        viewModelScope.launch {
+            repository.deleteArticles(group.articleIds)
         }
     }
 

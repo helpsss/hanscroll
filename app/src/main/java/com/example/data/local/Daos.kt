@@ -21,6 +21,9 @@ interface ArticleDao {
     @Query("SELECT * FROM articles WHERE sourceUrl = :url LIMIT 1")
     suspend fun getBySourceUrl(url: String): ArticleEntity?
 
+    @Query("SELECT * FROM articles WHERE sourceUrl != '' OR seriesId IS NOT NULL")
+    suspend fun getAllOnline(): List<ArticleEntity>
+
     @Query("SELECT body FROM articles ORDER BY lastReadAt DESC LIMIT 20")
     suspend fun getRecentBodies(): List<String>
 
@@ -42,8 +45,14 @@ interface ArticleDao {
     @Query("UPDATE articles SET isBookmarked = :bookmarked WHERE id = :id")
     suspend fun updateBookmark(id: Long, bookmarked: Boolean)
 
+    @Query("UPDATE articles SET isBookmarked = :bookmarked WHERE id IN (:ids)")
+    suspend fun updateBookmarkForIds(ids: List<Long>, bookmarked: Boolean)
+
     @Query("DELETE FROM articles WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM articles WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 
     @Query("DELETE FROM articles WHERE seriesId = :seriesId")
     suspend fun deleteBySeriesId(seriesId: Long)

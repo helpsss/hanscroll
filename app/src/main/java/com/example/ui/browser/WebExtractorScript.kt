@@ -16,27 +16,227 @@ object WebExtractorScript {
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.122 Mobile Safari/537.36"
 
     /**
-     * Gently hides floating "open in app" banners on Qidian mobile pages without breaking
-     * chapter pagination, menus, or login dialogs.
+     * Suppresses intrusive "Open in App / Continue in Browser" popups, bottom sheets,
+     * floating banners, and custom-scheme app-launch prompts on Qidian and Chinese novel sites,
+     * without disturbing chapter text, pagination, or login forms.
      */
     val QIDIAN_CLEANUP_JS = """
         (function() {
           try {
-            var host = window.location.hostname || '';
-            if (host.indexOf('qidian.com') === -1) return;
-            var styleId = 'hanscroll-qidian-clean';
-            if (document.getElementById(styleId)) return;
-            var style = document.createElement('style');
-            style.id = styleId;
-            style.textContent = [
-              '.download-app, .app-download, .footer-app-btn, .guide-btn-wrap,',
-              '.open-app, .top-app-banner, .m-download-bar, .read-app-btn,',
-              '[class*="download-bar"], [class*="openApp"], [class*="app-guide"] {',
-              '  display: none !important;',
-              '}',
-              'body { padding-bottom: 16px !important; }'
-            ].join('\n');
-            (document.head || document.documentElement).appendChild(style);
+            var styleId = 'ceting-app-prompt-blocker';
+            if (!document.getElementById(styleId)) {
+              var style = document.createElement('style');
+              style.id = styleId;
+              style.textContent = [
+                '.download-app, .app-download, .footer-app-btn, .guide-btn-wrap,',
+                '.open-app, .top-app-banner, .m-download-bar, .read-app-btn,',
+                '.qd-app-guide, .open-app-bar, .app-guide-wrap, .launch-app-banner,',
+                '#openApp, #downloadApp, #appBanner, #topAppBanner,',
+                '[class*="download-bar"], [class*="openApp"], [class*="open-app"],',
+                '[class*="app-guide"], [class*="appGuide"], [class*="download-app"],',
+                '[class*="downloadApp"], [class*="launch-app"], [class*="app-banner"] {',
+                '  display: none !important;',
+                '  visibility: hidden !important;',
+                '  pointer-events: none !important;',
+                '}',
+                'body { padding-bottom: 16px !important; }'
+              ].join('\n');
+              (document.head || document.documentElement).appendChild(style);
+            }
+
+            if (window.__cetingPromptBlockerInstalled) {
+              if (typeof window.__cetingSweepAppPrompts === 'function') {
+                window.__cetingSweepAppPrompts();
+              }
+              return;
+            }
+            window.__cetingPromptBlockerInstalled = true;
+
+            // Block programmatic app-store / deep-link popups via window.open
+            var origOpen = window.open;
+            window.open = function(url) {
+              try {
+                var u = String(url || '').toLowerCase();
+                if (u && (!/^https?:\/\//.test(u) ||
+                    u.indexOf('a.app.qq.com') !== -1 ||
+                    u.indexOf('download.qidian.com') !== -1 ||
+                    u.indexOf('itunes.apple.com') !== -1 ||
+                    /\.apk(\?|$)/.test(u))) {
+                  return null;
+                }
+              } catch (e) {}
+              return origOpen ? origOpen.apply(this, arguments) : null;
+            };
+
+            // Pre-seed common Qidian / web-novel localStorage dismissal flags
+            try {
+              var nowStr = String(Date.now());
+              localStorage.setItem('qd_app_guide_closed', nowStr);
+              localStorage.setItem('qidian_download_tip_closed', nowStr);
+              localStorage.setItem('hideAppBanner', '1');
+              sessionStorage.setItem('qd_app_guide_closed', nowStr);
+            } catch (e) {}
+
+            var appPromptRe = /(打开.{0,10}(app|客户端|起点读书|应用)|使用.{0,8}(app|客户端|起点读书)|下载.{0,10}(app|客户端|起点读书)|前往.{0,8}(app|客户端)|app内(打开|阅读|继续|观看|畅读)|在.{0,8}app.{0,6}(打开|阅读)|继续(网页|浏览器|在线|访问|留在)|留在(网页|浏览器)|是否(打开|使用|前往).{0,8}(app|客户端)|去app(看|读|阅读|打开)|立即打开.{0,6}app|安装.{0,8}(app|客户端))/i;
+            var stayWebRe = /^(继续(浏览器|网页|在线|访问|留在网页)|留在(网页|浏览器)|网页(继续|阅读)|暂不(打开|下载|安装)|残忍拒绝|以后再说|取消|关闭|跳过|继续阅读)$/;
+
+            function countCjk(str) {
+              if (!str) return 0;
+              var m = str.match(/[\u4e00-\u9fff\u3400-\u4dbf]/g);
+              return m ? m.length : 0;
+            }
+
+            function isProtectedContent(el) {
+              if (!el || el === document.body || el === document.documentElement) return true;
+              var tag = (el.tagName || '').toUpperCase();
+              if (tag === 'MAIN' || tag === 'ARTICLE' || tag === 'HTML' || tag === 'BODY') return true;
+              if (el.querySelector && el.querySelector('.read-content, #chapter-content, #chaptercontent, .j_readContent')) return true;
+              var txt = (el.innerText || el.textContent || '');
+              if (countCjk(txt) > 220) return true;
+              return false;
+            }
+
+            function hideNode(el) {
+              if (!el || isProtectedContent(el)) return false;
+              el.setAttribute('data-ceting-hidden', '1');
+              el.style.setProperty('display', 'none', 'important');
+              el.style.setProperty('visibility', 'hidden', 'important');
+              el.style.setProperty('pointer-events', 'none', 'important');
+              return true;
+            }
+
+            function unlockScroll() {
+              try {
+                if (document.body) {
+                  document.body.style.overflow = '';
+                  document.body.style.position = '';
+                  document.body.classList.remove('no-scroll', 'overflow-hidden', 'modal-open', 'lock-scroll');
+                }
+                if (document.documentElement) {
+                  document.documentElement.style.overflow = '';
+                  document.documentElement.classList.remove('no-scroll', 'overflow-hidden', 'modal-open');
+                }
+              } catch (e) {}
+            }
+
+            function sweepAppPrompts() {
+              try {
+                var killedAny = false;
+                var candidates = document.querySelectorAll(
+                  '[role="dialog"], [aria-modal="true"], dialog, ' +
+                  '[class*="modal"], [class*="dialog"], [class*="popup"], [class*="pop-"], ' +
+                  '[class*="sheet"], [class*="drawer"], [class*="overlay"], [class*="mask"], ' +
+                  '[class*="guide"], [class*="banner"], [class*="download"], [class*="open-app"], [class*="openApp"], ' +
+                  'div[style*="fixed"], section[style*="fixed"], aside[style*="fixed"]'
+                );
+
+                // Also inspect top-level direct children of body that are fixed overlays
+                var extra = [];
+                if (document.body && document.body.children) {
+                  for (var b = 0; b < document.body.children.length; b++) {
+                    var child = document.body.children[b];
+                    if (child.getAttribute && child.getAttribute('data-ceting-hidden') === '1') continue;
+                    try {
+                      var cs = window.getComputedStyle(child);
+                      if (cs && (cs.position === 'fixed' || cs.position === 'sticky') && parseInt(cs.zIndex || '0', 10) >= 10) {
+                        extra.push(child);
+                      }
+                    } catch (e) {}
+                  }
+                }
+
+                var all = [];
+                for (var i = 0; i < candidates.length; i++) all.push(candidates[i]);
+                for (var j = 0; j < extra.length; j++) all.push(extra[j]);
+
+                for (var k = 0; k < all.length; k++) {
+                  var el = all[k];
+                  if (!el || el.getAttribute('data-ceting-hidden') === '1') continue;
+                  if (isProtectedContent(el)) continue;
+
+                  var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                  if (!text || text.length > 420) continue;
+                  if (!appPromptRe.test(text)) continue;
+
+                  // Never auto-dismiss login or VIP payment modals
+                  if (/登录|注册|密码|验证码|充值|订阅本章/.test(text) && !/打开.{0,6}app|继续(网页|浏览器)/i.test(text)) {
+                    continue;
+                  }
+
+                  // First try clicking a safe "Continue in Browser / Dismiss" button inside the modal
+                  var buttons = el.querySelectorAll('button, a, span, div[role="button"]');
+                  for (var bi = 0; bi < buttons.length; bi++) {
+                    var btn = buttons[bi];
+                    var bt = (btn.innerText || btn.textContent || '').replace(/\s+/g, '').trim();
+                    if (bt.length >= 2 && bt.length <= 14 && stayWebRe.test(bt)) {
+                      var href = (btn.getAttribute('href') || '').toLowerCase();
+                      if (!href || href === '#' || href.indexOf('javascript:') === 0) {
+                        if (btn.getAttribute('data-ceting-clicked') !== '1') {
+                          btn.setAttribute('data-ceting-clicked', '1');
+                          try { btn.click(); } catch (e) {}
+                        }
+                      }
+                      break;
+                    }
+                  }
+
+                  // Climb to the outermost overlay container if it is also fixed & small
+                  var target = el;
+                  var p = el.parentElement;
+                  while (p && !isProtectedContent(p)) {
+                    var pCls = (p.className && typeof p.className === 'string') ? p.className.toLowerCase() : '';
+                    var pTextLen = (p.innerText || '').length;
+                    if (pTextLen <= 450 && /(modal|dialog|popup|overlay|mask|sheet|guide|banner|download|open-app|openapp)/.test(pCls)) {
+                      target = p;
+                      p = p.parentElement;
+                    } else {
+                      break;
+                    }
+                  }
+
+                  if (hideNode(target)) {
+                    killedAny = true;
+                  }
+                }
+
+                // If we killed a modal, also clear orphaned full-screen fixed backdrop masks
+                if (killedAny) {
+                  var masks = document.querySelectorAll('[class*="mask"], [class*="backdrop"], [class*="overlay"]');
+                  for (var mi = 0; mi < masks.length; mi++) {
+                    var m = masks[mi];
+                    if (isProtectedContent(m)) continue;
+                    var mt = (m.innerText || '').trim();
+                    if (mt.length === 0) {
+                      try {
+                        var mcs = window.getComputedStyle(m);
+                        if (mcs && mcs.position === 'fixed') {
+                          hideNode(m);
+                        }
+                      } catch (e) {}
+                    }
+                  }
+                  unlockScroll();
+                }
+              } catch (e) {}
+            }
+
+            window.__cetingSweepAppPrompts = sweepAppPrompts;
+            sweepAppPrompts();
+            setTimeout(sweepAppPrompts, 250);
+            setTimeout(sweepAppPrompts, 800);
+            setTimeout(sweepAppPrompts, 1600);
+
+            var sweepTimer = null;
+            var observer = new MutationObserver(function() {
+              if (sweepTimer) return;
+              sweepTimer = setTimeout(function() {
+                sweepTimer = null;
+                sweepAppPrompts();
+              }, 180);
+            });
+            if (document.documentElement) {
+              observer.observe(document.documentElement, { childList: true, subtree: true });
+            }
           } catch (e) {}
         })();
     """.trimIndent()
@@ -207,9 +407,31 @@ object WebExtractorScript {
           }
 
           var bookTitle = '';
-          var bookEl = document.querySelector('.book-title, .info h1 a, #bookName, .chapter-book-name, [class*="bookName"]');
+          var bookEl = document.querySelector('.book-title, .info h1 a, #bookName, .chapter-book-name, [class*="bookName"], a.book-name, .crumb a[href*="/book/"]');
           if (bookEl) {
-            bookTitle = cleanText(bookEl.innerText || bookEl.textContent).slice(0, 60);
+            bookTitle = cleanText(bookEl.innerText || bookEl.textContent).replace(/[《》]/g, '').slice(0, 60);
+          }
+          if (!bookTitle && isQidian) {
+            try {
+              if (window.g_data && window.g_data.bookInfo && window.g_data.bookInfo.bookName) {
+                bookTitle = cleanText(window.g_data.bookInfo.bookName).slice(0, 60);
+              }
+            } catch (e) {}
+          }
+          if (!bookTitle) {
+            var docTitle = document.title || '';
+            var guillemet = docTitle.match(/《([^《》]{1,40})》/);
+            if (guillemet && guillemet[1]) {
+              bookTitle = cleanText(guillemet[1]);
+            } else {
+              var parts = docTitle.split(/[_|\-]/).map(cleanText).filter(function(p) {
+                return p.length >= 2 && !/(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录)/.test(p);
+              });
+              if (parts.length >= 2) {
+                var alt = parts[0] === chapterTitle ? parts[1] : parts[0];
+                if (alt && alt !== chapterTitle && alt.length <= 45) bookTitle = alt;
+              }
+            }
           }
 
           // 5. Find next / previous chapter links — Qidian-first deep extraction + general fallback
@@ -270,7 +492,10 @@ object WebExtractorScript {
                     if (qpu) prevUrl = qpu;
                   }
                 }
-                if (val && typeof val === 'object' && (!nextUrl || !prevUrl)) {
+                if (!bookTitle && (lk === 'bookname' || lk === 'booktitle' || lk === 'novelname') && typeof val === 'string' && val.trim().length >= 2 && val.trim().length <= 60) {
+                  bookTitle = cleanText(val);
+                }
+                if (val && typeof val === 'object' && (!nextUrl || !prevUrl || !bookTitle)) {
                   extractQidianJsonIds(val, depth + 1);
                 }
               }
@@ -405,9 +630,21 @@ object WebExtractorScript {
             }
           }
 
-          // Avoid falsely treating the same URL or non-chapter home/book URL as next/prev
-          if (nextUrl === window.location.href) nextUrl = '';
-          if (prevUrl === window.location.href) prevUrl = '';
+          // Avoid falsely treating the same URL or non-chapter home/book/catalog URL as next/prev
+          function isValidAdjacentChapterUrl(u) {
+            if (!u) return false;
+            var normU = u.replace(/#.*$/, '').replace(/\/+$/, '');
+            var normCur = window.location.href.replace(/#.*$/, '').replace(/\/+$/, '');
+            if (normU === normCur) return false;
+            if (isQidian) {
+              // On Qidian, chapter URLs MUST be /chapter/<bookId>/<chapterId>, never /book/<bookId> catalog/info pages
+              return /\/chapter\/\d+\/\d+/.test(normU);
+            }
+            if (/\/(catalog|index|dir|contents?)\/?$/i.test(normU)) return false;
+            return true;
+          }
+          if (!isValidAdjacentChapterUrl(nextUrl)) nextUrl = '';
+          if (!isValidAdjacentChapterUrl(prevUrl)) prevUrl = '';
 
           // Detect locked / VIP paywall hint on Qidian
           var isVipLocked = false;

@@ -34,9 +34,7 @@ class AppContainer(context: Context) {
                 ttsManager.applySettings(
                     speechRate = s.ttsSpeechRate,
                     pitch = s.ttsPitch,
-                    backendMode = s.ttsBackendMode,
-                    systemVoiceName = s.ttsSystemVoiceName,
-                    neuralPackId = s.ttsNeuralPackId
+                    systemVoiceName = s.ttsSystemVoiceName
                 )
             }
         }

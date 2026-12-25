@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.webkit.CookieManager
+import com.example.data.local.ChapterGrouping
 import com.example.data.local.SeriesChapterEntity
 import com.example.data.repository.HanScrollRepository
 import kotlinx.coroutines.CoroutineScope
@@ -75,10 +76,12 @@ class SeriesDownloader(
             }
 
             // Standalone chain walk via nextChapterUrl
-            val bookTitle = startArticle.englishTitle.ifBlank { startArticle.title }
+            var discoveredBookTitle = startArticle.englishTitle.trim()
+            val bookTitle = discoveredBookTitle.ifBlank { startArticle.title }
             val progressId = series?.id ?: -startArticle.id
             val visited = HashSet<String>().apply {
-                if (startArticle.sourceUrl.isNotBlank()) add(startArticle.sourceUrl.trim())
+                val normStart = ChapterGrouping.normalizeChapterUrl(startArticle.sourceUrl)
+                if (normStart.isNotBlank()) add(normStart)
             }
 
             var nextUrl = startArticle.nextChapterUrl.trim()
@@ -109,10 +112,15 @@ class SeriesDownloader(
             var step = 0
             var prevUrl = startArticle.sourceUrl.trim()
 
-            while (succeeded < safeCount && nextUrl.isNotBlank() && visited.add(nextUrl)) {
+            while (succeeded < safeCount && nextUrl.isNotBlank() &&
+                visited.add(ChapterGrouping.normalizeChapterUrl(nextUrl))
+            ) {
                 val existing = repository.getArticleBySourceUrl(nextUrl)
                 if (existing != null) {
                     alreadyOffline++
+                    if (discoveredBookTitle.isBlank() && existing.englishTitle.isNotBlank()) {
+                        discoveredBookTitle = existing.englishTitle
+                    }
                     prevUrl = existing.sourceUrl.trim().ifBlank { nextUrl }
                     nextUrl = existing.nextChapterUrl.trim()
                     continue
@@ -121,7 +129,7 @@ class SeriesDownloader(
                 step++
                 _progress.value = SeriesDownloadProgress(
                     seriesId = progressId,
-                    seriesTitle = bookTitle,
+                    seriesTitle = discoveredBookTitle.ifBlank { bookTitle },
                     current = step,
                     total = safeCount,
                     succeeded = succeeded,
@@ -144,11 +152,14 @@ class SeriesDownloader(
                             skippedVip++
                             stopChain = true
                         } else {
+                            if (discoveredBookTitle.isBlank() && fetched.bookTitle.isNotBlank()) {
+                                discoveredBookTitle = fetched.bookTitle
+                            }
                             val resolvedPrev = fetched.prevChapterUrl.ifBlank { prevUrl }
                             val resolvedNext = fetched.nextChapterUrl.trim()
                             repository.importArticle(
                                 title = fetched.title.ifBlank { "Chapter +$step" },
-                                englishTitle = startArticle.englishTitle,
+                                englishTitle = discoveredBookTitle.ifBlank { fetched.bookTitle },
                                 author = startArticle.author,
                                 body = fetched.body,
                                 sourceUrl = nextUrl,

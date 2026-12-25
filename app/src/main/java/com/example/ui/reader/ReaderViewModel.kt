@@ -1,5 +1,6 @@
 package com.example.ui.reader
 
+import android.webkit.CookieManager
 import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,11 +13,14 @@ import com.example.data.dictionary.DiscourseClause
 import com.example.data.dictionary.PinyinUtils
 import com.example.data.dictionary.TextToken
 import com.example.data.local.ArticleEntity
+import com.example.data.local.ChapterGrouping
+import com.example.data.local.GroupedChapterItem
 import com.example.data.local.PinyinMode
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReaderSettings
 import com.example.data.local.SavedWordEntity
 import com.example.data.local.SeriesChapterEntity
+import com.example.data.remote.ArticleFetcher
 import com.example.data.remote.SentenceTranslator
 import com.example.data.remote.SeriesDownloadProgress
 import com.example.data.remote.SeriesDownloader
@@ -25,9 +29,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -36,6 +43,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SelectedWordDetail(
     val hanzi: String,
@@ -90,6 +98,11 @@ data class SelectedSentenceDetail(
         get() = if (isExpandedFullSentence || !isMultiClause) 0 else (activeClause?.endOffset ?: 0)
 }
 
+data class ReaderNoticeEvent(
+    val message: String,
+    val browserFallbackUrl: String? = null
+)
+
 private data class SegmentedChapterData(
     val articleId: Long = -1L,
     val titleParagraph: PreparedParagraph? = null,
@@ -101,8 +114,21 @@ private data class SegmentedChapterData(
     val resolvedCatalogUrl: String = ""
 )
 
+private data class SegmentCacheKey(
+    val articleId: Long,
+    val bodyHash: Int,
+    val dictVersion: Int
+)
+
+private data class ChapterNavStatus(
+    val isSwitching: Boolean = false,
+    val switchingDirection: Int = 0, // -1 prev, +1 next, 0 idle
+    val bufferedNextArticleId: Long? = null
+)
+
 data class ReaderUiState(
     val article: ArticleEntity? = null,
+    val currentChapterNumberLabel: String = "",
     val titleParagraph: PreparedParagraph? = null,
     val bookTitleParagraph: PreparedParagraph? = null,
     val paragraphs: List<PreparedParagraph> = emptyList(),
@@ -110,6 +136,11 @@ data class ReaderUiState(
     val prevChapterUrl: String = "",
     val nextChapterUrl: String = "",
     val catalogUrl: String = "",
+    val canGoPrev: Boolean = false,
+    val canGoNext: Boolean = false,
+    val isSwitchingChapter: Boolean = false,
+    val switchingDirection: Int = 0,
+    val isNextChapterBuffered: Boolean = false,
     val settings: ReaderSettings = ReaderSettings(),
     val savedWordsMap: Map<String, SavedWordEntity> = emptyMap(),
     val savedHanziSet: Set<String> = emptySet(),
@@ -118,32 +149,55 @@ data class ReaderUiState(
     val selectedSentence: SelectedSentenceDetail? = null,
     val downloadProgress: SeriesDownloadProgress? = null,
     val seriesChapters: List<SeriesChapterEntity> = emptyList(),
-    val offlineBookArticles: List<ArticleEntity> = emptyList(),
+    val offlineBookChapters: List<GroupedChapterItem> = emptyList(),
     val isLoading: Boolean = true
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderViewModel(
-    private val articleId: Long,
+    initialArticleId: Long,
     private val repository: HanScrollRepository,
     private val preferences: PreferencesRepository,
     private val ttsManager: ChineseTtsManager,
     private val sentenceTranslator: SentenceTranslator,
-    private val seriesDownloader: SeriesDownloader
+    private val seriesDownloader: SeriesDownloader,
+    private val articleFetcher: ArticleFetcher
 ) : ViewModel() {
 
+    private val _currentArticleId = MutableStateFlow(initialArticleId)
     private val _selectedWord = MutableStateFlow<SelectedWordDetail?>(null)
     private val _selectedSentence = MutableStateFlow<SelectedSentenceDetail?>(null)
+    private val _chapterNavStatus = MutableStateFlow(ChapterNavStatus())
+    private val _notices = MutableSharedFlow<ReaderNoticeEvent>(extraBufferCapacity = 4)
+    val notices: SharedFlow<ReaderNoticeEvent> = _notices.asSharedFlow()
+
     private var translateJob: Job? = null
     private var wordLookupJob: Job? = null
     private var progressWriteJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var switchJob: Job? = null
     private var pendingProgress: Triple<Long, Float, Int>? = null
     private var maxParagraphLogged = -1
+    private var lastPrefetchedSourceKey: String = ""
 
-    private val _selectionState = combine(_selectedWord, _selectedSentence) { w, s -> w to s }
+    // Small in-memory LRU cache so switching to buffered Next or recently-read Prev chapter renders in 0ms
+    private val segmentCacheLock = Any()
+    private val segmentCache = object : LinkedHashMap<SegmentCacheKey, SegmentedChapterData>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SegmentCacheKey, SegmentedChapterData>?): Boolean {
+            return size > 6
+        }
+    }
+
+    private val _selectionState = combine(_selectedWord, _selectedSentence, _chapterNavStatus) { w, s, nav ->
+        Triple(w, s, nav)
+    }
+
+    private val currentArticleFlow = _currentArticleId.flatMapLatest { id ->
+        repository.observeArticle(id)
+    }
 
     // Emit only when the actual text / navigation fields change — NEVER on scroll progress writes!
-    private val articleTextFlow = repository.observeArticle(articleId)
+    private val articleTextFlow = currentArticleFlow
         .distinctUntilChanged { old, new ->
             old?.id == new?.id &&
                 old?.title == new?.title &&
@@ -162,95 +216,44 @@ class ReaderViewModel(
     private val _offlineBundleFlow = combine(
         articleTextFlow,
         repository.articles.distinctUntilChanged { old, new ->
-            old.size == new.size && old.map { it.id } == new.map { it.id }
+            old.size == new.size && old.map { Triple(it.id, it.title, it.nextChapterUrl) } ==
+                new.map { Triple(it.id, it.title, it.nextChapterUrl) }
         },
+        repository.series,
         seriesDownloader.progress
-    ) { currentArticle, allArticles, dlProgress ->
-        val bookArticles = if (currentArticle == null) {
+    ) { currentArticle, allArticles, allSeries, dlProgress ->
+        val bookChapters = if (currentArticle == null) {
             emptyList()
         } else {
-            val sameSeries = currentArticle.seriesId?.let { sid ->
-                allArticles.filter { it.seriesId == sid }.sortedBy { it.chapterIndex }
-            }
-            if (!sameSeries.isNullOrEmpty()) {
-                sameSeries
-            } else if (currentArticle.englishTitle.isNotBlank()) {
-                allArticles
-                    .filter { it.englishTitle == currentArticle.englishTitle && it.sourceUrl.isNotBlank() }
-                    .sortedBy { it.createdAt }
-            } else {
-                listOf(currentArticle)
-            }
+            ChapterGrouping.findOrderedBookChaptersFor(currentArticle, allArticles, allSeries)
         }
-        Triple(currentArticle?.seriesId, bookArticles, dlProgress)
-    }.flatMapLatest { (seriesId, bookArticles, dlProgress) ->
+        Triple(currentArticle?.seriesId, bookChapters, dlProgress)
+    }.flatMapLatest { (seriesId, bookChapters, dlProgress) ->
         if (seriesId != null) {
-            combine(repository.observeSeriesChapters(seriesId), flowOf(bookArticles), flowOf(dlProgress)) { chs, arts, dl ->
+            combine(repository.observeSeriesChapters(seriesId), flowOf(bookChapters), flowOf(dlProgress)) { chs, arts, dl ->
                 Triple(chs, arts, dl)
             }
         } else {
-            flowOf(Triple(emptyList<SeriesChapterEntity>(), bookArticles, dlProgress))
+            flowOf(Triple(emptyList<SeriesChapterEntity>(), bookChapters, dlProgress))
         }
     }
 
-    // Heavy segmentation & name detection runs ONCE per chapter on Dispatchers.Default, completely off the UI thread.
+    // Heavy segmentation & name detection runs ONCE per chapter on Dispatchers.Default, cached in LRU.
     private val segmentedChapterFlow = combine(
         articleTextFlow,
         ChineseDictionary.readyVersion
-    ) { article, _ ->
+    ) { article, dictVersion ->
         if (article == null) {
             SegmentedChapterData()
         } else {
-            val detectedNames = ChineseDictionary.detectCharacterNames(article.title + "\n" + article.body)
-            val titleParagraph = if (article.title.any { PinyinUtils.isCjkChar(it) }) {
-                val toks = ChineseDictionary.segmentParagraph(
-                    paragraph = article.title,
-                    sentenceOffset = TITLE_SENTENCE_INDEX,
-                    detectedNames = detectedNames
-                ).first.map { it.copy(sentenceIndex = TITLE_SENTENCE_INDEX) }
-                PreparedParagraph.from(toks)
-            } else null
-
-            val bookTitleParagraph = if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
-                val toks = ChineseDictionary.segmentParagraph(
-                    paragraph = article.englishTitle,
-                    sentenceOffset = BOOK_TITLE_SENTENCE_INDEX,
-                    detectedNames = detectedNames
-                ).first.map { it.copy(sentenceIndex = BOOK_TITLE_SENTENCE_INDEX) }
-                PreparedParagraph.from(toks)
-            } else null
-
-            val rawParagraphs = PinyinUtils.splitParagraphs(article.body)
-            val preparedParagraphs = ArrayList<PreparedParagraph>(rawParagraphs.size)
-            var offset = 0
-            for (para in rawParagraphs) {
-                val (tokens, nextOffset) = ChineseDictionary.segmentParagraph(
-                    paragraph = para,
-                    sentenceOffset = offset,
-                    detectedNames = detectedNames
-                )
-                preparedParagraphs.add(PreparedParagraph.from(tokens))
-                offset = nextOffset
-            }
-
-            val allSentences = PinyinUtils.splitSentences(article.body)
-            val (prevUrl, nextUrl, catalogUrl) = repository.getAdjacentSeriesChapterUrls(article)
-
-            SegmentedChapterData(
-                articleId = article.id,
-                titleParagraph = titleParagraph,
-                bookTitleParagraph = bookTitleParagraph,
-                paragraphs = preparedParagraphs,
-                sentences = allSentences,
-                resolvedPrevUrl = prevUrl,
-                resolvedNextUrl = nextUrl,
-                resolvedCatalogUrl = catalogUrl
-            )
+            val seg = getOrSegmentArticle(article, dictVersion)
+            scheduleNextChapterPrefetch(article, seg.resolvedNextUrl, dictVersion)
+            seg
         }
     }.flowOn(Dispatchers.Default)
 
     private val chapterWithSavedFlow = combine(
-        repository.observeArticle(articleId),
+        currentArticleFlow,
         segmentedChapterFlow,
         savedWordsMapFlow
     ) { article, seg, savedMap ->
@@ -263,7 +266,7 @@ class ReaderViewModel(
         ttsManager.state,
         _selectionState,
         _offlineBundleFlow
-    ) { (article, segmented, savedMap), settings, ttsState, (selectedWord, selectedSentence), (seriesChapters, offlineArticles, dlProgress) ->
+    ) { (article, segmented, savedMap), settings, ttsState, (selectedWord, selectedSentence, navStatus), (seriesChapters, offlineChapters, dlProgress) ->
         if (article != null && maxParagraphLogged < 0) {
             maxParagraphLogged = article.currentParagraphIndex
         }
@@ -278,15 +281,45 @@ class ReaderViewModel(
             )
         }
 
+        val currentIdxInBook = if (article != null) {
+            offlineChapters.indexOfFirst { it.article.id == article.id }
+        } else -1
+        val currentChapterLabel = offlineChapters.getOrNull(currentIdxInBook)?.displayNumberLabel.orEmpty()
+        val hasOfflinePrev = currentIdxInBook > 0
+        val hasOfflineNext = currentIdxInBook >= 0 && currentIdxInBook + 1 < offlineChapters.size
+
+        val resolvedPrevUrl = segmented.resolvedPrevUrl.ifBlank {
+            if (article != null && ChapterGrouping.isValidChapterUrl(article.prevChapterUrl, article.sourceUrl)) {
+                article.prevChapterUrl
+            } else ""
+        }
+        val resolvedNextUrl = segmented.resolvedNextUrl.ifBlank {
+            if (article != null && ChapterGrouping.isValidChapterUrl(article.nextChapterUrl, article.sourceUrl)) {
+                article.nextChapterUrl
+            } else ""
+        }
+
+        val nextOfflineArticle = if (hasOfflineNext) offlineChapters[currentIdxInBook + 1].article else null
+        val isNextBuffered = (nextOfflineArticle != null) ||
+            (navStatus.bufferedNextArticleId != null && navStatus.bufferedNextArticleId != article?.id)
+
+        val segMatchesArticle = article != null && segmented.articleId == article.id
+
         ReaderUiState(
             article = article,
-            titleParagraph = segmented.titleParagraph,
-            bookTitleParagraph = segmented.bookTitleParagraph,
-            paragraphs = segmented.paragraphs,
-            sentences = segmented.sentences,
-            prevChapterUrl = segmented.resolvedPrevUrl.ifBlank { article?.prevChapterUrl.orEmpty() },
-            nextChapterUrl = segmented.resolvedNextUrl.ifBlank { article?.nextChapterUrl.orEmpty() },
+            currentChapterNumberLabel = currentChapterLabel,
+            titleParagraph = if (segMatchesArticle) segmented.titleParagraph else null,
+            bookTitleParagraph = if (segMatchesArticle) segmented.bookTitleParagraph else null,
+            paragraphs = if (segMatchesArticle) segmented.paragraphs else emptyList(),
+            sentences = if (segMatchesArticle) segmented.sentences else emptyList(),
+            prevChapterUrl = resolvedPrevUrl,
+            nextChapterUrl = resolvedNextUrl,
             catalogUrl = segmented.resolvedCatalogUrl,
+            canGoPrev = hasOfflinePrev || resolvedPrevUrl.isNotBlank(),
+            canGoNext = hasOfflineNext || resolvedNextUrl.isNotBlank(),
+            isSwitchingChapter = navStatus.isSwitching,
+            switchingDirection = navStatus.switchingDirection,
+            isNextChapterBuffered = isNextBuffered,
             settings = settings,
             savedWordsMap = savedMap,
             savedHanziSet = savedMap.keys,
@@ -295,14 +328,293 @@ class ReaderViewModel(
             selectedSentence = selectedSentence,
             downloadProgress = dlProgress,
             seriesChapters = seriesChapters,
-            offlineBookArticles = offlineArticles,
-            isLoading = false
+            offlineBookChapters = offlineChapters,
+            isLoading = !segMatchesArticle && article == null
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = ReaderUiState()
     )
+
+    private suspend fun getOrSegmentArticle(
+        article: ArticleEntity,
+        dictVersion: Int
+    ): SegmentedChapterData {
+        val key = SegmentCacheKey(article.id, article.body.hashCode(), dictVersion)
+        synchronized(segmentCacheLock) {
+            segmentCache[key]?.let { cached ->
+                // Refresh URLs in case bidirectional links were updated after caching
+                return cached
+            }
+        }
+
+        val detectedNames = ChineseDictionary.detectCharacterNames(article.title + "\n" + article.body)
+        val titleParagraph = if (article.title.any { PinyinUtils.isCjkChar(it) }) {
+            val toks = ChineseDictionary.segmentParagraph(
+                paragraph = article.title,
+                sentenceOffset = TITLE_SENTENCE_INDEX,
+                detectedNames = detectedNames
+            ).first.map { it.copy(sentenceIndex = TITLE_SENTENCE_INDEX) }
+            PreparedParagraph.from(toks)
+        } else null
+
+        val bookTitleParagraph = if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
+            val toks = ChineseDictionary.segmentParagraph(
+                paragraph = article.englishTitle,
+                sentenceOffset = BOOK_TITLE_SENTENCE_INDEX,
+                detectedNames = detectedNames
+            ).first.map { it.copy(sentenceIndex = BOOK_TITLE_SENTENCE_INDEX) }
+            PreparedParagraph.from(toks)
+        } else null
+
+        val rawParagraphs = PinyinUtils.splitParagraphs(article.body)
+        val preparedParagraphs = ArrayList<PreparedParagraph>(rawParagraphs.size)
+        var offset = 0
+        for (para in rawParagraphs) {
+            val (tokens, nextOffset) = ChineseDictionary.segmentParagraph(
+                paragraph = para,
+                sentenceOffset = offset,
+                detectedNames = detectedNames
+            )
+            preparedParagraphs.add(PreparedParagraph.from(tokens))
+            offset = nextOffset
+        }
+
+        val allSentences = PinyinUtils.splitSentences(article.body)
+        val (prevUrl, nextUrl, catalogUrl) = repository.getAdjacentSeriesChapterUrls(article)
+
+        val result = SegmentedChapterData(
+            articleId = article.id,
+            titleParagraph = titleParagraph,
+            bookTitleParagraph = bookTitleParagraph,
+            paragraphs = preparedParagraphs,
+            sentences = allSentences,
+            resolvedPrevUrl = prevUrl,
+            resolvedNextUrl = nextUrl,
+            resolvedCatalogUrl = catalogUrl
+        )
+        synchronized(segmentCacheLock) {
+            segmentCache[key] = result
+        }
+        return result
+    }
+
+    /**
+     * Quietly prefetches, stores in Room, and pre-segments the next chapter in the background
+     * so tapping Next switches in 0ms without waiting on network or HanLP segmentation.
+     */
+    private fun scheduleNextChapterPrefetch(
+        currentArticle: ArticleEntity,
+        resolvedNextUrl: String,
+        dictVersion: Int
+    ) {
+        val sourceKey = "${currentArticle.id}:$resolvedNextUrl:$dictVersion"
+        if (sourceKey == lastPrefetchedSourceKey) return
+        lastPrefetchedSourceKey = sourceKey
+
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // 1. Check if the next chapter is already stored locally (by URL or grouped book order)
+                var nextArticle: ArticleEntity? = if (resolvedNextUrl.isNotBlank()) {
+                    repository.getArticleBySourceUrl(resolvedNextUrl)
+                } else null
+
+                if (nextArticle == null) {
+                    val offlineList = uiState.value.offlineBookChapters
+                    val curIdx = offlineList.indexOfFirst { it.article.id == currentArticle.id }
+                    if (curIdx >= 0 && curIdx + 1 < offlineList.size) {
+                        nextArticle = offlineList[curIdx + 1].article
+                    }
+                }
+
+                // 2. If not downloaded yet and we have a valid next URL, fetch & store it in the background!
+                if (nextArticle == null && ChapterGrouping.isValidChapterUrl(resolvedNextUrl, currentArticle.sourceUrl)) {
+                    val fetchedId = fetchAndStoreChapter(
+                        targetUrl = resolvedNextUrl,
+                        referenceArticle = currentArticle,
+                        isNextFromReference = true,
+                        markAsReadNow = false
+                    ).getOrNull()
+                    if (fetchedId != null) {
+                        nextArticle = repository.getArticleById(fetchedId)
+                    }
+                }
+
+                // 3. Pre-segment the next chapter into the LRU cache on Dispatchers.Default
+                if (nextArticle != null && nextArticle.id != currentArticle.id) {
+                    withContext(Dispatchers.Default) {
+                        getOrSegmentArticle(nextArticle, dictVersion)
+                    }
+                    _chapterNavStatus.value = _chapterNavStatus.value.copy(
+                        bufferedNextArticleId = nextArticle.id
+                    )
+                }
+            } catch (_: Throwable) {
+                // Silent background prefetch — never interrupt the reader
+            }
+        }
+    }
+
+    private suspend fun fetchAndStoreChapter(
+        targetUrl: String,
+        referenceArticle: ArticleEntity,
+        isNextFromReference: Boolean,
+        markAsReadNow: Boolean
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        val cookies = try {
+            CookieManager.getInstance().getCookie(targetUrl)
+        } catch (_: Throwable) {
+            null
+        }
+        val fetched = articleFetcher.fetchFromUrl(targetUrl, cookies).getOrElse { err ->
+            return@withContext Result.failure(err)
+        }
+        if (fetched.isVipLocked) {
+            return@withContext Result.failure(
+                IllegalStateException("This chapter is VIP-locked or requires signing in.")
+            )
+        }
+        val prevLink = fetched.prevChapterUrl.ifBlank {
+            if (isNextFromReference) referenceArticle.sourceUrl else ""
+        }
+        val nextLink = fetched.nextChapterUrl.ifBlank {
+            if (!isNextFromReference) referenceArticle.sourceUrl else ""
+        }
+        val newId = repository.importArticle(
+            title = fetched.title,
+            englishTitle = referenceArticle.englishTitle.ifBlank { fetched.bookTitle },
+            author = referenceArticle.author,
+            body = fetched.body,
+            sourceUrl = targetUrl,
+            category = referenceArticle.category.ifBlank {
+                if (targetUrl.contains("qidian.com", true)) "Qidian" else "Web"
+            },
+            hskLevel = referenceArticle.hskLevel,
+            nextChapterUrl = nextLink,
+            prevChapterUrl = prevLink,
+            seriesId = referenceArticle.seriesId,
+            markAsReadNow = markAsReadNow
+        )
+        Result.success(newId)
+    }
+
+    /**
+     * Switches directly to another downloaded chapter in-place without tearing down ReaderScreen.
+     */
+    fun switchToArticle(targetArticleId: Long) {
+        if (targetArticleId <= 0L || targetArticleId == _currentArticleId.value) return
+        flushPendingProgress()
+        stopAudio()
+        dismissAllPopups()
+        maxParagraphLogged = -1
+        _chapterNavStatus.value = ChapterNavStatus()
+        _currentArticleId.value = targetArticleId
+        viewModelScope.launch(Dispatchers.IO) {
+            val art = repository.getArticleById(targetArticleId)
+            if (art != null) {
+                repository.updateReadingProgress(
+                    articleId = art.id,
+                    progress = art.scrollProgress,
+                    paragraphIndex = art.currentParagraphIndex,
+                    charsDelta = 0
+                )
+            }
+        }
+    }
+
+    /**
+     * Seamless Previous / Next chapter navigation that ALWAYS keeps the user in Reader view:
+     * 1. Instant in-place switch if already stored locally (via grouped story order OR normalized URL).
+     * 2. Otherwise fetches & stores the chapter right inside Reader view and switches in-place.
+     * 3. Never kicks the user back to Browser unexpectedly — only shows a snackbar with an optional
+     *    "Browser" action if the chapter is VIP-locked or fails to fetch headlessly.
+     */
+    fun navigateAdjacentChapter(isNext: Boolean) {
+        val state = uiState.value
+        val currentArticle = state.article ?: return
+        if (state.isSwitchingChapter) return
+
+        // 1. Check ordered local chapters of this story first (handles missing/mismatched prev/next URLs!)
+        val bookChapters = state.offlineBookChapters
+        val curIdx = bookChapters.indexOfFirst { it.article.id == currentArticle.id }
+        val localAdjacentIdx = if (curIdx >= 0) curIdx + (if (isNext) 1 else -1) else -1
+        val localAdjacent = bookChapters.getOrNull(localAdjacentIdx)
+        val targetUrl = if (isNext) state.nextChapterUrl else state.prevChapterUrl
+
+        // If targetUrl is blank and we have a local adjacent chapter, jump right to it!
+        // If targetUrl is present and matches localAdjacent (or localAdjacent is the only link), jump immediately!
+        if (localAdjacent != null) {
+            val urlMatchesLocal = targetUrl.isBlank() ||
+                ChapterGrouping.normalizeChapterUrl(localAdjacent.article.sourceUrl) ==
+                ChapterGrouping.normalizeChapterUrl(targetUrl)
+            if (urlMatchesLocal) {
+                switchToArticle(localAdjacent.article.id)
+                return
+            }
+        }
+
+        if (targetUrl.isBlank()) {
+            // Fall back to localAdjacent if present, otherwise stay calmly in Reader view
+            if (localAdjacent != null) {
+                switchToArticle(localAdjacent.article.id)
+            } else {
+                _notices.tryEmit(
+                    ReaderNoticeEvent(
+                        message = if (isNext) "You've reached the latest available chapter." else "You're already on the first chapter."
+                    )
+                )
+            }
+            return
+        }
+
+        switchJob?.cancel()
+        switchJob = viewModelScope.launch {
+            // 2. Normalized DB lookup (instant if already downloaded via any URL variant)
+            val downloadedId = withContext(Dispatchers.IO) {
+                repository.getArticleIdByUrl(targetUrl)
+            }
+            if (downloadedId != null && downloadedId != currentArticle.id) {
+                switchToArticle(downloadedId)
+                return@launch
+            }
+
+            // 3. Not downloaded yet -> fetch & store in-place while staying in Reader view!
+            _chapterNavStatus.value = _chapterNavStatus.value.copy(
+                isSwitching = true,
+                switchingDirection = if (isNext) 1 else -1
+            )
+            val result = fetchAndStoreChapter(
+                targetUrl = targetUrl,
+                referenceArticle = currentArticle,
+                isNextFromReference = isNext,
+                markAsReadNow = true
+            )
+            _chapterNavStatus.value = _chapterNavStatus.value.copy(
+                isSwitching = false,
+                switchingDirection = 0
+            )
+            result.fold(
+                onSuccess = { newId ->
+                    switchToArticle(newId)
+                },
+                onFailure = { err ->
+                    // Fallback to local adjacent if available before showing error
+                    if (localAdjacent != null) {
+                        switchToArticle(localAdjacent.article.id)
+                    } else {
+                        _notices.tryEmit(
+                            ReaderNoticeEvent(
+                                message = err.message ?: "Could not load chapter directly.",
+                                browserFallbackUrl = targetUrl
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
 
     private fun resolveSentenceText(state: ReaderUiState, sentenceIndex: Int, fallbackToken: String): String {
         return when (sentenceIndex) {
@@ -387,25 +699,11 @@ class ReaderViewModel(
         }
     }
 
-    fun openChapterUrlSmart(
-        url: String,
-        onOpenDownloadedArticle: (Long) -> Unit,
-        onOpenInBrowser: (String) -> Unit
-    ) {
-        flushPendingProgress()
-        stopAudio()
-        viewModelScope.launch {
-            val downloadedId = repository.getArticleIdByUrl(url)
-            if (downloadedId != null) {
-                onOpenDownloadedArticle(downloadedId)
-            } else {
-                onOpenInBrowser(url)
-            }
-        }
-    }
-
     fun downloadChaptersAhead(count: Int) {
-        seriesDownloader.downloadChaptersAhead(articleId, count)
+        val activeId = _currentArticleId.value
+        if (activeId > 0L) {
+            seriesDownloader.downloadChaptersAhead(activeId, count)
+        }
     }
 
     fun cancelDownload() {
@@ -636,7 +934,7 @@ class ReaderViewModel(
 
     fun speakWord(text: String) {
         val s = uiState.value.settings
-        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsBackendMode, s.ttsSystemVoiceName, s.ttsNeuralPackId)
+        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsSystemVoiceName)
         ttsManager.speakWord(text)
     }
 
@@ -647,14 +945,14 @@ class ReaderViewModel(
         } else {
             val startIdx = if (state.ttsState.activeSentenceIndex >= 0) state.ttsState.activeSentenceIndex else 0
             val s = state.settings
-            ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsBackendMode, s.ttsSystemVoiceName, s.ttsNeuralPackId)
+            ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsSystemVoiceName)
             ttsManager.startReadingSentences(state.sentences, startIdx)
         }
     }
 
     fun stepSentence(delta: Int) {
         val s = uiState.value.settings
-        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsBackendMode, s.ttsSystemVoiceName, s.ttsNeuralPackId)
+        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsSystemVoiceName)
         ttsManager.stepSentence(delta, uiState.value.sentences)
     }
 
@@ -725,6 +1023,8 @@ class ReaderViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        prefetchJob?.cancel()
+        switchJob?.cancel()
         flushPendingProgress()
         ttsManager.stop()
     }

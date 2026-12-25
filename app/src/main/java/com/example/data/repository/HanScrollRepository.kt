@@ -6,6 +6,7 @@ import com.example.data.dictionary.PinyinUtils
 import com.example.data.local.ArticleDao
 import com.example.data.local.ArticleEntity
 import com.example.data.local.CardState
+import com.example.data.local.ChapterGrouping
 import com.example.data.local.DailyStatsDao
 import com.example.data.local.DailyStatsEntity
 import com.example.data.local.DeckIds
@@ -119,15 +120,19 @@ class HanScrollRepository(
         markAsReadNow: Boolean = true
     ): Long {
         val cleanUrl = sourceUrl.trim()
+        val cleanNext = if (ChapterGrouping.isValidChapterUrl(nextChapterUrl, cleanUrl)) nextChapterUrl.trim() else ""
+        val cleanPrev = if (ChapterGrouping.isValidChapterUrl(prevChapterUrl, cleanUrl)) prevChapterUrl.trim() else ""
         val readTimestamp = if (markAsReadNow) System.currentTimeMillis() else 0L
         if (cleanUrl.isNotBlank()) {
-            val existing = articleDao.getBySourceUrl(cleanUrl)
+            val existing = getArticleBySourceUrl(cleanUrl)
             if (existing != null) {
                 val updated = existing.copy(
                     title = title.trim().ifBlank { existing.title },
+                    englishTitle = englishTitle.trim().ifBlank { existing.englishTitle },
+                    author = author.trim().ifBlank { existing.author },
                     body = body.trim().ifBlank { existing.body },
-                    nextChapterUrl = nextChapterUrl.trim().ifBlank { existing.nextChapterUrl },
-                    prevChapterUrl = prevChapterUrl.trim().ifBlank { existing.prevChapterUrl },
+                    nextChapterUrl = cleanNext.ifBlank { existing.nextChapterUrl },
+                    prevChapterUrl = cleanPrev.ifBlank { existing.prevChapterUrl },
                     seriesId = seriesId ?: existing.seriesId,
                     chapterIndex = if (chapterIndex >= 0) chapterIndex else existing.chapterIndex,
                     lastReadAt = if (markAsReadNow) readTimestamp else existing.lastReadAt
@@ -156,8 +161,8 @@ class HanScrollRepository(
             currentParagraphIndex = 0,
             isBookmarked = false,
             isImported = true,
-            nextChapterUrl = nextChapterUrl.trim(),
-            prevChapterUrl = prevChapterUrl.trim(),
+            nextChapterUrl = cleanNext,
+            prevChapterUrl = cleanPrev,
             seriesId = seriesId,
             chapterIndex = chapterIndex,
             lastReadAt = readTimestamp,
@@ -170,6 +175,29 @@ class HanScrollRepository(
                 seriesChapterDao.markDownloaded(matchedChapter.id, id)
                 refreshSeriesCounts(matchedChapter.seriesId)
             }
+            // Keep bidirectional links & bookTitle synced with adjacent already-saved chapters
+            if (cleanPrev.isNotBlank()) {
+                val prevArt = getArticleBySourceUrl(cleanPrev)
+                if (prevArt != null && (prevArt.nextChapterUrl.isBlank() || (prevArt.englishTitle.isBlank() && englishTitle.isNotBlank()))) {
+                    articleDao.update(
+                        prevArt.copy(
+                            nextChapterUrl = prevArt.nextChapterUrl.ifBlank { cleanUrl },
+                            englishTitle = prevArt.englishTitle.ifBlank { englishTitle.trim() }
+                        )
+                    )
+                }
+            }
+            if (cleanNext.isNotBlank()) {
+                val nextArt = getArticleBySourceUrl(cleanNext)
+                if (nextArt != null && (nextArt.prevChapterUrl.isBlank() || (nextArt.englishTitle.isBlank() && englishTitle.isNotBlank()))) {
+                    articleDao.update(
+                        nextArt.copy(
+                            prevChapterUrl = nextArt.prevChapterUrl.ifBlank { cleanUrl },
+                            englishTitle = nextArt.englishTitle.ifBlank { englishTitle.trim() }
+                        )
+                    )
+                }
+            }
         }
         return id
     }
@@ -179,7 +207,12 @@ class HanScrollRepository(
     suspend fun getArticleBySourceUrl(url: String): ArticleEntity? {
         val clean = url.trim()
         if (clean.isEmpty()) return null
-        return articleDao.getBySourceUrl(clean)
+        articleDao.getBySourceUrl(clean)?.let { return it }
+        val targetNorm = ChapterGrouping.normalizeChapterUrl(clean)
+        if (targetNorm.isEmpty()) return null
+        return articleDao.getAllOnline().firstOrNull { candidate ->
+            ChapterGrouping.normalizeChapterUrl(candidate.sourceUrl) == targetNorm
+        }
     }
 
     suspend fun getSeriesChapterForArticle(article: ArticleEntity): SeriesChapterEntity? {
@@ -200,21 +233,38 @@ class HanScrollRepository(
     suspend fun getArticleIdByUrl(url: String): Long? {
         val clean = url.trim()
         if (clean.isEmpty()) return null
-        return articleDao.getBySourceUrl(clean)?.id
-            ?: seriesChapterDao.getByUrl(clean)?.articleId
+        getArticleBySourceUrl(clean)?.id?.let { return it }
+        return seriesChapterDao.getByUrl(clean)?.articleId
+    }
+
+    suspend fun setBookmarkForArticles(ids: List<Long>, bookmarked: Boolean) {
+        if (ids.isEmpty()) return
+        articleDao.updateBookmarkForIds(ids, bookmarked)
+    }
+
+    suspend fun deleteArticles(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        articleDao.deleteByIds(ids)
     }
 
     suspend fun getAdjacentSeriesChapterUrls(article: ArticleEntity): Triple<String, String, String> {
         val chapter = seriesChapterDao.getByArticleId(article.id)
             ?: if (article.sourceUrl.isNotBlank()) seriesChapterDao.getByUrl(article.sourceUrl.trim()) else null
+        val sanitizedPrev = if (ChapterGrouping.isValidChapterUrl(article.prevChapterUrl, article.sourceUrl)) {
+            article.prevChapterUrl.trim()
+        } else ""
+        val sanitizedNext = if (ChapterGrouping.isValidChapterUrl(article.nextChapterUrl, article.sourceUrl)) {
+            article.nextChapterUrl.trim()
+        } else ""
+
         if (chapter == null) {
             val fallbackCatalog = deriveQidianCatalogUrl(article.sourceUrl)
-            return Triple(article.prevChapterUrl, article.nextChapterUrl, fallbackCatalog)
+            return Triple(sanitizedPrev, sanitizedNext, fallbackCatalog)
         }
         val all = seriesChapterDao.getForSeries(chapter.seriesId)
         val idx = all.indexOfFirst { it.id == chapter.id }
-        val prev = article.prevChapterUrl.ifBlank { if (idx > 0) all[idx - 1].chapterUrl else "" }
-        val next = article.nextChapterUrl.ifBlank { if (idx >= 0 && idx + 1 < all.size) all[idx + 1].chapterUrl else "" }
+        val prev = sanitizedPrev.ifBlank { if (idx > 0) all[idx - 1].chapterUrl else "" }
+        val next = sanitizedNext.ifBlank { if (idx >= 0 && idx + 1 < all.size) all[idx + 1].chapterUrl else "" }
         val series = seriesDao.getById(chapter.seriesId)
         val catalog = series?.catalogUrl?.ifBlank { series.sourceUrl }
             ?.ifBlank { deriveQidianCatalogUrl(article.sourceUrl) }

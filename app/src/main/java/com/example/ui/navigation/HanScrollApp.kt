@@ -310,12 +310,13 @@ fun HanScrollApp(container: AppContainer) {
                                 factory = viewModelFactory {
                                     initializer {
                                         ReaderViewModel(
-                                            articleId = articleId,
+                                            initialArticleId = articleId,
                                             repository = container.repository,
                                             preferences = container.preferences,
                                             ttsManager = container.ttsManager,
                                             sentenceTranslator = container.sentenceTranslator,
-                                            seriesDownloader = container.seriesDownloader
+                                            seriesDownloader = container.seriesDownloader,
+                                            articleFetcher = container.articleFetcher
                                         )
                                     }
                                 }
@@ -327,11 +328,7 @@ fun HanScrollApp(container: AppContainer) {
                                         navigateTab(HanScrollRoutes.LIBRARY)
                                     }
                                 },
-                                onOpenArticle = { nextId ->
-                                    navController.navigate(HanScrollRoutes.reader(nextId)) {
-                                        popUpTo(HanScrollRoutes.LIBRARY)
-                                    }
-                                },
+                                onOpenArticle = { nextId -> vm.switchToArticle(nextId) },
                                 onOpenChapterUrl = openUrlInBrowser
                             )
                         }

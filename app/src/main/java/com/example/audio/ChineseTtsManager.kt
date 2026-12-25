@@ -4,16 +4,9 @@ import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
-import com.example.data.local.TtsBackendMode
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 data class SystemVoiceInfo(
@@ -31,27 +24,17 @@ data class TtsState(
     val activeSentenceIndex: Int = -1,
     val speechRate: Float = 0.95f,
     val pitch: Float = 1.0f,
-    val activeBackendLabel: String = "System TTS",
     val statusMessage: String? = null
 )
 
 class ChineseTtsManager(context: Context) {
 
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    val packManager = NeuralTtsPackManager(appContext)
-    private val neuralEngine = SherpaOnnxTtsEngine()
-
     private var tts: TextToSpeech? = null
     private var sentencesQueue: List<String> = emptyList()
     private var currentQueueIndex: Int = -1
     private var isSequenceMode: Boolean = false
-    private var neuralPlaybackJob: Job? = null
-
-    private var desiredBackendMode: TtsBackendMode = TtsBackendMode.SYSTEM
     private var desiredSystemVoiceName: String = ""
-    private var desiredNeuralPackId: String = "xiao_ya_int8"
     private var speechPitch: Float = 1.0f
 
     private val _state = MutableStateFlow(TtsState())
@@ -59,9 +42,6 @@ class ChineseTtsManager(context: Context) {
 
     private val _availableSystemVoices = MutableStateFlow<List<SystemVoiceInfo>>(emptyList())
     val availableSystemVoices: StateFlow<List<SystemVoiceInfo>> = _availableSystemVoices.asStateFlow()
-
-    val neuralPackStates: StateFlow<Map<String, PackDownloadState>> = packManager.packStates
-    val neuralPacks: List<NeuralVoicePack> = packManager.availablePacks
 
     init {
         tts = TextToSpeech(appContext) { status ->
@@ -71,7 +51,7 @@ class ChineseTtsManager(context: Context) {
                 _state.value = _state.value.copy(
                     isReady = false,
                     isChineseAvailable = false,
-                    statusMessage = "System speech engine unavailable. Download an On-Device Neural voice in Settings."
+                    statusMessage = "Android speech engine unavailable on this device."
                 )
             }
         }
@@ -110,7 +90,7 @@ class ChineseTtsManager(context: Context) {
                     val next = currentQueueIndex + 1
                     if (next < sentencesQueue.size) {
                         currentQueueIndex = next
-                        speakCurrentSentenceSystem()
+                        speakCurrentSentence()
                     } else {
                         isSequenceMode = false
                         _state.value = _state.value.copy(isPlaying = false, activeSentenceIndex = -1)
@@ -127,11 +107,11 @@ class ChineseTtsManager(context: Context) {
 
         discoverAndApplySystemVoices(engine)
 
+        val chineseOk = chosen || _availableSystemVoices.value.isNotEmpty()
         _state.value = _state.value.copy(
             isReady = true,
-            isChineseAvailable = chosen || _availableSystemVoices.value.isNotEmpty(),
-            statusMessage = buildStatusMessage(chosen || _availableSystemVoices.value.isNotEmpty()),
-            activeBackendLabel = resolveActiveBackendLabel()
+            isChineseAvailable = chineseOk,
+            statusMessage = if (chineseOk) null else "Install a Mandarin voice in Android Text-to-Speech settings."
         )
     }
 
@@ -157,8 +137,7 @@ class ChineseTtsManager(context: Context) {
                 compareByDescending<Voice> { !it.isNetworkConnectionRequired }
                     .thenByDescending { it.quality }
                     .thenByDescending { voice ->
-                        val country = voice.locale?.country?.uppercase(Locale.ROOT).orEmpty()
-                        when (country) {
+                        when (voice.locale?.country?.uppercase(Locale.ROOT).orEmpty()) {
                             "CN" -> 3
                             "SG" -> 2
                             "TW" -> 1
@@ -168,7 +147,7 @@ class ChineseTtsManager(context: Context) {
                     .thenBy { it.name }
             )
 
-        val infos = mandarinVoices.mapIndexed { idx, voice ->
+        _availableSystemVoices.value = mandarinVoices.mapIndexed { idx, voice ->
             val region = when (voice.locale?.country?.uppercase(Locale.ROOT)) {
                 "CN" -> "Mainland"
                 "TW" -> "Taiwan"
@@ -177,11 +156,6 @@ class ChineseTtsManager(context: Context) {
                 else -> "Mandarin"
             }
             val tier = if (!voice.isNetworkConnectionRequired) "Offline" else "Network"
-            val quality = when {
-                voice.quality >= Voice.QUALITY_HIGH -> "HD"
-                voice.quality >= Voice.QUALITY_NORMAL -> "Std"
-                else -> "Lite"
-            }
             val shortTag = voice.name
                 .substringAfterLast('-')
                 .substringAfterLast('_')
@@ -191,13 +165,12 @@ class ChineseTtsManager(context: Context) {
 
             SystemVoiceInfo(
                 name = voice.name,
-                displayLabel = "$region $shortTag · $tier $quality",
+                displayLabel = "$region $shortTag · $tier",
                 localeTag = voice.locale?.toLanguageTag().orEmpty(),
                 isOffline = !voice.isNetworkConnectionRequired,
                 qualityScore = voice.quality
             )
         }
-        _availableSystemVoices.value = infos
 
         val preferred = if (desiredSystemVoiceName.isNotBlank()) {
             mandarinVoices.firstOrNull { it.name == desiredSystemVoiceName }
@@ -212,19 +185,11 @@ class ChineseTtsManager(context: Context) {
         }
     }
 
-    fun applySettings(
-        speechRate: Float,
-        pitch: Float,
-        backendMode: TtsBackendMode,
-        systemVoiceName: String,
-        neuralPackId: String
-    ) {
+    fun applySettings(speechRate: Float, pitch: Float, systemVoiceName: String) {
         val clampedRate = speechRate.coerceIn(0.55f, 1.8f)
         val clampedPitch = pitch.coerceIn(0.7f, 1.3f)
         val voiceChanged = desiredSystemVoiceName != systemVoiceName
-        desiredBackendMode = backendMode
         desiredSystemVoiceName = systemVoiceName
-        desiredNeuralPackId = neuralPackId
         speechPitch = clampedPitch
 
         tts?.let { engine ->
@@ -237,9 +202,7 @@ class ChineseTtsManager(context: Context) {
 
         _state.value = _state.value.copy(
             speechRate = clampedRate,
-            pitch = clampedPitch,
-            activeBackendLabel = resolveActiveBackendLabel(),
-            statusMessage = buildStatusMessage(_state.value.isChineseAvailable)
+            pitch = clampedPitch
         )
     }
 
@@ -256,75 +219,9 @@ class ChineseTtsManager(context: Context) {
         _state.value = _state.value.copy(pitch = clamped)
     }
 
-    fun downloadNeuralPack(packId: String, onInstalled: (() -> Unit)? = null) {
-        packManager.startDownload(packId) {
-            _state.value = _state.value.copy(
-                activeBackendLabel = resolveActiveBackendLabel(),
-                statusMessage = buildStatusMessage(_state.value.isChineseAvailable)
-            )
-            onInstalled?.invoke()
-        }
-    }
-
-    fun cancelNeuralPackDownload(packId: String) {
-        packManager.cancelDownload(packId)
-    }
-
-    fun deleteNeuralPack(packId: String) {
-        neuralEngine.unloadIfMatches(packId)
-        packManager.deletePack(packId)
-        _state.value = _state.value.copy(
-            activeBackendLabel = resolveActiveBackendLabel(),
-            statusMessage = buildStatusMessage(_state.value.isChineseAvailable)
-        )
-    }
-
-    private fun resolveActiveNeuralPack(): NeuralVoicePack? {
-        if (desiredBackendMode != TtsBackendMode.NEURAL_ONNX) return null
-        return packManager.getInstalledPackOrNull(desiredNeuralPackId)
-    }
-
-    private fun resolveActiveBackendLabel(): String {
-        val neural = resolveActiveNeuralPack()
-        return if (neural != null) {
-            "Neural · ${neural.displayName}"
-        } else {
-            val selectedSys = _availableSystemVoices.value.firstOrNull { it.name == desiredSystemVoiceName }
-                ?: _availableSystemVoices.value.firstOrNull()
-            if (selectedSys != null) "System · ${selectedSys.displayLabel}" else "System TTS"
-        }
-    }
-
-    private fun buildStatusMessage(systemChineseAvailable: Boolean): String? {
-        if (desiredBackendMode == TtsBackendMode.NEURAL_ONNX) {
-            val pack = packManager.getInstalledPackOrNull(desiredNeuralPackId)
-            return if (pack != null) {
-                null
-            } else {
-                "Neural voice pack not downloaded yet — using System TTS fallback."
-            }
-        }
-        return if (systemChineseAvailable) {
-            null
-        } else {
-            "Install a Mandarin voice in Settings or download an On-Device Neural voice."
-        }
-    }
-
     fun speakWord(text: String) {
         if (text.isBlank()) return
-        stopInternal(resetIndex = false)
-
-        val neuralPack = resolveActiveNeuralPack()
-        if (neuralPack != null) {
-            val rate = _state.value.speechRate
-            val packDir = packManager.packDirectory(neuralPack.id)
-            neuralPlaybackJob = scope.launch {
-                neuralEngine.speakBlocking(neuralPack, packDir, text, rate)
-            }
-            return
-        }
-
+        isSequenceMode = false
         val engine = tts ?: return
         if (!_state.value.isReady) return
         engine.setSpeechRate(_state.value.speechRate)
@@ -334,53 +231,24 @@ class ChineseTtsManager(context: Context) {
 
     fun startReadingSentences(sentences: List<String>, startIndex: Int = 0) {
         if (sentences.isEmpty()) return
-        stopInternal(resetIndex = false)
-
+        val engine = tts ?: return
+        if (!_state.value.isReady) return
         sentencesQueue = sentences
         currentQueueIndex = startIndex.coerceIn(0, sentences.lastIndex)
         isSequenceMode = true
-
-        val neuralPack = resolveActiveNeuralPack()
-        if (neuralPack != null) {
-            val packDir = packManager.packDirectory(neuralPack.id)
-            neuralPlaybackJob = scope.launch {
-                var idx = currentQueueIndex
-                while (isActive && isSequenceMode && idx in sentencesQueue.indices) {
-                    currentQueueIndex = idx
-                    _state.value = _state.value.copy(
-                        isPlaying = true,
-                        activeSentenceIndex = idx,
-                        activeBackendLabel = "Neural · ${neuralPack.displayName}"
-                    )
-                    val completed = neuralEngine.speakBlocking(
-                        pack = neuralPack,
-                        packDir = packDir,
-                        text = sentencesQueue[idx],
-                        speed = _state.value.speechRate
-                    )
-                    if (!completed || !isSequenceMode) break
-                    idx++
-                }
-                if (isSequenceMode) {
-                    isSequenceMode = false
-                    _state.value = _state.value.copy(isPlaying = false, activeSentenceIndex = -1)
-                }
-            }
-            return
-        }
-
-        val engine = tts ?: return
-        if (!_state.value.isReady) return
-        speakCurrentSentenceSystem()
+        speakCurrentSentence()
     }
 
     fun pause() {
-        stopInternal(resetIndex = false)
+        isSequenceMode = false
+        tts?.stop()
         _state.value = _state.value.copy(isPlaying = false)
     }
 
     fun stop() {
-        stopInternal(resetIndex = true)
+        isSequenceMode = false
+        tts?.stop()
+        _state.value = _state.value.copy(isPlaying = false, activeSentenceIndex = -1)
     }
 
     fun stepSentence(delta: Int, sentences: List<String>) {
@@ -390,36 +258,18 @@ class ChineseTtsManager(context: Context) {
         startReadingSentences(sentences, target)
     }
 
-    private fun stopInternal(resetIndex: Boolean) {
-        isSequenceMode = false
-        neuralPlaybackJob?.cancel()
-        neuralPlaybackJob = null
-        neuralEngine.stopCurrentPlayback()
-        tts?.stop()
-        _state.value = _state.value.copy(
-            isPlaying = false,
-            activeSentenceIndex = if (resetIndex) -1 else _state.value.activeSentenceIndex
-        )
-    }
-
-    private fun speakCurrentSentenceSystem() {
+    private fun speakCurrentSentence() {
         val engine = tts ?: return
         val idx = currentQueueIndex
         if (idx !in sentencesQueue.indices) return
-        val sentence = sentencesQueue[idx]
         engine.setSpeechRate(_state.value.speechRate)
         engine.setPitch(speechPitch)
-        _state.value = _state.value.copy(
-            isPlaying = true,
-            activeSentenceIndex = idx,
-            activeBackendLabel = resolveActiveBackendLabel()
-        )
-        engine.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, "sent_$idx")
+        _state.value = _state.value.copy(isPlaying = true, activeSentenceIndex = idx)
+        engine.speak(sentencesQueue[idx], TextToSpeech.QUEUE_FLUSH, null, "sent_$idx")
     }
 
     fun shutdown() {
-        stopInternal(resetIndex = true)
-        neuralEngine.release()
+        stop()
         tts?.shutdown()
         tts = null
     }

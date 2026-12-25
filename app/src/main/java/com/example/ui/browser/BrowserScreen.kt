@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -857,6 +858,43 @@ private fun QidianWebViewContainer(
                             onPageTitle(title)
                         }
                     }
+
+                    override fun onJsConfirm(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?
+                    ): Boolean {
+                        val msg = message.orEmpty()
+                        if (msg.contains("App", ignoreCase = true) ||
+                            msg.contains("客户端") ||
+                            msg.contains("起点读书") ||
+                            msg.contains("打开应用") ||
+                            msg.contains("下载")
+                        ) {
+                            result?.cancel()
+                            return true
+                        }
+                        return super.onJsConfirm(view, url, message, result)
+                    }
+
+                    override fun onJsAlert(
+                        view: WebView?,
+                        url: String?,
+                        message: String?,
+                        result: JsResult?
+                    ): Boolean {
+                        val msg = message.orEmpty()
+                        if (msg.contains("App", ignoreCase = true) ||
+                            msg.contains("客户端") ||
+                            msg.contains("起点读书") ||
+                            msg.contains("打开应用")
+                        ) {
+                            result?.confirm()
+                            return true
+                        }
+                        return super.onJsAlert(view, url, message, result)
+                    }
                 }
 
                 webViewClient = object : WebViewClient() {
@@ -867,13 +905,25 @@ private fun QidianWebViewContainer(
                         val uri = request?.url ?: return false
                         val scheme = uri.scheme?.lowercase() ?: return false
                         // Stay inside WebView for http/https; swallow qidian://, intent://, etc.
-                        return scheme != "http" && scheme != "https"
+                        if (scheme != "http" && scheme != "https") return true
+                        val host = uri.host?.lowercase().orEmpty()
+                        val full = uri.toString().lowercase()
+                        // Block app-download store redirects triggered by Qidian banners
+                        if (host.contains("a.app.qq.com") ||
+                            host.contains("download.qidian.com") ||
+                            host.contains("itunes.apple.com") ||
+                            full.endsWith(".apk")
+                        ) {
+                            return true
+                        }
+                        return false
                     }
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         if (!url.isNullOrBlank()) {
                             onPageStarted(url)
                         }
+                        view?.evaluateJavascript(WebExtractorScript.QIDIAN_CLEANUP_JS, null)
                     }
 
                     override fun onPageCommitVisible(view: WebView?, url: String?) {

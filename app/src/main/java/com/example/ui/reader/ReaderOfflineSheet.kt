@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ArticleEntity
+import com.example.data.local.GroupedChapterItem
 import com.example.data.local.SeriesChapterEntity
 import com.example.data.remote.SeriesDownloadProgress
 
@@ -56,7 +57,7 @@ fun ReaderOfflineSheet(
     catalogUrl: String,
     downloadProgress: SeriesDownloadProgress?,
     seriesChapters: List<SeriesChapterEntity>,
-    offlineBookArticles: List<ArticleEntity>,
+    offlineBookChapters: List<GroupedChapterItem>,
     onDownloadAhead: (Int) -> Unit,
     onCancelDownload: () -> Unit,
     onClearNotice: () -> Unit,
@@ -322,20 +323,21 @@ fun ReaderOfflineSheet(
                         }
                     }
                 }
-            } else if (offlineBookArticles.size > 1) {
+            } else if (offlineBookChapters.size > 1) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text(
-                    text = "Downloaded Chapters (${offlineBookArticles.size} offline)",
+                    text = "Downloaded Chapters (${offlineBookChapters.size} offline)",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 240.dp),
+                        .heightIn(max = 260.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(offlineBookArticles, key = { it.id }) { art ->
+                    items(offlineBookChapters, key = { it.article.id }) { item ->
+                        val art = item.article
                         val isCurrent = art.id == currentArticle.id
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -360,6 +362,28 @@ fun ReaderOfflineSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isCurrent) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    }
+                                ) {
+                                    Text(
+                                        text = item.displayNumberLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isCurrent) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
                                 Text(
                                     text = art.title,
                                     style = MaterialTheme.typography.bodyMedium,

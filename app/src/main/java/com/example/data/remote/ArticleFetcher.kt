@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.data.local.ChapterGrouping
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -12,6 +13,7 @@ data class FetchedArticle(
     val title: String,
     val body: String,
     val sourceUrl: String,
+    val bookTitle: String = "",
     val nextChapterUrl: String = "",
     val prevChapterUrl: String = "",
     val isVipLocked: Boolean = false
@@ -132,14 +134,36 @@ class ArticleFetcher {
     private fun extractReadableArticle(html: String, url: String): FetchedArticle {
         val titleMatch = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             .find(html)
-        val rawTitle = titleMatch?.groupValues?.get(1)
+        val fullDocTitle = titleMatch?.groupValues?.get(1)
             ?.let(::stripHtmlTags)
             ?.let(::decodeEntities)
-            ?.substringBefore(" - ")
-            ?.substringBefore(" | ")
-            ?.substringBefore("_")
             ?.trim()
-            ?.ifBlank { null } ?: "Imported Web Article"
+            .orEmpty()
+        val rawTitle = fullDocTitle
+            .substringBefore(" - ")
+            .substringBefore(" | ")
+            .substringBefore("_")
+            .trim()
+            .ifBlank { "Imported Web Article" }
+
+        var bookTitle = Regex("""["'](?:bookName|bookTitle|novelName)["']\s*:\s*["']([^"']{1,60})["']""")
+            .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
+        if (bookTitle.isBlank()) {
+            val guillemet = Regex("""《([^《》]{1,40})》""").find(fullDocTitle)?.groupValues?.get(1)?.trim()
+            if (!guillemet.isNullOrBlank()) {
+                bookTitle = guillemet
+            } else {
+                val parts = fullDocTitle.split(Regex("[_|\\-]"))
+                    .map { it.trim() }
+                    .filter { p ->
+                        p.length >= 2 && !Regex("(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录)").containsMatchIn(p)
+                    }
+                if (parts.size >= 2) {
+                    val alt = if (parts[0] == rawTitle) parts[1] else parts[0]
+                    if (alt != rawTitle && alt.length <= 45) bookTitle = alt
+                }
+            }
+        }
 
         // Extract next / previous chapter links BEFORE stripping <nav>/<footer>
         var nextUrl = ""
@@ -248,12 +272,16 @@ class ArticleFetcher {
         val isVipLocked = isQidian && body.length < 350 &&
             (html.contains("订阅本章") || html.contains("VIP章节") || html.contains("开通会员"))
 
+        val validatedNext = if (ChapterGrouping.isValidChapterUrl(nextUrl, url)) nextUrl else ""
+        val validatedPrev = if (ChapterGrouping.isValidChapterUrl(prevUrl, url)) prevUrl else ""
+
         return FetchedArticle(
             title = rawTitle.take(80),
             body = body.take(60_000),
             sourceUrl = url,
-            nextChapterUrl = nextUrl,
-            prevChapterUrl = prevUrl,
+            bookTitle = bookTitle.take(60),
+            nextChapterUrl = validatedNext,
+            prevChapterUrl = validatedPrev,
             isVipLocked = isVipLocked
         )
     }

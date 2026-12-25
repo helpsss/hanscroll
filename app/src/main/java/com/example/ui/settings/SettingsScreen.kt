@@ -23,10 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
@@ -35,7 +31,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -51,15 +46,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.audio.NeuralVoicePack
-import com.example.audio.PackDownloadState
 import com.example.data.local.AppDarkMode
 import com.example.data.local.PinyinMode
-import com.example.data.local.TtsBackendMode
 import com.example.ui.components.PinyinColorPickerSection
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -97,7 +88,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "册汀 · Cètīng — Local reading desk, offline dictionary & on-device voice",
+                            text = "册汀 · Cètīng — Local reading desk & offline dictionary",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -255,68 +246,9 @@ fun SettingsScreen(
                     }
                 }
 
-                // On-Device Mandarin Voice Studio (System TTS + Sherpa-ONNX Neural Packs)
+                // Built-in Android Mandarin Speech (Zero extra APK size)
                 item(key = "tts_card") {
-                    SettingsCard(title = "Mandarin Voice Studio (On-Device)") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            TtsBackendMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = uiState.settings.ttsBackendMode == mode,
-                                    onClick = { viewModel.setTtsBackendMode(mode) },
-                                    label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("tts_backend_${mode.name.lowercase()}")
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "ACTIVE VOICE",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = uiState.ttsState.activeBackendLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = viewModel::testMandarinVoice,
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("test_tts_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Preview")
-                                }
-                            }
-                        }
-
+                    SettingsCard(title = "Mandarin Speech (Android TTS)") {
                         if (uiState.ttsState.statusMessage != null) {
                             Text(
                                 text = uiState.ttsState.statusMessage ?: "",
@@ -325,7 +257,6 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Speech speed slider
                         Column {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -346,37 +277,35 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Voice pitch slider (for System TTS)
-                        if (uiState.settings.ttsBackendMode == TtsBackendMode.SYSTEM) {
-                            Column {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Voice pitch", style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        text = "${String.format(Locale.US, "%.2f", uiState.settings.ttsPitch).trimEnd('0').trimEnd('.')}×",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Slider(
-                                    value = uiState.settings.ttsPitch,
-                                    onValueChange = viewModel::setTtsPitch,
-                                    valueRange = 0.7f..1.3f,
-                                    modifier = Modifier.testTag("tts_pitch_slider")
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Voice pitch", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "${String.format(Locale.US, "%.2f", uiState.settings.ttsPitch).trimEnd('0').trimEnd('.')}×",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
+                            Slider(
+                                value = uiState.settings.ttsPitch,
+                                onValueChange = viewModel::setTtsPitch,
+                                valueRange = 0.7f..1.3f,
+                                modifier = Modifier.testTag("tts_pitch_slider")
+                            )
+                        }
 
+                        if (uiState.systemVoices.isNotEmpty()) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Installed Android Mandarin Voices (${uiState.systemVoices.size})",
+                                    text = "Device Mandarin Voices (${uiState.systemVoices.size})",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
@@ -392,7 +321,6 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-
                             LazyRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -415,7 +343,24 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                        }
 
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = viewModel::testMandarinVoice,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("test_tts_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Preview", maxLines = 1)
+                            }
                             OutlinedButton(
                                 onClick = {
                                     val installIntent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
@@ -431,44 +376,13 @@ fun SettingsScreen(
                                 },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
+                                    .weight(1f)
                                     .height(48.dp)
                                     .testTag("manage_android_tts_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Manage Android Speech Voices")
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        // Lightweight On-Device Neural Voice Packs (Sherpa-ONNX INT8)
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Lightweight On-Device Neural Voices (13.4 MB each)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Runs 100% locally via Sherpa-ONNX Piper VITS — natural Mandarin phrasing with zero cloud calls.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            uiState.neuralPacks.forEach { pack ->
-                                val packState = uiState.neuralPackStates[pack.id] ?: PackDownloadState.NotInstalled
-                                val isActive = uiState.settings.ttsBackendMode == TtsBackendMode.NEURAL_ONNX &&
-                                    uiState.settings.ttsNeuralPackId == pack.id &&
-                                    packState is PackDownloadState.Installed
-                                NeuralPackRow(
-                                    pack = pack,
-                                    state = packState,
-                                    isActive = isActive,
-                                    onDownload = { viewModel.downloadNeuralPack(pack.id) },
-                                    onCancel = { viewModel.cancelNeuralPackDownload(pack.id) },
-                                    onSelect = { viewModel.selectNeuralPack(pack.id) },
-                                    onDelete = { viewModel.deleteNeuralPack(pack.id) }
-                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("System TTS", maxLines = 1)
                             }
                         }
                     }
@@ -513,155 +427,12 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Segmentation and character name recognition powered by HanLP Portable 1.8.5 (Apache License 2.0). Optional on-device neural voices powered by Sherpa-ONNX & Piper VITS (Apache 2.0 / MIT).",
+                            text = "Segmentation and character name recognition powered by HanLP Portable 1.8.5 (Apache License 2.0).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NeuralPackRow(
-    pack: NeuralVoicePack,
-    state: PackDownloadState,
-    isActive: Boolean,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onSelect: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isActive) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
-        border = BorderStroke(
-            width = if (isActive) 1.5.dp else 1.dp,
-            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = pack.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (isActive) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = "Active neural voice",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = "${pack.voiceProfile} · ${pack.sizeLabel}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                when (state) {
-                    is PackDownloadState.NotInstalled, is PackDownloadState.Error -> {
-                        OutlinedButton(
-                            onClick = onDownload,
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("download_pack_${pack.id}")
-                        ) {
-                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Download")
-                        }
-                    }
-                    is PackDownloadState.Downloading -> {
-                        IconButton(
-                            onClick = onCancel,
-                            modifier = Modifier.testTag("cancel_pack_${pack.id}")
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Cancel download")
-                        }
-                    }
-                    is PackDownloadState.Extracting -> {
-                        Text(
-                            text = "Unpacking…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    is PackDownloadState.Installed -> {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (!isActive) {
-                                OutlinedButton(
-                                    onClick = onSelect,
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("select_pack_${pack.id}")
-                                ) {
-                                    Text("Use")
-                                }
-                            }
-                            IconButton(
-                                onClick = onDelete,
-                                modifier = Modifier.testTag("delete_pack_${pack.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = "Delete ${pack.displayName} pack",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (state is PackDownloadState.Downloading) {
-                LinearProgressIndicator(
-                    progress = { state.progress },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text(
-                    text = String.format(Locale.US, "Downloading %.1f / %.1f MB…", state.downloadedMb, state.totalMb),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else if (state is PackDownloadState.Error) {
-                Text(
-                    text = state.message,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
             }
         }
     }

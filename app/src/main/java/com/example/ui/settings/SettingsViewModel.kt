@@ -3,8 +3,6 @@ package com.example.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.ChineseTtsManager
-import com.example.audio.NeuralVoicePack
-import com.example.audio.PackDownloadState
 import com.example.audio.SystemVoiceInfo
 import com.example.audio.TtsState
 import com.example.data.local.AppDarkMode
@@ -13,7 +11,6 @@ import com.example.data.local.PinyinMode
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReaderSettings
 import com.example.data.local.SavedWordEntity
-import com.example.data.local.TtsBackendMode
 import com.example.data.local.WordStatus
 import com.example.data.repository.HanScrollRepository
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,8 +23,6 @@ data class SettingsUiState(
     val settings: ReaderSettings = ReaderSettings(),
     val ttsState: TtsState = TtsState(),
     val systemVoices: List<SystemVoiceInfo> = emptyList(),
-    val neuralPacks: List<NeuralVoicePack> = emptyList(),
-    val neuralPackStates: Map<String, PackDownloadState> = emptyMap(),
     val totalArticles: Int = 0,
     val totalSavedWords: Int = 0,
     val masteredWords: Int = 0,
@@ -45,10 +40,9 @@ class SettingsViewModel(
 
     private val voiceBundleFlow = combine(
         ttsManager.state,
-        ttsManager.availableSystemVoices,
-        ttsManager.neuralPackStates
-    ) { ttsState, sysVoices, packStates ->
-        Triple(ttsState, sysVoices, packStates)
+        ttsManager.availableSystemVoices
+    ) { ttsState, sysVoices ->
+        ttsState to sysVoices
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -57,15 +51,13 @@ class SettingsViewModel(
         repository.articles,
         repository.savedWords,
         repository.recentStats
-    ) { settings, (ttsState, sysVoices, packStates), articles, words, stats ->
+    ) { settings, (ttsState, sysVoices), articles, words, stats ->
         val today = repository.todayKey()
         val todayStats = stats.firstOrNull { it.dayKey == today }
         SettingsUiState(
             settings = settings,
             ttsState = ttsState,
             systemVoices = sysVoices,
-            neuralPacks = ttsManager.neuralPacks,
-            neuralPackStates = packStates,
             totalArticles = articles.size,
             totalSavedWords = words.size,
             masteredWords = words.count { it.status == WordStatus.MASTERED },
@@ -77,7 +69,7 @@ class SettingsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = SettingsUiState(neuralPacks = ttsManager.neuralPacks)
+        initialValue = SettingsUiState()
     )
 
     fun setAppDarkMode(mode: AppDarkMode) {
@@ -106,46 +98,14 @@ class SettingsViewModel(
         viewModelScope.launch { preferences.updateTtsPitch(pitch) }
     }
 
-    fun setTtsBackendMode(mode: TtsBackendMode) {
-        val s = uiState.value.settings
-        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, mode, s.ttsSystemVoiceName, s.ttsNeuralPackId)
-        viewModelScope.launch { preferences.updateTtsBackendMode(mode) }
-    }
-
     fun setTtsSystemVoice(voiceName: String) {
         val s = uiState.value.settings
-        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, TtsBackendMode.SYSTEM, voiceName, s.ttsNeuralPackId)
-        viewModelScope.launch {
-            preferences.updateTtsSystemVoiceName(voiceName)
-            preferences.updateTtsBackendMode(TtsBackendMode.SYSTEM)
-        }
+        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, voiceName)
+        viewModelScope.launch { preferences.updateTtsSystemVoiceName(voiceName) }
     }
 
     fun refreshSystemVoices() {
         ttsManager.refreshSystemVoices()
-    }
-
-    fun selectNeuralPack(packId: String) {
-        val s = uiState.value.settings
-        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, TtsBackendMode.NEURAL_ONNX, s.ttsSystemVoiceName, packId)
-        viewModelScope.launch {
-            preferences.updateTtsNeuralPackId(packId)
-            preferences.updateTtsBackendMode(TtsBackendMode.NEURAL_ONNX)
-        }
-    }
-
-    fun downloadNeuralPack(packId: String) {
-        ttsManager.downloadNeuralPack(packId) {
-            selectNeuralPack(packId)
-        }
-    }
-
-    fun cancelNeuralPackDownload(packId: String) {
-        ttsManager.cancelNeuralPackDownload(packId)
-    }
-
-    fun deleteNeuralPack(packId: String) {
-        ttsManager.deleteNeuralPack(packId)
     }
 
     fun setDailyGoal(goal: Int) {
@@ -178,7 +138,7 @@ class SettingsViewModel(
 
     fun testMandarinVoice() {
         val s = uiState.value.settings
-        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsBackendMode, s.ttsSystemVoiceName, s.ttsNeuralPackId)
+        ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsSystemVoiceName)
         ttsManager.speakWord("欢迎使用册汀阅读，春风拂面，读书正当时。")
     }
 
