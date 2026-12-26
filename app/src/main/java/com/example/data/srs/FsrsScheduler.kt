@@ -454,3 +454,94 @@ object FsrsScheduler {
         }
     }
 }
+
+/**
+ * Result of building an Anki-faithful Recognition study queue.
+ */
+data class AnkiQueueResult(
+    val queue: List<SavedWordEntity>,
+    val newCount: Int,
+    val learnCount: Int,
+    val reviewCount: Int,
+    val nextWaitMinutes: Int?
+)
+
+/**
+ * Implements Anki v3 intraday queue rotation with a 20-minute Learn-Ahead limit:
+ * - Pressing Again (1m) or Good on Step 1 (10m) keeps the card in active rotation
+ *   rather than stranding the learner on a wait screen.
+ * - If other due/new/learning cards exist, a just-reviewed card is rotated a few slots back
+ *   so it isn't shown back-to-back; if it is the last card left, it returns immediately until graduated.
+ */
+object AnkiQueueBuilder {
+
+    const val LEARN_AHEAD_MS: Long = 20L * 60_000L
+
+    fun isNew(word: SavedWordEntity): Boolean =
+        word.cardState == CardState.NEW && word.repetitions == 0
+
+    fun isLearning(word: SavedWordEntity): Boolean =
+        word.cardState == CardState.LEARNING || word.cardState == CardState.RELEARNING
+
+    fun isReview(word: SavedWordEntity): Boolean =
+        word.cardState == CardState.REVIEW || (word.cardState == CardState.NEW && word.repetitions > 0)
+
+    fun build(
+        scopedWords: List<SavedWordEntity>,
+        now: Long,
+        newRemaining: Int,
+        reviewRemaining: Int,
+        lastReviewedHanzi: String? = null
+    ): AnkiQueueResult {
+        val learnAheadCutoff = now + LEARN_AHEAD_MS
+
+        val dueLearnNow = scopedWords
+            .filter { isLearning(it) && it.nextReviewAt <= now }
+            .sortedBy { it.nextReviewAt }
+
+        val learnAhead = scopedWords
+            .filter { isLearning(it) && it.nextReviewAt > now && it.nextReviewAt <= learnAheadCutoff }
+            .sortedBy { it.nextReviewAt }
+
+        val dueReviews = scopedWords
+            .filter { isReview(it) && it.nextReviewAt <= now }
+            .sortedBy { it.nextReviewAt }
+            .take(reviewRemaining.coerceAtLeast(0))
+
+        val newCards = scopedWords
+            .filter { isNew(it) }
+            .sortedBy { it.nextReviewAt }
+            .take(newRemaining.coerceAtLeast(0))
+
+        val combined = ArrayList<SavedWordEntity>(
+            dueLearnNow.size + dueReviews.size + newCards.size + learnAhead.size
+        )
+        combined.addAll(dueLearnNow)
+        combined.addAll(dueReviews)
+        combined.addAll(newCards)
+        combined.addAll(learnAhead)
+
+        // Avoid repeating the exact same card back-to-back when other cards are in rotation
+        if (lastReviewedHanzi != null && combined.size >= 2 && combined[0].hanzi == lastReviewedHanzi) {
+            val justReviewed = combined.removeAt(0)
+            val insertAt = minOf(3, combined.size)
+            combined.add(insertAt, justReviewed)
+        }
+
+        val farLearningMs = if (combined.isEmpty()) {
+            scopedWords
+                .filter { isLearning(it) && it.nextReviewAt > learnAheadCutoff }
+                .minOfOrNull { it.nextReviewAt }
+        } else null
+
+        val waitMinutes = farLearningMs?.let { (((it - now) / 60_000L).toInt()).coerceAtLeast(1) }
+
+        return AnkiQueueResult(
+            queue = combined,
+            newCount = newCards.size,
+            learnCount = dueLearnNow.size + learnAhead.size,
+            reviewCount = dueReviews.size,
+            nextWaitMinutes = waitMinutes
+        )
+    }
+}

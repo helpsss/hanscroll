@@ -866,7 +866,9 @@ fun ReaderScreen(
                     useToneColors = uiState.settings.toneColorPinyin,
                     onSpeak = { viewModel.speakWord(selectedWord.hanzi) },
                     onToggleSave = { viewModel.toggleSaveSelectedWord() },
-                    onEditDetails = { showFullEditSheet = true }
+                    onEditDetails = { showFullEditSheet = true },
+                    onInspectCharacter = viewModel::inspectCharacter,
+                    onReturnToParent = viewModel::returnToParentWord
                 )
             }
 

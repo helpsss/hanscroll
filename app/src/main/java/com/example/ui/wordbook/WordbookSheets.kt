@@ -64,8 +64,7 @@ fun DeckOptionsDialog(
         maxReviews: Int,
         retention: Float,
         autoPlayAudio: Boolean,
-        showExampleOnFront: Boolean,
-        studyMode: FlashcardStudyMode
+        showExampleOnFront: Boolean
     ) -> Unit
 ) {
     val initialNew = currentDeck?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
@@ -77,7 +76,6 @@ fun DeckOptionsDialog(
     var retention by remember(activeDeckId, initialRetention) { mutableFloatStateOf(initialRetention) }
     var autoAudio by remember(settings.flashcardAutoPlayAudio) { mutableStateOf(settings.flashcardAutoPlayAudio) }
     var exampleFront by remember(settings.flashcardShowExampleOnFront) { mutableStateOf(settings.flashcardShowExampleOnFront) }
-    var studyMode by remember(settings.flashcardStudyMode) { mutableStateOf(settings.flashcardStudyMode) }
 
     val parsedNew = newPerDayText.toIntOrNull()
     val parsedMax = maxReviewsText.toIntOrNull()
@@ -88,9 +86,9 @@ fun DeckOptionsDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("FSRS & Study Options")
+                Text("Deck Options")
                 Text(
-                    text = if (activeDeckId == DeckIds.ALL) "Global defaults (applies to all decks)" else activeDeckName,
+                    text = if (activeDeckId == DeckIds.ALL) "All decks" else activeDeckName,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -99,27 +97,10 @@ fun DeckOptionsDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 440.dp)
+                    .heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Study Mode", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FlashcardStudyMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = studyMode == mode,
-                            onClick = { studyMode = mode },
-                            label = { Text(mode.shortLabel) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                 Column {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("FSRS Target Retention", style = MaterialTheme.typography.bodyMedium)
@@ -133,11 +114,6 @@ fun DeckOptionsDialog(
                         value = retention,
                         onValueChange = { retention = it },
                         valueRange = 0.75f..0.97f
-                    )
-                    Text(
-                        "Higher retention schedules reviews sooner for stronger memory.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -191,14 +167,7 @@ fun DeckOptionsDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Show cloze example on front", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "Masks the target word inside its example sentence",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text("Cloze example on front", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = exampleFront, onCheckedChange = { exampleFront = it })
                 }
             }
@@ -214,8 +183,7 @@ fun DeckOptionsDialog(
                         finalMax,
                         retention,
                         autoAudio,
-                        exampleFront,
-                        studyMode
+                        exampleFront
                     )
                 },
                 modifier = Modifier.testTag("fsrs_options_save_button")

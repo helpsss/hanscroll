@@ -45,6 +45,7 @@ class AppContainer(context: Context) {
     init {
         ChineseDictionary.initAsync(appContext)
         appScope.launch {
+            ttsManager.ensureInitialized()
             preferences.settings.collect { s ->
                 ttsManager.applySettings(
                     speechRate = s.ttsSpeechRate,

@@ -52,8 +52,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
+            val initialPinyinColors = appContainer.preferences.getCachedPinyinColors()
             val settings by appContainer.preferences.settings.collectAsStateWithLifecycle(
-                initialValue = ReaderSettings(appDarkMode = initialMode)
+                initialValue = ReaderSettings(
+                    appDarkMode = initialMode,
+                    pinyinColors = initialPinyinColors
+                )
             )
             val darkTheme = when (settings.appDarkMode) {
                 AppDarkMode.LIGHT -> false

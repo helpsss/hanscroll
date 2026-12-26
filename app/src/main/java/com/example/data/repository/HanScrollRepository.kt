@@ -617,6 +617,11 @@ class HanScrollRepository(
                         )
                     }
                 }
+            } else if (next.pinyin.isNotBlank() && !next.pinyin.contains(' ') && next.hanzi.length > 1) {
+                val spaced = PinyinUtils.splitSyllables(next.pinyin).joinToString(" ")
+                if (spaced != next.pinyin && spaced.contains(' ')) {
+                    next = next.copy(pinyin = spaced)
+                }
             }
             val needsExampleFix = ExampleSentenceProvider.isLegacyPlaceholder(
                 next.contextSentence,

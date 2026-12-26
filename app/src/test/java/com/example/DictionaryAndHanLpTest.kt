@@ -266,4 +266,127 @@ class DictionaryAndHanLpTest {
             com.example.ui.library.LibrarySection.entries
         )
     }
+
+    @Test
+    fun pinyinSyllableSplittingAndUniversalToneColorsWorkCorrectly() {
+        val dictAsset = File("src/main/assets/cc_cedict.dat")
+        dictAsset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
+
+        // 天花板 must be space-separated so each syllable gets its own tone color (1, 1, 3)
+        val ceiling = ChineseDictionary.lookup("天花板")
+        assertNotNull(ceiling)
+        assertEquals("tiān huā bǎn", ceiling!!.pinyin)
+        val ceilingSyllables = com.example.data.dictionary.PinyinUtils.splitSyllables(ceiling.pinyin)
+        assertEquals(listOf("tiān", "huā", "bǎn"), ceilingSyllables)
+        assertEquals(
+            listOf(1, 1, 3),
+            ceilingSyllables.map { com.example.data.dictionary.PinyinUtils.toneOfSyllable(it) }
+        )
+
+        // Runtime fallback splitter handles unspaced and apostrophe pinyin
+        assertEquals(
+            listOf("tiān", "huā", "bǎn"),
+            com.example.data.dictionary.PinyinUtils.splitSyllables("tiānhuābǎn")
+        )
+        assertEquals(
+            listOf("píng", "ān"),
+            com.example.data.dictionary.PinyinUtils.splitSyllables("píng’ān")
+        )
+        assertEquals(
+            listOf("nǚ", "ér"),
+            com.example.data.dictionary.PinyinUtils.splitSyllables("nǚ'ér")
+        )
+
+        // Universal tone colors are identical across Light and Dark modes
+        for (tone in 1..5) {
+            assertEquals(
+                "Tone $tone must be identical in light and dark modes",
+                com.example.ui.components.defaultToneColorFor(tone, isDark = false),
+                com.example.ui.components.defaultToneColorFor(tone, isDark = true)
+            )
+        }
+    }
+
+    @Test
+    fun ankiLearnAheadKeepsIntradayLearningCardsInRotation() {
+        val now = 1_700_000_000_000L
+        val cardA = com.example.data.local.SavedWordEntity(
+            hanzi = "天花板",
+            pinyin = "tiān huā bǎn",
+            pinyinPlain = "tianhuaban",
+            definition = "ceiling",
+            cardState = com.example.data.local.CardState.LEARNING,
+            nextReviewAt = now + 10 * 60_000L // +10m (within 20m learn-ahead)
+        )
+        val cardB = com.example.data.local.SavedWordEntity(
+            hanzi = "茶馆",
+            pinyin = "chá guǎn",
+            pinyinPlain = "chaguan",
+            definition = "teahouse",
+            cardState = com.example.data.local.CardState.NEW,
+            nextReviewAt = now
+        )
+        val cardC = com.example.data.local.SavedWordEntity(
+            hanzi = "图书馆",
+            pinyin = "tú shū guǎn",
+            pinyinPlain = "tushuguan",
+            definition = "library",
+            cardState = com.example.data.local.CardState.NEW,
+            nextReviewAt = now
+        )
+
+        // 1. When cardA was just rated (+10m) and other cards exist, anti-repeat moves it behind other cards (not front)
+        val multi = com.example.data.srs.AnkiQueueBuilder.build(
+            scopedWords = listOf(cardA, cardB, cardC),
+            now = now,
+            newRemaining = 20,
+            reviewRemaining = 100,
+            lastReviewedHanzi = "天花板"
+        )
+        assertEquals(3, multi.queue.size)
+        assertTrue("Just-rated cardA should not be shown immediately back-to-back", multi.queue.first().hanzi != "天花板")
+        assertTrue("cardA must remain in rotation via learn-ahead", multi.queue.any { it.hanzi == "天花板" })
+
+        // 2. When cardA (+10m) is the ONLY remaining card, learn-ahead returns it immediately with no wait screen
+        val solo = com.example.data.srs.AnkiQueueBuilder.build(
+            scopedWords = listOf(cardA),
+            now = now,
+            newRemaining = 0,
+            reviewRemaining = 0,
+            lastReviewedHanzi = "天花板"
+        )
+        assertEquals(1, solo.queue.size)
+        assertEquals("天花板", solo.queue.first().hanzi)
+        assertEquals(null, solo.nextWaitMinutes)
+
+        // 3. A learning card 30 minutes away (>20m learn-ahead) is NOT pulled ahead and reports wait minutes
+        val farCard = cardA.copy(nextReviewAt = now + 30 * 60_000L)
+        val waiting = com.example.data.srs.AnkiQueueBuilder.build(
+            scopedWords = listOf(farCard),
+            now = now,
+            newRemaining = 0,
+            reviewRemaining = 0
+        )
+        assertTrue(waiting.queue.isEmpty())
+        assertEquals(30, waiting.nextWaitMinutes)
+    }
+
+    @Test
+    fun ttsVoiceFilterDeduplicatesAliasesAndDropsUninstalledVoices() {
+        val raw = listOf(
+            com.example.audio.RawVoiceDescriptor("cmn-cn-x-ccc-local", "cmn", "CN", "cmn-CN", isNetworkRequired = false, quality = 400, features = emptySet()),
+            com.example.audio.RawVoiceDescriptor("zh-cn-x-ccc-local", "zh", "CN", "zh-CN", isNetworkRequired = false, quality = 400, features = emptySet()),
+            com.example.audio.RawVoiceDescriptor("cmn-cn-x-ccc-network", "cmn", "CN", "cmn-CN", isNetworkRequired = true, quality = 400, features = emptySet()),
+            com.example.audio.RawVoiceDescriptor("zh-CN-language", "zh", "CN", "zh-CN", isNetworkRequired = false, quality = 400, features = emptySet()),
+            com.example.audio.RawVoiceDescriptor("cmn-cn-x-ccd-local", "cmn", "CN", "cmn-CN", isNetworkRequired = false, quality = 400, features = emptySet()),
+            com.example.audio.RawVoiceDescriptor("cmn-cn-x-cce-local", "cmn", "CN", "cmn-CN", isNetworkRequired = false, quality = 400, features = setOf("notInstalled")),
+            com.example.audio.RawVoiceDescriptor("cmn-tw-x-ctc-local", "cmn", "TW", "cmn-TW", isNetworkRequired = false, quality = 400, features = emptySet())
+        )
+
+        val filtered = com.example.audio.TtsVoiceFilter.filterAndDeduplicate(raw)
+        assertEquals("Expected 3 distinct installed speakers (Mainland 1, Mainland 2, Taiwan 1), got $filtered", 3, filtered.size)
+        assertTrue(filtered.all { it.isOffline })
+        assertEquals(listOf("Mainland 1", "Mainland 2", "Taiwan 1"), filtered.map { it.displayLabel })
+    }
 }
+

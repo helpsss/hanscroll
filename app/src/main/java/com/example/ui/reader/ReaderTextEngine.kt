@@ -56,7 +56,7 @@ class PreparedParagraph(
                 if (rawPy.isEmpty()) {
                     prepared.add(PreparedToken(tok, EMPTY_STRINGS, EMPTY_INTS, startOff))
                 } else {
-                    val parts = splitSyllablesFast(rawPy)
+                    val parts = PinyinUtils.splitSyllables(rawPy).toTypedArray()
                     val tones = IntArray(parts.size) { idx ->
                         PinyinUtils.toneOfSyllable(parts[idx])
                     }
@@ -68,19 +68,6 @@ class PreparedParagraph(
 
         private val EMPTY_STRINGS = emptyArray<String>()
         private val EMPTY_INTS = IntArray(0)
-
-        private fun splitSyllablesFast(raw: String): Array<String> {
-            val list = ArrayList<String>(4)
-            var i = 0
-            val n = raw.length
-            while (i < n) {
-                while (i < n && raw[i].isWhitespace()) i++
-                val start = i
-                while (i < n && !raw[i].isWhitespace()) i++
-                if (i > start) list.add(raw.substring(start, i))
-            }
-            return list.toTypedArray()
-        }
     }
 }
 
@@ -126,11 +113,7 @@ class ReaderPaintSet(
     private val pinyinWidthCache = HashMap<String, Float>(512)
 
     val toneColorsArgb: IntArray = IntArray(6) { tone ->
-        if (tone in 1..4 || pinyinColors.tone5Argb != 0L) {
-            toneColorFor(tone, isDark, pinyinColors).toArgb()
-        } else {
-            0
-        }
+        toneColorFor(tone, isDark, pinyinColors).toArgb()
     }
     val customSolidPinyinArgb: Int = pinyinColors.solidColorArgb.toInt()
 

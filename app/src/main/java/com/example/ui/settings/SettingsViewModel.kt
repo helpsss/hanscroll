@@ -111,10 +111,6 @@ class SettingsViewModel(
         ttsManager.refreshSystemVoices()
     }
 
-    fun setDailyGoal(goal: Int) {
-        viewModelScope.launch { preferences.updateDailyGoalWords(goal) }
-    }
-
     fun setShowHskUnderlines(enabled: Boolean) {
         viewModelScope.launch { preferences.updateShowHskUnderlines(enabled) }
     }

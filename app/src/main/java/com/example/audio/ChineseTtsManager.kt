@@ -17,6 +17,126 @@ data class SystemVoiceInfo(
     val qualityScore: Int
 )
 
+data class RawVoiceDescriptor(
+    val name: String,
+    val language: String,
+    val country: String,
+    val localeTag: String,
+    val isNetworkRequired: Boolean,
+    val quality: Int,
+    val features: Set<String>
+)
+
+/**
+ * Pure, testable filter & deduplicator for Android TTS voices.
+ *
+ * Android's Google TTS engine exposes many aliases for the exact same speaker:
+ * - Uninstalled voices (feature `notInstalled`) silently fall back to the default speaker
+ * - `zh-cn-x-ccc-local` vs `cmn-cn-x-ccc-local` vs `cmn-cn-x-ccc-network` are the same voice
+ * - `zh-CN-language` / `cmn-CN-language` are generic aliases for the default voice
+ */
+object TtsVoiceFilter {
+    private const val NOT_INSTALLED_FEATURE = "notInstalled"
+
+    fun canonicalSpeakerKey(name: String, country: String): String {
+        val lower = name.trim().lowercase(Locale.ROOT)
+        val withoutTier = lower
+            .removeSuffix("-local")
+            .removeSuffix("-network")
+            .removeSuffix("_local")
+            .removeSuffix("_network")
+        val normalizedLang = when {
+            withoutTier.startsWith("cmn-") -> "zh-" + withoutTier.removePrefix("cmn-")
+            withoutTier.startsWith("cmn_") -> "zh-" + withoutTier.removePrefix("cmn_")
+            withoutTier.startsWith("zh_") -> "zh-" + withoutTier.removePrefix("zh_")
+            else -> withoutTier
+        }.replace('_', '-')
+        return if (normalizedLang.isBlank()) {
+            "zh-${country.lowercase(Locale.ROOT)}"
+        } else {
+            normalizedLang
+        }
+    }
+
+    private fun isGenericLanguageAlias(name: String): Boolean {
+        val lower = name.trim().lowercase(Locale.ROOT)
+        return lower.endsWith("-language") || lower.endsWith("_language") ||
+            lower == "zh-cn" || lower == "cmn-cn" || lower == "zh-tw" || lower == "cmn-tw"
+    }
+
+    fun filterAndDeduplicate(rawVoices: List<RawVoiceDescriptor>): List<SystemVoiceInfo> {
+        val installedMandarin = rawVoices.filter { v ->
+            val lang = v.language.lowercase(Locale.ROOT)
+            val country = v.country.uppercase(Locale.ROOT)
+            val isMandarinLang = lang == "zh" || lang == "cmn"
+            val isNotCantonese = country != "HK"
+            val isInstalled = v.features.none { feat ->
+                feat.equals(NOT_INSTALLED_FEATURE, ignoreCase = true) ||
+                    feat.contains("notinstalled", ignoreCase = true)
+            }
+            isMandarinLang && isNotCantonese && isInstalled
+        }
+
+        if (installedMandarin.isEmpty()) return emptyList()
+
+        // Drop generic "*-language" aliases whenever concrete named voices exist for the same country
+        val countriesWithNamedVoices = installedMandarin
+            .filterNot { isGenericLanguageAlias(it.name) }
+            .map { it.country.uppercase(Locale.ROOT) }
+            .toSet()
+
+        val concreteVoices = installedMandarin.filter { v ->
+            !isGenericLanguageAlias(v.name) || v.country.uppercase(Locale.ROOT) !in countriesWithNamedVoices
+        }
+
+        // Deduplicate aliases referring to the exact same speaker (zh-cn/cmn-cn, local/network)
+        val bestPerSpeaker = concreteVoices
+            .groupBy { canonicalSpeakerKey(it.name, it.country) }
+            .values
+            .map { group ->
+                group.sortedWith(
+                    compareByDescending<RawVoiceDescriptor> { !it.isNetworkRequired }
+                        .thenByDescending { it.quality }
+                        .thenBy { it.name.length }
+                        .thenBy { it.name }
+                ).first()
+            }
+            .sortedWith(
+                compareByDescending<RawVoiceDescriptor> { !it.isNetworkRequired }
+                    .thenByDescending { v ->
+                        when (v.country.uppercase(Locale.ROOT)) {
+                            "CN" -> 3
+                            "SG" -> 2
+                            "TW" -> 1
+                            else -> 0
+                        }
+                    }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.name }
+            )
+
+        val regionCounts = HashMap<String, Int>()
+        return bestPerSpeaker.map { voice ->
+            val region = when (voice.country.uppercase(Locale.ROOT)) {
+                "CN" -> "Mainland"
+                "TW" -> "Taiwan"
+                "SG" -> "Singapore"
+                else -> "Mandarin"
+            }
+            val ordinal = (regionCounts[region] ?: 0) + 1
+            regionCounts[region] = ordinal
+            val suffix = if (voice.isNetworkRequired) " · Network" else ""
+            SystemVoiceInfo(
+                name = voice.name,
+                displayLabel = "$region $ordinal$suffix",
+                localeTag = voice.localeTag,
+                isOffline = !voice.isNetworkRequired,
+                qualityScore = voice.quality
+            )
+        }
+    }
+}
+
 data class TtsState(
     val isReady: Boolean = false,
     val isChineseAvailable: Boolean = false,
@@ -30,7 +150,13 @@ data class TtsState(
 class ChineseTtsManager(context: Context) {
 
     private val appContext = context.applicationContext
+    @Volatile
     private var tts: TextToSpeech? = null
+    @Volatile
+    private var initStarted: Boolean = false
+    @Volatile
+    private var pendingSpeakText: String? = null
+
     private var sentencesQueue: List<String> = emptyList()
     private var currentQueueIndex: Int = -1
     private var isSequenceMode: Boolean = false
@@ -43,10 +169,18 @@ class ChineseTtsManager(context: Context) {
     private val _availableSystemVoices = MutableStateFlow<List<SystemVoiceInfo>>(emptyList())
     val availableSystemVoices: StateFlow<List<SystemVoiceInfo>> = _availableSystemVoices.asStateFlow()
 
-    init {
+    @Synchronized
+    fun ensureInitialized() {
+        if (initStarted) return
+        initStarted = true
         tts = TextToSpeech(appContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 configureChineseLocaleAndVoices()
+                val queued = pendingSpeakText
+                pendingSpeakText = null
+                if (!queued.isNullOrBlank()) {
+                    speakWord(queued)
+                }
             } else {
                 _state.value = _state.value.copy(
                     isReady = false,
@@ -116,6 +250,7 @@ class ChineseTtsManager(context: Context) {
     }
 
     fun refreshSystemVoices() {
+        ensureInitialized()
         val engine = tts ?: return
         if (!_state.value.isReady) return
         discoverAndApplySystemVoices(engine)
@@ -128,58 +263,37 @@ class ChineseTtsManager(context: Context) {
             emptySet()
         }
 
-        val mandarinVoices = allVoices
-            .filter { voice ->
-                val lang = voice.locale?.language?.lowercase(Locale.ROOT).orEmpty()
-                lang == "zh" || lang == "cmn"
+        val voiceByName = allVoices.associateBy { it.name }
+        val descriptors = allVoices.map { voice ->
+            val featuresSet = try {
+                voice.features?.toSet().orEmpty()
+            } catch (_: Throwable) {
+                emptySet()
             }
-            .sortedWith(
-                compareByDescending<Voice> { !it.isNetworkConnectionRequired }
-                    .thenByDescending { it.quality }
-                    .thenByDescending { voice ->
-                        when (voice.locale?.country?.uppercase(Locale.ROOT).orEmpty()) {
-                            "CN" -> 3
-                            "SG" -> 2
-                            "TW" -> 1
-                            else -> 0
-                        }
-                    }
-                    .thenBy { it.name }
-            )
-
-        _availableSystemVoices.value = mandarinVoices.mapIndexed { idx, voice ->
-            val region = when (voice.locale?.country?.uppercase(Locale.ROOT)) {
-                "CN" -> "Mainland"
-                "TW" -> "Taiwan"
-                "HK" -> "Hong Kong"
-                "SG" -> "Singapore"
-                else -> "Mandarin"
-            }
-            val tier = if (!voice.isNetworkConnectionRequired) "Offline" else "Network"
-            val shortTag = voice.name
-                .substringAfterLast('-')
-                .substringAfterLast('_')
-                .takeIf { it.length in 2..10 && it != "local" && it != "network" }
-                ?.uppercase(Locale.ROOT)
-                ?: "#${idx + 1}"
-
-            SystemVoiceInfo(
+            RawVoiceDescriptor(
                 name = voice.name,
-                displayLabel = "$region $shortTag · $tier",
+                language = voice.locale?.language.orEmpty(),
+                country = voice.locale?.country.orEmpty(),
                 localeTag = voice.locale?.toLanguageTag().orEmpty(),
-                isOffline = !voice.isNetworkConnectionRequired,
-                qualityScore = voice.quality
+                isNetworkRequired = voice.isNetworkConnectionRequired,
+                quality = voice.quality,
+                features = featuresSet
             )
         }
 
-        val preferred = if (desiredSystemVoiceName.isNotBlank()) {
-            mandarinVoices.firstOrNull { it.name == desiredSystemVoiceName }
+        val distinctVoices = TtsVoiceFilter.filterAndDeduplicate(descriptors)
+        _availableSystemVoices.value = distinctVoices
+
+        val preferredInfo = if (desiredSystemVoiceName.isNotBlank()) {
+            distinctVoices.firstOrNull { it.name == desiredSystemVoiceName }
+                ?: distinctVoices.firstOrNull()
         } else {
-            mandarinVoices.firstOrNull()
+            distinctVoices.firstOrNull()
         }
-        if (preferred != null) {
+        val preferredVoice = preferredInfo?.let { voiceByName[it.name] }
+        if (preferredVoice != null) {
             try {
-                engine.voice = preferred
+                engine.setVoice(preferredVoice)
             } catch (_: Throwable) {
             }
         }
@@ -221,9 +335,13 @@ class ChineseTtsManager(context: Context) {
 
     fun speakWord(text: String) {
         if (text.isBlank()) return
+        ensureInitialized()
         isSequenceMode = false
-        val engine = tts ?: return
-        if (!_state.value.isReady) return
+        val engine = tts
+        if (engine == null || !_state.value.isReady) {
+            pendingSpeakText = text
+            return
+        }
         engine.setSpeechRate(_state.value.speechRate)
         engine.setPitch(speechPitch)
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "word_${System.currentTimeMillis()}")
@@ -231,6 +349,7 @@ class ChineseTtsManager(context: Context) {
 
     fun startReadingSentences(sentences: List<String>, startIndex: Int = 0) {
         if (sentences.isEmpty()) return
+        ensureInitialized()
         val engine = tts ?: return
         if (!_state.value.isReady) return
         sentencesQueue = sentences
@@ -272,5 +391,6 @@ class ChineseTtsManager(context: Context) {
         stop()
         tts?.shutdown()
         tts = null
+        initStarted = false
     }
 }

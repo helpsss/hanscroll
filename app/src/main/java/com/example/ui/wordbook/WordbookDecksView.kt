@@ -104,12 +104,12 @@ fun WordbookDecksView(
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "FSRS Spaced Repetition",
+                                    text = "Today",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = if (totalDueAll > 0) "$totalDueAll cards ready" else "Caught up for today",
+                                    text = if (totalDueAll > 0) "$totalDueAll cards ready" else "Caught up",
                                     style = MaterialTheme.typography.headlineSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -217,21 +217,12 @@ fun WordbookDecksView(
 
             // HSK Word Lists Section
             item(key = "hsk_section_header") {
-                Column(
-                    modifier = Modifier.padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Official HSK 3.0 Word Lists",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Complete HSK 1–6 and Band 7–9 (~11k words) ready for offline FSRS review.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "HSK 3.0 Decks",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
 
             items(uiState.hskPacks.chunked(2), key = { row -> row.joinToString("_") { "hsk_${it.level}" } }) { rowPacks ->
@@ -511,7 +502,7 @@ private fun HskPackCard(
                 }
             } else {
                 Text(
-                    text = "Offline deck + examples",
+                    text = "HSK 3.0",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1

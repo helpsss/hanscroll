@@ -112,9 +112,9 @@ fun DictionaryScreen(
                         val countLabel = java.text.NumberFormat.getIntegerInstance().format(uiState.totalLexiconSize)
                         Text(
                             text = if (uiState.isDictionaryLoaded && uiState.totalLexiconSize > 0) {
-                                "$countLabel offline CC-CEDICT + HSK 3.0 entries · Tap any word for examples"
+                                "$countLabel entries"
                             } else {
-                                "Loading offline CC-CEDICT dictionary…"
+                                "Loading dictionary…"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -222,7 +222,7 @@ fun DictionaryScreen(
                             ) {
                                 Text("No matches found", style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = "Try searching without tone marks (e.g. tian, cha, xiulian) or an English keyword.",
+                                    text = "Search by Hanzi, pinyin, or English.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

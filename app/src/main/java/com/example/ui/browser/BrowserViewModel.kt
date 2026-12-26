@@ -49,7 +49,7 @@ private val DEFAULT_QUICK_SITES = listOf(
     QuickSite(
         id = "qidian_mobile",
         title = "起点中文网 · Qidian",
-        subtitle = "Web novels optimized for Reader Mode",
+        subtitle = "Chinese web novels",
         badge = "Primary",
         url = "https://m.qidian.com/",
         featured = true

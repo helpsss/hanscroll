@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -87,9 +89,12 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenArticle: (Long) -> Unit,
     onOpenUrlInBrowser: (String) -> Unit = {},
+    sectionOverride: LibrarySection? = null,
+    onSelectSectionOverride: ((LibrarySection) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeSection = sectionOverride ?: uiState.selectedSection
     var showImportSheet by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
 
@@ -142,18 +147,12 @@ fun LibraryScreen(
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.library_title),
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = stringResource(R.string.library_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.library_title),
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
+                        )
                         IconButton(
                             onClick = {
                                 showSearchBar = !showSearchBar
@@ -208,12 +207,15 @@ fun LibraryScreen(
                             .testTag("library_section_switcher")
                     ) {
                         LibrarySection.entries.forEachIndexed { index, section ->
-                            val selected = uiState.selectedSection == section
+                            val selected = activeSection == section
                             val count = if (section == LibrarySection.LOCAL) uiState.localCount else uiState.onlineCount
                             val label = "${section.label} ($count)"
                             SegmentedButton(
                                 selected = selected,
-                                onClick = { viewModel.selectSection(section) },
+                                onClick = {
+                                    viewModel.selectSection(section)
+                                    onSelectSectionOverride?.invoke(section)
+                                },
                                 shape = SegmentedButtonDefaults.itemShape(
                                     index = index,
                                     count = LibrarySection.entries.size
@@ -274,31 +276,32 @@ fun LibraryScreen(
                 val showHero = hero != null &&
                     uiState.searchQuery.isBlank() &&
                     uiState.selectedFilter == LibraryFilter.ALL &&
-                    ((uiState.selectedSection == LibrarySection.LOCAL && !isOnlineArticle(hero)) ||
-                        (uiState.selectedSection == LibrarySection.ONLINE && isOnlineArticle(hero)))
+                    ((activeSection == LibrarySection.LOCAL && !isOnlineArticle(hero)) ||
+                        (activeSection == LibrarySection.ONLINE && isOnlineArticle(hero)))
                 if (showHero && hero != null) {
                     item(key = "continue_hero") {
                         ContinueReadingCard(
                             article = hero,
                             chapterLabel = uiState.continueChapterLabel,
-                            savedWordCount = uiState.savedWordCount,
                             onClick = { onOpenArticle(hero.id) }
                         )
                     }
                 }
 
                 // Filter Chips (hide "Pasted" on Online section)
-                val availableFilters = if (uiState.selectedSection == LibrarySection.ONLINE) {
+                val availableFilters = if (activeSection == LibrarySection.ONLINE) {
                     LibraryFilter.entries.filter { it != LibraryFilter.PASTED }
                 } else {
                     LibraryFilter.entries
                 }
                 item(key = "filters") {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(availableFilters, key = { it.name }) { filter ->
+                        availableFilters.forEach { filter ->
                             val selected = uiState.selectedFilter == filter
                             FilterChip(
                                 selected = selected,
@@ -322,7 +325,7 @@ fun LibraryScreen(
                     }
                 }
 
-                if (uiState.selectedSection == LibrarySection.ONLINE) {
+                if (activeSection == LibrarySection.ONLINE) {
                     // Saved Web Series Shelf
                     if (uiState.filteredSeries.isNotEmpty() && uiState.selectedFilter == LibraryFilter.ALL) {
                         item(key = "series_header") {
@@ -413,17 +416,12 @@ fun LibraryScreen(
                                         )
                                         Text(
                                             text = if (uiState.selectedFilter == LibraryFilter.ALL) {
-                                                "No online stories saved yet"
+                                                "No online stories saved"
                                             } else {
-                                                "No online stories match this filter"
+                                                "No matching online stories"
                                             },
                                             style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Browse Qidian or any Chinese site, then open chapters in Reader to buffer and group them here.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         if (uiState.selectedFilter == LibraryFilter.ALL && uiState.searchQuery.isBlank()) {
                                             Spacer(Modifier.height(4.dp))
@@ -513,14 +511,9 @@ fun LibraryScreen(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = "No local stories match this filter",
+                                        text = "No matching local stories",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Tap Import to paste a Chinese story for offline reading.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -831,7 +824,6 @@ private fun SeriesShelfCard(
 private fun ContinueReadingCard(
     article: ArticleEntity,
     chapterLabel: String = "",
-    savedWordCount: Int,
     onClick: () -> Unit
 ) {
     val progressPct = (article.scrollProgress * 100).toInt().coerceIn(0, 100)
@@ -949,21 +941,13 @@ private fun ContinueReadingCard(
                             color = MaterialTheme.colorScheme.secondary,
                             trackColor = MaterialTheme.colorScheme.outlineVariant
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "$progressPct% read · ${article.characterCount} chars",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "$savedWordCount words",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                        }
+                        Text(
+                            text = "$progressPct% read · ${article.characterCount} chars",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     Button(

@@ -47,6 +47,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class CharacterBreakdownItem(
+    val char: String,
+    val pinyin: String,
+    val shortGloss: String,
+    val fullDefinition: String,
+    val hskLevel: Int,
+    val frequencyTier: Int = 0
+)
+
 data class SelectedWordDetail(
     val hanzi: String,
     val pinyin: String,
@@ -60,7 +69,9 @@ data class SelectedWordDetail(
     val anchorRect: Rect? = null,
     val isLookingUpDefinition: Boolean = false,
     val isLiveTranslation: Boolean = false,
-    val isDetectedName: Boolean = false
+    val isDetectedName: Boolean = false,
+    val characterBreakdown: List<CharacterBreakdownItem> = emptyList(),
+    val parentWord: SelectedWordDetail? = null
 )
 
 data class SentenceGlossItem(
@@ -764,6 +775,8 @@ class ReaderViewModel(
         }
         val hasLocalDefinition = saved != null || entry != null || isAutoName
 
+        val breakdownItems = buildCharacterBreakdown(token.text, state.savedWordsMap)
+
         _selectedWord.value = SelectedWordDetail(
             hanzi = token.text,
             pinyin = saved?.pinyin ?: entry?.pinyin ?: ChineseDictionary.fallbackPinyin(token.text),
@@ -783,7 +796,9 @@ class ReaderViewModel(
             anchorRect = anchorRect,
             isLookingUpDefinition = !hasLocalDefinition,
             isLiveTranslation = false,
-            isDetectedName = isAutoName
+            isDetectedName = isAutoName,
+            characterBreakdown = breakdownItems,
+            parentWord = null
         )
 
         if (!hasLocalDefinition) {
@@ -810,7 +825,7 @@ class ReaderViewModel(
                     onFailure = {
                         _selectedWord.value = current.copy(
                             definition = charBreakdown.ifEmpty {
-                                "No built-in definition yet — offline or tap Edit to add a note."
+                                "No definition available."
                             },
                             isLookingUpDefinition = false,
                             isLiveTranslation = false
@@ -819,6 +834,74 @@ class ReaderViewModel(
                 )
             }
         }
+    }
+
+    private fun buildCharacterBreakdown(
+        hanzi: String,
+        savedMap: Map<String, SavedWordEntity>
+    ): List<CharacterBreakdownItem> {
+        val cjkChars = hanzi.filter { PinyinUtils.isCjkChar(it) }
+        if (cjkChars.length < 2) return emptyList()
+        return cjkChars.map { ch ->
+            val key = ch.toString()
+            val saved = savedMap[key]
+            val entry = ChineseDictionary.lookup(key, savedMap)
+            val py = saved?.pinyin?.takeIf { it.isNotBlank() }
+                ?: entry?.pinyin?.takeIf { it.isNotBlank() }
+                ?: ChineseDictionary.fallbackPinyin(key)
+            val fullDef = saved?.definition?.takeIf { it.isNotBlank() }
+                ?: entry?.definition?.takeIf { it.isNotBlank() }
+                ?: "—"
+            val primary = saved?.definition?.takeIf { it.isNotBlank() }
+                ?: entry?.primaryDefinition?.takeIf { it.isNotBlank() }
+                ?: fullDef
+            val shortGloss = primary
+                .substringBefore(';')
+                .substringBefore('(')
+                .trim()
+                .ifBlank { primary.take(18) }
+            CharacterBreakdownItem(
+                char = key,
+                pinyin = py,
+                shortGloss = shortGloss,
+                fullDefinition = fullDef,
+                hskLevel = saved?.hskLevel?.takeIf { it > 0 } ?: entry?.hskLevel ?: 0,
+                frequencyTier = entry?.frequencyTier ?: 0
+            )
+        }
+    }
+
+    fun inspectCharacter(item: CharacterBreakdownItem) {
+        val current = _selectedWord.value ?: return
+        val parent = current.parentWord ?: current
+        val state = uiState.value
+        val saved = state.savedWordsMap[item.char]
+        _selectedWord.value = SelectedWordDetail(
+            hanzi = item.char,
+            pinyin = saved?.pinyin?.takeIf { it.isNotBlank() } ?: item.pinyin,
+            definition = saved?.definition?.takeIf { it.isNotBlank() } ?: item.fullDefinition,
+            hskLevel = saved?.hskLevel?.takeIf { it > 0 } ?: item.hskLevel,
+            frequencyTier = item.frequencyTier,
+            contextSentence = parent.contextSentence,
+            isSaved = saved != null,
+            personalNote = saved?.personalNote.orEmpty(),
+            sentenceIndex = parent.sentenceIndex,
+            anchorRect = parent.anchorRect,
+            isLookingUpDefinition = false,
+            isLiveTranslation = false,
+            isDetectedName = false,
+            characterBreakdown = emptyList(),
+            parentWord = parent
+        )
+    }
+
+    fun returnToParentWord() {
+        val parent = _selectedWord.value?.parentWord ?: return
+        val saved = uiState.value.savedWordsMap[parent.hanzi]
+        _selectedWord.value = parent.copy(
+            isSaved = saved != null,
+            personalNote = saved?.personalNote ?: parent.personalNote
+        )
     }
 
     fun downloadChaptersAhead(count: Int) {

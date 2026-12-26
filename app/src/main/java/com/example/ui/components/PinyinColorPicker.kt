@@ -45,19 +45,19 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.PinyinColorConfig
 
 private val PinyinColorSwatches = listOf(
-    0xFFE51C23L, // Tone 1 Red (Pleco Light)
-    0xFF008000L, // Tone 2 Green (Pleco Light)
-    0xFF0044CCL, // Tone 3 Blue (Pleco Light)
-    0xFF800080L, // Tone 4 Purple (Pleco Light)
-    0xFF808080L, // Neutral Gray
-    0xFFFF5252L, // Tone 1 Red (Dark)
-    0xFF5CD65CL, // Tone 2 Green (Dark)
-    0xFF5C9DFFL, // Tone 3 Blue (Dark)
-    0xFFC77DFFL, // Tone 4 Purple (Dark)
+    0xFFE53935L, // Tone 1 Vermilion Red (Default)
+    0xFF2E9E4FL, // Tone 2 Emerald Green (Default)
+    0xFF2979FFL, // Tone 3 Cobalt Blue (Default)
+    0xFFAB47BCL, // Tone 4 Orchid Purple (Default)
+    0xFF8A857CL, // Tone 5 Neutral Slate (Default)
+    0xFFFF5252L, // Bright Red
+    0xFF5CD65CL, // Bright Green
+    0xFF5C9DFFL, // Sky Blue
+    0xFFC77DFFL, // Soft Violet
     0xFFD97706L, // Amber
     0xFF246A5EL, // Pine Jade
     0xFF00897BL, // Teal
-    0xFF1E88E5L, // Cobalt Blue
+    0xFF1E88E5L, // Royal Blue
     0xFFC2185BL, // Rose Magenta
     0xFFEDC072L, // Warm Gold
     0xFFF4F0E8L  // Warm Ivory
@@ -93,7 +93,7 @@ fun PinyinColorPickerSection(
         val currentArgb = if (useToneColors) {
             toneColorFor(selectedTone, isDark, colors).toArgb()
         } else {
-            resolvedSolidPinyinColor(colors, if (isDark) Color(0xFFA59F95) else Color(0xFF625B52)).toArgb()
+            resolvedSolidPinyinColor(colors, Color(0xFF8A857C)).toArgb()
         }
         mutableStateOf(String.format("#%06X", currentArgb and 0xFFFFFF))
     }

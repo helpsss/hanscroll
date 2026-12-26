@@ -38,17 +38,13 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.dictionary.PinyinUtils
 import com.example.data.local.PinyinColorConfig
-import com.example.ui.theme.Tone1Dark
-import com.example.ui.theme.Tone1Light
-import com.example.ui.theme.Tone2Dark
-import com.example.ui.theme.Tone2Light
-import com.example.ui.theme.Tone3Dark
-import com.example.ui.theme.Tone3Light
-import com.example.ui.theme.Tone4Dark
-import com.example.ui.theme.Tone4Light
-import com.example.ui.theme.Tone5Dark
 import com.example.ui.theme.FreqCommonColor
-import com.example.ui.theme.Tone5Light
+import com.example.ui.theme.PinyinFontFamily
+import com.example.ui.theme.Tone1Universal
+import com.example.ui.theme.Tone2Universal
+import com.example.ui.theme.Tone3Universal
+import com.example.ui.theme.Tone4Universal
+import com.example.ui.theme.Tone5Universal
 import com.example.ui.theme.hskBadgeColor
 
 fun coverDrawableFor(coverKey: String): Int = when (coverKey) {
@@ -203,27 +199,18 @@ fun FrequencyBadge(
 
 val LocalPinyinColors = compositionLocalOf { PinyinColorConfig() }
 
-fun defaultToneColorFor(tone: Int, isDark: Boolean): Color = if (isDark) {
-    when (tone) {
-        1 -> Tone1Dark
-        2 -> Tone2Dark
-        3 -> Tone3Dark
-        4 -> Tone4Dark
-        else -> Tone5Dark
-    }
-} else {
-    when (tone) {
-        1 -> Tone1Light
-        2 -> Tone2Light
-        3 -> Tone3Light
-        4 -> Tone4Light
-        else -> Tone5Light
-    }
+@Suppress("UNUSED_PARAMETER")
+fun defaultToneColorFor(tone: Int, isDark: Boolean = false): Color = when (tone) {
+    1 -> Tone1Universal
+    2 -> Tone2Universal
+    3 -> Tone3Universal
+    4 -> Tone4Universal
+    else -> Tone5Universal
 }
 
 fun toneColorFor(
     tone: Int,
-    isDark: Boolean,
+    isDark: Boolean = false,
     config: PinyinColorConfig = PinyinColorConfig()
 ): Color {
     val custom = config.customToneArgb(tone)
@@ -242,44 +229,27 @@ fun buildToneColoredPinyin(
     fallbackColor: Color,
     config: PinyinColorConfig = PinyinColorConfig()
 ): AnnotatedString {
-    val trimmed = pinyin.trim()
-    if (trimmed.isEmpty()) return AnnotatedString("")
+    val syllables = PinyinUtils.splitSyllables(pinyin)
+    if (syllables.isEmpty()) return AnnotatedString("")
     if (!useToneColors) {
         val solid = resolvedSolidPinyinColor(config, fallbackColor)
         return buildAnnotatedString {
             withStyle(SpanStyle(color = solid)) {
-                append(trimmed)
+                append(syllables.joinToString(" "))
             }
         }
     }
     return buildAnnotatedString {
-        var i = 0
-        val n = trimmed.length
-        var first = true
-        while (i < n) {
-            while (i < n && trimmed[i].isWhitespace()) i++
-            val start = i
-            while (i < n && !trimmed[i].isWhitespace()) i++
-            if (i > start) {
-                if (!first) append(' ')
-                first = false
-                val syllable = trimmed.substring(start, i)
-                val tone = PinyinUtils.toneOfSyllable(syllable)
-                val customTone5 = config.tone5Argb != 0L
-                val color = if (tone in 1..4 || customTone5) {
-                    toneColorFor(tone, isDark, config)
-                } else {
-                    fallbackColor
-                }
-                withStyle(SpanStyle(color = color)) {
-                    append(syllable)
-                }
+        syllables.forEachIndexed { idx, syllable ->
+            if (idx > 0) append(' ')
+            val tone = PinyinUtils.toneOfSyllable(syllable)
+            val color = toneColorFor(tone, isDark, config)
+            withStyle(SpanStyle(color = color)) {
+                append(syllable)
             }
         }
     }
 }
-
-private val WHITESPACE_SPLIT_REGEX = Regex("\\s+")
 
 /**
  * Colors each Hanzi character with the exact same color as its matching pinyin syllable
@@ -302,7 +272,7 @@ fun buildToneColoredHanzi(
             }
         }
     }
-    val syllables = pinyin.trim().split(WHITESPACE_SPLIT_REGEX).filter { it.isNotEmpty() }
+    val syllables = PinyinUtils.splitSyllables(pinyin)
     return buildAnnotatedString {
         var sylIdx = 0
         for (ch in hanzi) {
@@ -310,12 +280,7 @@ fun buildToneColoredHanzi(
                 val syl = syllables.getOrNull(sylIdx) ?: syllables.lastOrNull()
                 if (syl != null) {
                     val tone = PinyinUtils.toneOfSyllable(syl)
-                    val customTone5 = config.tone5Argb != 0L
-                    val color = if (tone in 1..4 || customTone5) {
-                        toneColorFor(tone, isDark, config)
-                    } else {
-                        fallbackColor
-                    }
+                    val color = toneColorFor(tone, isDark, config)
                     withStyle(SpanStyle(color = color)) {
                         append(ch)
                     }
@@ -351,7 +316,7 @@ fun ToneColoredPinyinText(
     }
     Text(
         text = annotated,
-        style = style,
+        style = style.copy(fontFamily = PinyinFontFamily),
         color = resolvedColor,
         maxLines = maxLines,
         modifier = modifier

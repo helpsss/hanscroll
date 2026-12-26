@@ -23,9 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -89,18 +87,11 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item(key = "settings_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = stringResource(R.string.settings_title),
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = "册汀 · Cètīng — Local reading desk & offline dictionary",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
                 }
 
                 // Reading Statistics Card
@@ -223,30 +214,6 @@ fun SettingsScreen(
                             checked = uiState.settings.showCommonFreqUnderlines,
                             onCheckedChange = viewModel::setShowCommonFreqUnderlines
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Daily review goal", style = MaterialTheme.typography.bodyMedium)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { viewModel.setDailyGoal(uiState.settings.dailyGoalWords - 5) }
-                                ) {
-                                    Icon(Icons.Filled.Remove, contentDescription = "Decrease daily goal")
-                                }
-                                Text(
-                                    text = "${uiState.settings.dailyGoalWords}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                IconButton(
-                                    onClick = { viewModel.setDailyGoal(uiState.settings.dailyGoalWords + 5) }
-                                ) {
-                                    Icon(Icons.Filled.Add, contentDescription = "Increase daily goal")
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -333,7 +300,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Device Mandarin Voices (${uiState.systemVoices.size})",
+                                    text = "Installed Mandarin Voices (${uiState.systemVoices.size})",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
@@ -358,7 +325,7 @@ fun SettingsScreen(
                                 FilterChip(
                                     selected = uiState.settings.ttsSystemVoiceName.isBlank(),
                                     onClick = { viewModel.setTtsSystemVoice("") },
-                                    label = { Text("Auto (Best Offline)", maxLines = 1) },
+                                    label = { Text("Auto", maxLines = 1) },
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 uiState.systemVoices.forEach { voice ->
@@ -369,6 +336,13 @@ fun SettingsScreen(
                                         shape = RoundedCornerShape(10.dp)
                                     )
                                 }
+                            }
+                            if (uiState.systemVoices.size == 1) {
+                                Text(
+                                    text = "Only 1 Mandarin voice is installed. Tap System TTS to download additional voices.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
 
@@ -419,7 +393,7 @@ fun SettingsScreen(
                 item(key = "export_card") {
                     SettingsCard(title = "Backup & Export") {
                         Text(
-                            text = "Share your saved vocabulary list as tab-separated text for Anki or spreadsheets.",
+                            text = "Export saved vocabulary as Anki TSV.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

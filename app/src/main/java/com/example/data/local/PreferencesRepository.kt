@@ -101,6 +101,24 @@ class PreferencesRepository(private val context: Context) {
         return AppDarkMode.entries.firstOrNull { it.name == raw } ?: AppDarkMode.SYSTEM
     }
 
+    fun getCachedHasBookmarkedOnline(): Boolean =
+        syncPrefs.getBoolean("has_bookmarked_online", false)
+
+    fun setCachedHasBookmarkedOnline(value: Boolean) {
+        if (syncPrefs.getBoolean("has_bookmarked_online", false) != value) {
+            syncPrefs.edit().putBoolean("has_bookmarked_online", value).apply()
+        }
+    }
+
+    fun getCachedPinyinColors(): PinyinColorConfig = PinyinColorConfig(
+        solidColorArgb = syncPrefs.getLong("pinyin_solid_argb", 0L),
+        tone1Argb = syncPrefs.getLong("pinyin_tone1_argb", 0L),
+        tone2Argb = syncPrefs.getLong("pinyin_tone2_argb", 0L),
+        tone3Argb = syncPrefs.getLong("pinyin_tone3_argb", 0L),
+        tone4Argb = syncPrefs.getLong("pinyin_tone4_argb", 0L),
+        tone5Argb = syncPrefs.getLong("pinyin_tone5_argb", 0L)
+    )
+
     private object Keys {
         val READER_THEME = stringPreferencesKey("reader_theme")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
@@ -183,8 +201,8 @@ class PreferencesRepository(private val context: Context) {
             flashcardAutoPlayAudio = prefs[Keys.FC_AUTO_AUDIO] ?: false,
             flashcardStudyMode = studyMode,
             flashcardShowExampleOnFront = prefs[Keys.FC_EXAMPLE_FRONT] ?: false,
-            flashcardNewCardsPerDay = (prefs[Keys.FC_NEW_PER_DAY] ?: 20).coerceIn(5, 200),
-            flashcardMaxReviewsPerDay = (prefs[Keys.FC_MAX_REVIEWS] ?: 100).coerceIn(20, 500)
+            flashcardNewCardsPerDay = (prefs[Keys.FC_NEW_PER_DAY] ?: 20).coerceIn(0, 999),
+            flashcardMaxReviewsPerDay = (prefs[Keys.FC_MAX_REVIEWS] ?: 100).coerceIn(0, 9999)
         )
     }
 
@@ -278,21 +296,31 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun updatePinyinSolidColor(argb: Long) {
+        syncPrefs.edit().putLong("pinyin_solid_argb", argb).apply()
         context.dataStore.edit { it[Keys.PINYIN_SOLID_ARGB] = argb }
     }
 
     suspend fun updatePinyinToneColor(tone: Int, argb: Long) {
-        val key = when (tone) {
-            1 -> Keys.PINYIN_TONE1_ARGB
-            2 -> Keys.PINYIN_TONE2_ARGB
-            3 -> Keys.PINYIN_TONE3_ARGB
-            4 -> Keys.PINYIN_TONE4_ARGB
-            else -> Keys.PINYIN_TONE5_ARGB
+        val (prefKey, syncKey) = when (tone) {
+            1 -> Keys.PINYIN_TONE1_ARGB to "pinyin_tone1_argb"
+            2 -> Keys.PINYIN_TONE2_ARGB to "pinyin_tone2_argb"
+            3 -> Keys.PINYIN_TONE3_ARGB to "pinyin_tone3_argb"
+            4 -> Keys.PINYIN_TONE4_ARGB to "pinyin_tone4_argb"
+            else -> Keys.PINYIN_TONE5_ARGB to "pinyin_tone5_argb"
         }
-        context.dataStore.edit { it[key] = argb }
+        syncPrefs.edit().putLong(syncKey, argb).apply()
+        context.dataStore.edit { it[prefKey] = argb }
     }
 
     suspend fun resetPinyinColors() {
+        syncPrefs.edit()
+            .remove("pinyin_solid_argb")
+            .remove("pinyin_tone1_argb")
+            .remove("pinyin_tone2_argb")
+            .remove("pinyin_tone3_argb")
+            .remove("pinyin_tone4_argb")
+            .remove("pinyin_tone5_argb")
+            .apply()
         context.dataStore.edit {
             it.remove(Keys.PINYIN_SOLID_ARGB)
             it.remove(Keys.PINYIN_TONE1_ARGB)

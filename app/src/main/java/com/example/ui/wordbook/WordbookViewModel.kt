@@ -8,7 +8,6 @@ import com.example.data.dictionary.ExampleSentenceProvider
 import com.example.data.local.CardState
 import com.example.data.local.DeckIds
 import com.example.data.local.FlashcardDeckEntity
-import com.example.data.local.FlashcardStudyMode
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReaderSettings
 import com.example.data.local.ReviewLogEntity
@@ -17,6 +16,7 @@ import com.example.data.local.WordStatus
 import com.example.data.remote.SentenceTranslator
 import com.example.data.repository.HanScrollRepository
 import com.example.data.repository.ReviewUndoSnapshot
+import com.example.data.srs.AnkiQueueBuilder
 import com.example.data.srs.FsrsRating
 import com.example.data.srs.FsrsSchedule
 import com.example.data.srs.FsrsScheduler
@@ -123,7 +123,8 @@ private data class LocalWordbookState(
     val canUndo: Boolean,
     val importingHsk: Int?,
     val banner: String?,
-    val tickNow: Long
+    val tickNow: Long,
+    val lastReviewedHanzi: String? = null
 )
 
 class WordbookViewModel(
@@ -143,10 +144,11 @@ class WordbookViewModel(
     private val _importingHsk = MutableStateFlow<Int?>(null)
     private val _statusBanner = MutableStateFlow<String?>(null)
     private val _tickNow = MutableStateFlow(System.currentTimeMillis())
+    private val _lastReviewedHanzi = MutableStateFlow<String?>(null)
     private val undoStack = ArrayDeque<ReviewUndoSnapshot>()
 
     init {
-        // Tick every 20s so intraday learning-step cards (1m / 10m) return automatically
+        // Tick every 20s so intraday learning-step cards stay aligned with wall-clock time
         viewModelScope.launch {
             while (true) {
                 delay(20_000L)
@@ -170,14 +172,16 @@ class WordbookViewModel(
     private val localState = combine(
         localPart1,
         localPart2,
+        _lastReviewedHanzi,
         ChineseDictionary.readyVersion
-    ) { p1, p2, _ ->
+    ) { p1, p2, lastHanzi, _ ->
         p1.copy(
             reviewedThisSession = p2.reviewedThisSession,
             canUndo = p2.canUndo,
             importingHsk = p2.importingHsk,
             banner = p2.banner,
-            tickNow = p2.tickNow
+            tickNow = p2.tickNow,
+            lastReviewedHanzi = lastHanzi
         )
     }
 
@@ -209,11 +213,12 @@ class WordbookViewModel(
         }
         val wordsByDeck = words.groupBy { it.deckId }
 
+        val learnAheadCutoff = now + AnkiQueueBuilder.LEARN_AHEAD_MS
         val deckSummaries = effectiveDecks.map { deck ->
             val deckWords = wordsByDeck[deck.id].orEmpty().filter { !it.suspended && it.buriedUntil <= now }
-            val newCount = deckWords.count { isNewCard(it) }
-            val learnCount = deckWords.count { isLearningCard(it) && it.nextReviewAt <= now }
-            val dueRevCount = deckWords.count { isReviewCard(it) && it.nextReviewAt <= now }
+            val newCount = deckWords.count { AnkiQueueBuilder.isNew(it) }
+            val learnCount = deckWords.count { AnkiQueueBuilder.isLearning(it) && it.nextReviewAt <= learnAheadCutoff }
+            val dueRevCount = deckWords.count { AnkiQueueBuilder.isReview(it) && it.nextReviewAt <= now }
             val masteredCount = wordsByDeck[deck.id].orEmpty().count { it.status == WordStatus.MASTERED || it.intervalDays >= 21 }
             DeckSummary(
                 deck = deck,
@@ -237,12 +242,15 @@ class WordbookViewModel(
                 availableCount = hskAvailableCounts[level] ?: 0,
                 isInstalled = deckIdSet.contains(deckId),
                 addedCount = dWords.size,
-                dueCount = dWords.count { !it.suspended && it.buriedUntil <= now && it.nextReviewAt <= now },
+                dueCount = dWords.count {
+                    !it.suspended && it.buriedUntil <= now &&
+                        (it.nextReviewAt <= now || (AnkiQueueBuilder.isLearning(it) && it.nextReviewAt <= learnAheadCutoff))
+                },
                 masteredCount = dWords.count { it.status == WordStatus.MASTERED || it.intervalDays >= 21 }
             )
         }
 
-        // Build Anki-style study queue for the selected deck (or all decks)
+        // Build Anki-faithful Recognition study queue with 20-minute Learn-Ahead rotation
         val scopedWords = if (local.activeDeckId == DeckIds.ALL) {
             words
         } else {
@@ -256,25 +264,20 @@ class WordbookViewModel(
             else -> "Reading & Saved"
         }
 
-        val dueLearn = scopedWords.filter { isLearningCard(it) && it.nextReviewAt <= now }.sortedBy { it.nextReviewAt }
         val reviewLimit = activeDeckEntity?.maxReviewsPerDay ?: settings.flashcardMaxReviewsPerDay
         val reviewDone = if (local.activeDeckId == DeckIds.ALL) logsToday.count { it.previousState == CardState.REVIEW } else (reviewTodayByDeck[local.activeDeckId] ?: 0)
-        val dueReviews = scopedWords.filter { isReviewCard(it) && it.nextReviewAt <= now }
-            .sortedBy { it.nextReviewAt }
-            .take((reviewLimit - reviewDone).coerceAtLeast(0))
-
         val newLimit = activeDeckEntity?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
         val newDone = if (local.activeDeckId == DeckIds.ALL) logsToday.count { it.previousState == CardState.NEW } else (newTodayByDeck[local.activeDeckId] ?: 0)
-        val newCards = scopedWords.filter { isNewCard(it) }
-            .sortedBy { it.nextReviewAt }
-            .take((newLimit - newDone).coerceAtLeast(0))
 
-        // Interleave like Anki: learning steps first, then reviews, then new cards
-        val queue = dueLearn + dueReviews + newCards
-        val upcomingLearnMs = scopedWords
-            .filter { isLearningCard(it) && it.nextReviewAt > now }
-            .minOfOrNull { it.nextReviewAt }
-        val waitMinutes = upcomingLearnMs?.let { (((it - now) / 60_000L).toInt()).coerceAtLeast(1) }
+        val queueResult = AnkiQueueBuilder.build(
+            scopedWords = scopedWords,
+            now = now,
+            newRemaining = (newLimit - newDone).coerceAtLeast(0),
+            reviewRemaining = (reviewLimit - reviewDone).coerceAtLeast(0),
+            lastReviewedHanzi = local.lastReviewedHanzi
+        )
+        val queue = queueResult.queue
+        val waitMinutes = queueResult.nextWaitMinutes
 
         val activeRetention = (activeDeckEntity?.desiredRetention ?: settings.fsrsDesiredRetention).toDouble()
         val frontCard = queue.firstOrNull()
@@ -320,9 +323,9 @@ class WordbookViewModel(
             filteredWords = filtered,
             studyQueue = queue,
             nextLearningWaitMinutes = waitMinutes,
-            queueNewCount = newCards.size,
-            queueLearnCount = dueLearn.size,
-            queueReviewCount = dueReviews.size,
+            queueNewCount = queueResult.newCount,
+            queueLearnCount = queueResult.learnCount,
+            queueReviewCount = queueResult.reviewCount,
             currentCardPreviews = previews,
             canUndo = local.canUndo,
             reviewedThisSession = local.reviewedThisSession,
@@ -486,8 +489,7 @@ class WordbookViewModel(
         maxReviews: Int,
         desiredRetention: Float,
         autoPlayAudio: Boolean,
-        showExampleOnFront: Boolean,
-        studyMode: FlashcardStudyMode
+        showExampleOnFront: Boolean
     ) {
         val safeNew = newPerDay.coerceIn(0, 999)
         val safeReviews = maxReviews.coerceIn(0, 9999)
@@ -495,7 +497,6 @@ class WordbookViewModel(
         viewModelScope.launch {
             preferences.updateFlashcardAutoPlayAudio(autoPlayAudio)
             preferences.updateFlashcardShowExampleOnFront(showExampleOnFront)
-            preferences.updateFlashcardStudyMode(studyMode)
             if (deckId == null || deckId == DeckIds.ALL) {
                 preferences.updateFlashcardNewCardsPerDay(safeNew)
                 preferences.updateFlashcardMaxReviewsPerDay(safeReviews)
@@ -508,13 +509,8 @@ class WordbookViewModel(
         }
     }
 
-    fun updateStudyMode(mode: FlashcardStudyMode) {
-        viewModelScope.launch {
-            preferences.updateFlashcardStudyMode(mode)
-        }
-    }
-
     fun gradeCardFsrs(word: SavedWordEntity, rating: FsrsRating) {
+        _lastReviewedHanzi.value = word.hanzi
         viewModelScope.launch {
             val activeDeck = uiState.value.decks.firstOrNull { it.deck.id == word.deckId }?.deck
             val retention = (activeDeck?.desiredRetention ?: uiState.value.settings.fsrsDesiredRetention).toDouble()
@@ -530,6 +526,7 @@ class WordbookViewModel(
     fun undoLastReview() {
         val last = undoStack.removeLastOrNull() ?: return
         _canUndo.value = undoStack.isNotEmpty()
+        _lastReviewedHanzi.value = null
         viewModelScope.launch {
             repository.undoReview(last)
             _reviewedThisSession.value = (_reviewedThisSession.value - 1).coerceAtLeast(0)

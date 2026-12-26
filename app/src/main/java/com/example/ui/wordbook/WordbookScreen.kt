@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,8 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -71,9 +72,16 @@ import com.example.ui.theme.Hsk6Color
 fun WordbookScreen(
     viewModel: WordbookViewModel,
     onOpenDictionary: () -> Unit = {},
+    activeTabOverride: WordbookTab? = null,
+    onSelectTabOverride: ((WordbookTab) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val currentTab = activeTabOverride ?: uiState.activeTab
+    val selectTab: (WordbookTab) -> Unit = { tab ->
+        viewModel.selectTab(tab)
+        onSelectTabOverride?.invoke(tab)
+    }
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
 
@@ -87,7 +95,7 @@ fun WordbookScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            if (uiState.activeTab == WordbookTab.LIST) {
+            if (currentTab == WordbookTab.LIST) {
                 FloatingActionButton(
                     onClick = { showAddDialog = true },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -184,8 +192,8 @@ fun WordbookScreen(
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     WordbookTab.entries.forEachIndexed { idx, tab ->
                         SegmentedButton(
-                            selected = uiState.activeTab == tab,
-                            onClick = { viewModel.selectTab(tab) },
+                            selected = currentTab == tab,
+                            onClick = { selectTab(tab) },
                             shape = SegmentedButtonDefaults.itemShape(index = idx, count = WordbookTab.entries.size),
                             modifier = Modifier.testTag("wordbook_tab_${tab.name.lowercase()}")
                         ) {
@@ -200,11 +208,14 @@ fun WordbookScreen(
                 }
             }
 
-            when (uiState.activeTab) {
+            when (currentTab) {
                 WordbookTab.DECKS -> {
                     WordbookDecksView(
                         uiState = uiState,
-                        onStudyDeck = viewModel::studyDeck,
+                        onStudyDeck = { deckId ->
+                            viewModel.studyDeck(deckId)
+                            onSelectTabOverride?.invoke(WordbookTab.REVIEW)
+                        },
                         onAddHskDeck = viewModel::addHskDeck,
                         onRemoveHskDeck = { level -> viewModel.removeHskDeck(level, deleteAllCards = false) },
                         onDeleteCustomDeck = viewModel::deleteCustomDeck,
@@ -226,14 +237,12 @@ fun WordbookScreen(
                         previews = uiState.currentCardPreviews,
                         reviewedThisSession = uiState.reviewedThisSession,
                         canUndo = uiState.canUndo,
-                        studyMode = uiState.settings.flashcardStudyMode,
                         autoPlayAudio = uiState.settings.flashcardAutoPlayAudio,
                         showExampleOnFront = uiState.settings.flashcardShowExampleOnFront,
                         useToneColors = uiState.settings.toneColorPinyin,
                         onSpeak = viewModel::speak,
                         onGrade = viewModel::gradeCardFsrs,
                         onUndo = viewModel::undoLastReview,
-                        onChangeStudyMode = viewModel::updateStudyMode,
                         onOpenOptions = { optionsDeckId = uiState.activeDeckId },
                         onEditCard = { editingCard = it },
                         onInspectStats = { statsCard = it },
@@ -241,7 +250,7 @@ fun WordbookScreen(
                         onSuspendCard = viewModel::toggleSuspendCard,
                         onResetCard = { viewModel.resetCard(it.hanzi) },
                         onDeleteCard = { viewModel.deleteWord(it.hanzi) },
-                        onBackToDecks = { viewModel.selectTab(WordbookTab.DECKS) },
+                        onBackToDecks = { selectTab(WordbookTab.DECKS) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -286,8 +295,13 @@ fun WordbookScreen(
                             }
 
                             item(key = "word_filters") {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(WordFilter.entries, key = { it.name }) { filter ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    WordFilter.entries.forEach { filter ->
                                         FilterChip(
                                             selected = uiState.filter == filter,
                                             onClick = { viewModel.selectFilter(filter) },
@@ -300,16 +314,19 @@ fun WordbookScreen(
 
                             if (uiState.decks.size > 1) {
                                 item(key = "deck_filters") {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        item {
-                                            FilterChip(
-                                                selected = uiState.browseDeckId == DeckIds.ALL,
-                                                onClick = { viewModel.selectBrowseDeck(DeckIds.ALL) },
-                                                label = { Text("All decks") },
-                                                shape = RoundedCornerShape(12.dp)
-                                            )
-                                        }
-                                        items(uiState.decks, key = { "b_${it.deck.id}" }) { ds ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = uiState.browseDeckId == DeckIds.ALL,
+                                            onClick = { viewModel.selectBrowseDeck(DeckIds.ALL) },
+                                            label = { Text("All decks") },
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                        uiState.decks.forEach { ds ->
                                             FilterChip(
                                                 selected = uiState.browseDeckId == ds.deck.id,
                                                 onClick = { viewModel.selectBrowseDeck(ds.deck.id) },
@@ -329,16 +346,11 @@ fun WordbookScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(28.dp),
+                                            modifier = Modifier.padding(24.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Text("No matching flashcards", style = MaterialTheme.typography.titleMedium)
-                                            Text(
-                                                text = "Add an HSK deck from the Decks tab, tap words while reading, or search the dictionary.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            Text("No matching cards", style = MaterialTheme.typography.titleMedium)
                                         }
                                     }
                                 }
@@ -393,15 +405,14 @@ fun WordbookScreen(
             settings = uiState.settings,
             currentDeck = deckObj,
             onDismiss = { optionsDeckId = null },
-            onSave = { newPerDay, maxReviews, retention, autoAudio, exampleFront, studyMode ->
+            onSave = { newPerDay, maxReviews, retention, autoAudio, exampleFront ->
                 viewModel.updateDeckAndFsrsOptions(
                     deckId = targetDeckId,
                     newPerDay = newPerDay,
                     maxReviews = maxReviews,
                     desiredRetention = retention,
                     autoPlayAudio = autoAudio,
-                    showExampleOnFront = exampleFront,
-                    studyMode = studyMode
+                    showExampleOnFront = exampleFront
                 )
                 optionsDeckId = null
             }

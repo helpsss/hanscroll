@@ -417,20 +417,13 @@ private fun QuickSitesHub(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "browser_hub_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Built-in Browser",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontFamily = NewsreaderFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Browse Qidian or any Chinese novel site, then tap Read to open chapters with pinyin and instant lookup.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Browser",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = NewsreaderFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
             }
 
             if (featured != null) {
@@ -488,16 +481,9 @@ private fun QuickSitesHub(
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "App-banner blocker & chapter parser active",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Button(
                                     onClick = { onSelectSite(featured) },
                                     shape = RoundedCornerShape(18.dp),
@@ -535,32 +521,6 @@ private fun QuickSitesHub(
 
             items(otherSites, key = { it.id }) { site ->
                 QuickSiteRow(site = site, onClick = { onSelectSite(site) })
-            }
-
-            item(key = "browser_tip") {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Tip: You can type Chinese book titles directly in the address bar to search Qidian. Once you open a chapter, tap Read at the bottom to extract clean text and next-chapter links.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
             }
         }
     }

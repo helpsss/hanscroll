@@ -58,6 +58,147 @@ object PinyinUtils {
         return ((cjkCount / 90f) + 0.5f).toInt().coerceAtLeast(1)
     }
 
+    private val validSyllableBases: Set<String> = hashSetOf(
+        "a","ai","an","ang","ao","ba","bai","ban","bang","bao","bei","ben","beng","bi","bian","biao","bie","bin","bing","bo","bu",
+        "ca","cai","can","cang","cao","ce","cen","ceng","cha","chai","chan","chang","chao","che","chen","cheng","chi","chong","chou","chu","chua","chuai","chuan","chuang","chui","chun","chuo","ci","cong","cou","cu","cuan","cui","cun","cuo",
+        "da","dai","dan","dang","dao","de","dei","den","deng","di","dia","dian","diao","die","ding","diu","dong","dou","du","duan","dui","dun","duo",
+        "e","ei","en","eng","er",
+        "fa","fan","fang","fei","fen","feng","fiao","fo","fou","fu",
+        "ga","gai","gan","gang","gao","ge","gei","gen","geng","gong","gou","gu","gua","guai","guan","guang","gui","gun","guo",
+        "ha","hai","han","hang","hao","he","hei","hen","heng","hm","hng","hong","hou","hu","hua","huai","huan","huang","hui","hun","huo",
+        "ji","jia","jian","jiang","jiao","jie","jin","jing","jiong","jiu","ju","juan","jue","jun",
+        "ka","kai","kan","kang","kao","ke","kei","ken","keng","kong","kou","ku","kua","kuai","kuan","kuang","kui","kun","kuo",
+        "la","lai","lan","lang","lao","le","lei","leng","li","lia","lian","liang","liao","lie","lin","ling","liu","lo","long","lou","lu","luan","lue","lun","luo","lv","lve","lü","lüe",
+        "m","ma","mai","man","mang","mao","me","mei","men","meng","mi","mian","miao","mie","min","ming","miu","mo","mou","mu",
+        "n","na","nai","nan","nang","nao","ne","nei","nen","neng","ng","ni","nian","niang","niao","nie","nin","ning","niu","nong","nou","nu","nuan","nue","nun","nuo","nv","nve","nü","nüe",
+        "o","ou",
+        "pa","pai","pan","pang","pao","pei","pen","peng","pi","pian","piao","pie","pin","ping","po","pou","pu",
+        "qi","qia","qian","qiang","qiao","qie","qin","qing","qiong","qiu","qu","quan","que","qun",
+        "ran","rang","rao","re","ren","reng","ri","rong","rou","ru","rua","ruan","rui","run","ruo",
+        "sa","sai","san","sang","sao","se","sen","seng","sha","shai","shan","shang","shao","she","shei","shen","sheng","shi","shou","shu","shua","shuai","shuan","shuang","shui","shun","shuo","si","song","sou","su","suan","sui","sun","suo",
+        "ta","tai","tan","tang","tao","te","tei","teng","ti","tian","tiao","tie","ting","tong","tou","tu","tuan","tui","tun","tuo",
+        "wa","wai","wan","wang","wei","wen","weng","wo","wu",
+        "xi","xia","xian","xiang","xiao","xie","xin","xing","xiong","xiu","xu","xuan","xue","xun",
+        "ya","yan","yang","yao","ye","yi","yin","ying","yo","yong","you","yu","yuan","yue","yun",
+        "za","zai","zan","zang","zao","ze","zei","zen","zeng","zha","zhai","zhan","zhang","zhao","zhe","zhei","zhen","zheng","zhi","zhong","zhou","zhu","zhua","zhuai","zhuan","zhuang","zhui","zhun","zhuo","zi","zong","zou","zu","zuan","zui","zun","zuo"
+    )
+
+    private fun countToneMarks(s: String): Int {
+        var count = 0
+        for (c in s) {
+            val t = toneMap[c]?.second
+            if (t != null && t in 1..4) count++
+        }
+        return count
+    }
+
+    private fun isValidPinyinSyllable(token: String): Boolean {
+        if (token.isEmpty() || token.length > 7) return false
+        if (countToneMarks(token) > 1) return false
+        val plain = stripTonesPreserveUmlaut(token)
+        if (plain in validSyllableBases) return true
+        if (plain.length >= 2 && plain.endsWith('r') && plain.dropLast(1) in validSyllableBases) return true
+        return false
+    }
+
+    private fun stripTonesPreserveUmlaut(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (c in s) {
+            val mapped = toneMap[c]
+            if (mapped != null) {
+                sb.append(if (mapped.first == 'v') 'ü' else mapped.first.lowercaseChar())
+            } else {
+                sb.append(c.lowercaseChar())
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Splits a pinyin string into individual syllable tokens.
+     * Fast-paths already space-separated pinyin; safely segments unspaced pinyin (e.g. "tiānhuābǎn")
+     * or apostrophe/hyphen-joined compounds ("píng’ān", "yìsī-bùgǒu") so tone coloring never merges syllables.
+     */
+    fun splitSyllables(pinyin: String): List<String> {
+        val trimmed = pinyin.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        val result = ArrayList<String>(4)
+        var i = 0
+        val n = trimmed.length
+        while (i < n) {
+            while (i < n && (trimmed[i].isWhitespace() || trimmed[i] == '-' || trimmed[i] == '–' || trimmed[i] == '—')) i++
+            val start = i
+            while (i < n && !trimmed[i].isWhitespace() && trimmed[i] != '-' && trimmed[i] != '–' && trimmed[i] != '—') i++
+            if (i > start) {
+                val raw = trimmed.substring(start, i)
+                val core = raw.trimEnd('.', ',', '!', '?', ';', ':', ')', '）')
+                if (core.isEmpty() || isValidPinyinSyllable(core)) {
+                    result.add(raw)
+                } else {
+                    val tailPunct = raw.substring(core.length)
+                    val parts = splitUnspacedWord(core)
+                    if (parts.isNotEmpty()) {
+                        for (idx in parts.indices) {
+                            result.add(if (idx == parts.lastIndex) parts[idx] + tailPunct else parts[idx])
+                        }
+                    } else {
+                        result.add(raw)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun splitUnspacedWord(word: String): List<String> {
+        val normalized = word.replace('’', '\'').replace('‘', '\'')
+        if ('\'' in normalized) {
+            val out = ArrayList<String>(4)
+            for (piece in normalized.split('\'')) {
+                if (piece.isNotEmpty()) out.addAll(splitUnspacedWord(piece))
+            }
+            return out
+        }
+        val n = normalized.length
+        if (n == 0 || n > 48) return listOf(word)
+
+        // Shortest-count DP with preference for tone-marked, longer valid Mandarin syllables
+        val bestCount = IntArray(n + 1) { Int.MAX_VALUE }
+        val bestScore = IntArray(n + 1) { Int.MIN_VALUE }
+        val nextJump = IntArray(n + 1) { -1 }
+        bestCount[n] = 0
+        bestScore[n] = 0
+
+        for (i in n - 1 downTo 0) {
+            val maxEnd = minOf(n, i + 7)
+            for (j in i + 1..maxEnd) {
+                if (bestCount[j] == Int.MAX_VALUE) continue
+                val sub = normalized.substring(i, j)
+                if (isValidPinyinSyllable(sub)) {
+                    val plain = stripTonesPreserveUmlaut(sub)
+                    val isErhua = plain !in validSyllableBases && plain.endsWith('r')
+                    val score = bestScore[j] + (j - i) * 2 - (if (isErhua) 3 else 0) + (if (countToneMarks(sub) == 1) 4 else 0)
+                    val count = bestCount[j] + 1
+                    if (count < bestCount[i] || (count == bestCount[i] && score > bestScore[i])) {
+                        bestCount[i] = count
+                        bestScore[i] = score
+                        nextJump[i] = j
+                    }
+                }
+            }
+        }
+
+        if (nextJump[0] == -1) return listOf(word)
+        val tokens = ArrayList<String>(bestCount[0])
+        var pos = 0
+        while (pos < n && nextJump[pos] > pos) {
+            tokens.add(normalized.substring(pos, nextJump[pos]))
+            pos = nextJump[pos]
+        }
+        return if (pos == n) tokens else listOf(word)
+    }
+
     fun splitParagraphs(text: String): List<String> {
         return text
             .replace("\r\n", "\n")

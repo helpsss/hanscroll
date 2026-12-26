@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -205,7 +208,9 @@ fun WordAnchorPopover(
     useToneColors: Boolean,
     onSpeak: () -> Unit,
     onToggleSave: () -> Unit,
-    onEditDetails: () -> Unit
+    onEditDetails: () -> Unit,
+    onInspectCharacter: (CharacterBreakdownItem) -> Unit = {},
+    onReturnToParent: () -> Unit = {}
 ) {
     val context = LocalContext.current
     AnchoredCalloutBubble(
@@ -214,14 +219,39 @@ fun WordAnchorPopover(
         safeTopPx = safeTopPx,
         safeBottomPx = safeBottomPx,
         palette = palette,
-        minWidth = 228.dp,
-        maxWidth = 324.dp,
+        minWidth = 240.dp,
+        maxWidth = 336.dp,
         testTag = "word_anchor_popover"
     ) { _, borderColor ->
         Column(
             modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            if (word.parentWord != null) {
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onReturnToParent)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("popover_back_to_parent"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to ${word.parentWord.hanzi}",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = word.parentWord.hanzi,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -339,6 +369,57 @@ fun WordAnchorPopover(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp, end = 8.dp)
                 )
+            }
+
+            if (word.characterBreakdown.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, end = 8.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    word.characterBreakdown.forEach { item ->
+                        Surface(
+                            onClick = { onInspectCharacter(item) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = palette.surface.copy(alpha = 0.78f),
+                            border = BorderStroke(0.75.dp, borderColor.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .widthIn(min = 66.dp, max = 104.dp)
+                                .testTag("popover_char_${item.char}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = item.char,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.text,
+                                    maxLines = 1
+                                )
+                                ToneColoredPinyinText(
+                                    pinyin = item.pinyin,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    useToneColors = useToneColors,
+                                    isDark = palette.isDark,
+                                    fallbackColor = palette.secondaryText,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = item.shortGloss,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = palette.secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Footer strip: source indicator + Open in Pleco link

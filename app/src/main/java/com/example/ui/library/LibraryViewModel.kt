@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.ArticleEntity
 import com.example.data.local.ChapterGrouping
 import com.example.data.local.OnlineBookGroup
+import com.example.data.local.PreferencesRepository
 import com.example.data.local.SeriesChapterEntity
 import com.example.data.local.SeriesEntity
 import com.example.data.remote.ArticleFetcher
@@ -92,11 +93,17 @@ data class LibraryUiState(
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class LibraryViewModel(
     private val repository: HanScrollRepository,
+    private val preferences: PreferencesRepository,
     private val articleFetcher: ArticleFetcher,
     private val seriesDownloader: SeriesDownloader
 ) : ViewModel() {
 
-    private val _selectedSection = MutableStateFlow(LibrarySection.LOCAL)
+    private val initialSection = if (preferences.getCachedHasBookmarkedOnline()) {
+        LibrarySection.ONLINE
+    } else {
+        LibrarySection.LOCAL
+    }
+    private val _selectedSection = MutableStateFlow(initialSection)
     @Volatile
     private var hasManualSectionSelection = false
     private val _selectedFilter = MutableStateFlow(LibraryFilter.ALL)
@@ -223,6 +230,8 @@ class LibraryViewModel(
         } else ""
 
         val ungroupedSeriesCount = sb.series.count { s -> allOnlineGroups.none { it.seriesId == s.id } }
+        val hasBookmarkedOnline = onlineList.any { it.isBookmarked } || sb.series.isNotEmpty()
+        preferences.setCachedHasBookmarkedOnline(hasBookmarkedOnline)
 
         LibraryUiState(
             articles = articles,
@@ -252,17 +261,18 @@ class LibraryViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = LibraryUiState()
+        initialValue = LibraryUiState(selectedSection = initialSection)
     )
 
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
-            if (!hasManualSectionSelection) {
-                val initialArticles = repository.articles.first()
-                val initialSeries = repository.series.first()
-                val hasBookmarkedOnline = initialArticles.any { isOnlineArticle(it) && it.isBookmarked } ||
-                    initialSeries.isNotEmpty()
+            val initialArticles = repository.articles.first()
+            val initialSeries = repository.series.first()
+            val hasBookmarkedOnline = initialArticles.any { isOnlineArticle(it) && it.isBookmarked } ||
+                initialSeries.isNotEmpty()
+            preferences.setCachedHasBookmarkedOnline(hasBookmarkedOnline)
+            if (!hasManualSectionSelection && _selectedSection.value != (if (hasBookmarkedOnline) LibrarySection.ONLINE else LibrarySection.LOCAL)) {
                 _selectedSection.value = if (hasBookmarkedOnline) {
                     LibrarySection.ONLINE
                 } else {

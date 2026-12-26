@@ -27,6 +27,13 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Medium)
 )
 
+/**
+ * Dedicated Pinyin typeface using Android's system SansSerif (Roboto), which includes full
+ * Latin Extended-A/B Pinyin diacritics (ā á ǎ à ē é ě è ī í ǐ ì ō ó ǒ ò ū ú ǔ ù ǖ ǘ ǚ ǜ)
+ * natively so plain and tone-marked letters always render with identical widths and weight.
+ */
+val PinyinFontFamily: FontFamily = FontFamily.SansSerif
+
 val HanScrollTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = NewsreaderFontFamily,
