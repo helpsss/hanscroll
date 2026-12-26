@@ -243,7 +243,7 @@ object ReaderTextEngine {
             val pt = list[i]
             val tok = pt.token
             val isSaved = tok.isCjk && (tok.isSaved || savedHanziSet.contains(tok.text))
-            val hw = paints.measureHanzi(tok.text, isSaved)
+            val hw = paints.measureHanzi(tok.text, isSaved = false)
             hanziW[i] = hw
 
             val hskLevel = tok.entry?.hskLevel ?: 0
@@ -440,7 +440,6 @@ object ReaderTextEngine {
             val bgArgb = when {
                 isSelected -> highlightBgArgb
                 isTranslated || isSpeaking -> activeSentenceBgArgb
-                isSaved -> savedBgArgb
                 else -> 0
             }
             if (bgArgb != 0) {
@@ -476,7 +475,7 @@ object ReaderTextEngine {
                 tok.text,
                 layout.hanziX[i],
                 layout.hanziBaselineY[i],
-                if (isSaved) sPaint else hPaint
+                hPaint
             )
 
             val uc = layout.underlineColorArgb[i]

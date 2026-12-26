@@ -44,16 +44,20 @@ object ChineseDictionary {
         }
     }
 
+    /** Bump whenever segmentation rules change to auto-refresh persisted story caches. */
+    const val SEGMENTER_VERSION = 2
+
     /**
      * Compact table of everyday primary readings for high-frequency polyphonic characters
-     * where CC-CEDICT's first listed reading is sometimes an uncommon surname or literary reading.
+     * aligned with Official HSK 3.0 primary readings.
      */
     private val polyphonicPinyinOverrides: Map<String, String> = mapOf(
         "的" to "de",
         "了" to "le",
         "着" to "zhe",
         "得" to "de",
-        "地" to "dì",
+        "地" to "de",
+        "吧" to "ba",
         "和" to "hé",
         "为" to "wèi",
         "行" to "xíng",
@@ -62,7 +66,6 @@ object ChineseDictionary {
         "乐" to "lè",
         "还" to "hái",
         "都" to "dōu",
-        "重" to "zhòng",
         "好" to "hǎo",
         "少" to "shǎo",
         "发" to "fā",
@@ -70,13 +73,11 @@ object ChineseDictionary {
         "分" to "fēn",
         "看" to "kàn",
         "说" to "shuō",
-        "只" to "zhǐ",
         "没" to "méi",
         "那" to "nà",
         "哪" to "nǎ",
         "要" to "yào",
         "中" to "zhōng",
-        "种" to "zhǒng",
         "大" to "dà",
         "觉" to "jué",
         "教" to "jiào",
@@ -110,6 +111,10 @@ object ChineseDictionary {
         "藏" to "cáng"
     )
 
+    private val compositionalLocatives = setOf(
+        '里', '上', '下', '中', '外', '内', '前', '后', '旁', '边'
+    )
+
     val isDictionaryLoaded: Boolean
         get() = CcCedictStore.isLoaded
 
@@ -129,6 +134,7 @@ object ChineseDictionary {
             if (cedictOk) {
                 _readyVersion.value += 1
             }
+            TatoebaStore.ensureLoaded(appContext)
             val hanLpOk = HanLpEngine.ensureInitialized()
             if (hanLpOk) {
                 _readyVersion.value += 1
@@ -315,7 +321,36 @@ object ChineseDictionary {
             }
 
             if (!merged) {
-                result.add(cur.word to curIsName)
+                val word = cur.word
+                val isCompositionalPlaceFalsePositive = cur.isPlaceName &&
+                    word.length == 2 &&
+                    word.last() in compositionalLocatives
+                val shouldSplitNonDictionary = CcCedictStore.isLoaded &&
+                    word.length >= 2 &&
+                    !curIsName &&
+                    !cur.isOrgName &&
+                    (!cur.isPlaceName || isCompositionalPlaceFalsePositive) &&
+                    !savedWords.containsKey(word) &&
+                    !detectedNames.contains(word) &&
+                    !hasEntry(word)
+
+                if (shouldSplitNonDictionary) {
+                    val parts = segmentCjkRunBmm(
+                        run = word,
+                        savedWords = savedWords,
+                        detectedNames = detectedNames,
+                        maxWordLen = word.length - 1
+                    )
+                    if (parts.size > 1) {
+                        for (part in parts) {
+                            result.add(part to false)
+                        }
+                    } else {
+                        result.add(word to curIsName)
+                    }
+                } else {
+                    result.add(word to curIsName)
+                }
                 i++
             }
         }

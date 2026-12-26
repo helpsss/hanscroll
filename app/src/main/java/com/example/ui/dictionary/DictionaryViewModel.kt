@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -74,12 +75,16 @@ class DictionaryViewModel(
         Triple(q, hsk, ChineseDictionary.search(q, hsk))
     }.flowOn(Dispatchers.Default)
 
+    private val savedHanziSetFlow = repository.savedHanziList
+        .map { it.toHashSet() as Set<String> }
+        .flowOn(Dispatchers.Default)
+
     val uiState: StateFlow<DictionaryUiState> = combine(
         searchResultsFlow,
-        repository.savedWords,
+        savedHanziSetFlow,
         repository.decks,
         _selection
-    ) { (query, hsk, results), saved, decks, sel ->
+    ) { (query, hsk, results), savedSet, decks, sel ->
         val effectiveDecks = decks.ifEmpty {
             listOf(
                 FlashcardDeckEntity(
@@ -93,7 +98,7 @@ class DictionaryViewModel(
             query = query,
             selectedHsk = hsk,
             results = results,
-            savedHanziSet = saved.map(SavedWordEntity::hanzi).toSet(),
+            savedHanziSet = savedSet,
             decks = effectiveDecks,
             totalLexiconSize = ChineseDictionary.totalEntryCount,
             isDictionaryLoaded = ChineseDictionary.isDictionaryLoaded,
@@ -108,7 +113,6 @@ class DictionaryViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = DictionaryUiState(
-            results = ChineseDictionary.search("", null),
             totalLexiconSize = ChineseDictionary.totalEntryCount,
             isDictionaryLoaded = ChineseDictionary.isDictionaryLoaded
         )
@@ -156,17 +160,18 @@ class DictionaryViewModel(
                 repository.deleteWord(entry.hanzi)
                 _selection.value = _selection.value.copy(feedback = "Removed \"${entry.hanzi}\" from flashcards.")
             } else {
+                val primaryDef = entry.primaryDefinition.ifBlank { entry.definition }
                 val ex = ExampleSentenceProvider.primaryExampleFor(
-                    entry.hanzi, entry.pinyin, entry.definition, entry.hskLevel, cachedLibraryBodies
+                    entry.hanzi, entry.pinyin, primaryDef, entry.hskLevel, cachedLibraryBodies
                 )
                 repository.saveWord(
                     hanzi = entry.hanzi,
                     pinyin = entry.pinyin,
-                    definition = entry.definition,
+                    definition = primaryDef,
                     hskLevel = entry.hskLevel,
-                    contextSentence = ex.chinese,
-                    examplePinyin = ex.pinyin,
-                    exampleTranslation = ex.english,
+                    contextSentence = ex?.chinese.orEmpty(),
+                    examplePinyin = ex?.pinyin.orEmpty(),
+                    exampleTranslation = ex?.english.orEmpty(),
                     deckId = DeckIds.SAVED
                 )
                 _selection.value = _selection.value.copy(feedback = "Added \"${entry.hanzi}\" to Reading & Saved.")
@@ -176,19 +181,20 @@ class DictionaryViewModel(
 
     fun addEntryToDeck(entry: DictionaryEntry, deckId: String, example: ExampleSentence?) {
         viewModelScope.launch {
+            val primaryDef = entry.primaryDefinition.ifBlank { entry.definition }
             val chosen = example ?: ExampleSentenceProvider.primaryExampleFor(
-                entry.hanzi, entry.pinyin, entry.definition, entry.hskLevel, cachedLibraryBodies
+                entry.hanzi, entry.pinyin, primaryDef, entry.hskLevel, cachedLibraryBodies
             )
-            val enText = chosen.english.ifBlank {
+            val enText = chosen?.english?.ifBlank {
                 _selection.value.translations[chosen.chinese].orEmpty()
-            }
+            }.orEmpty()
             repository.saveWord(
                 hanzi = entry.hanzi,
                 pinyin = entry.pinyin,
-                definition = entry.definition,
+                definition = primaryDef,
                 hskLevel = entry.hskLevel,
-                contextSentence = chosen.chinese,
-                examplePinyin = chosen.pinyin,
+                contextSentence = chosen?.chinese.orEmpty(),
+                examplePinyin = chosen?.pinyin.orEmpty(),
                 exampleTranslation = enText,
                 deckId = deckId
             )

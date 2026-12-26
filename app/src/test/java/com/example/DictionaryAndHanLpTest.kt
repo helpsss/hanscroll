@@ -149,4 +149,121 @@ class DictionaryAndHanLpTest {
             located.activeClause.text.contains("窗帘")
         )
     }
+
+    @Test
+    fun officialHsk3ReadingsAndCompositionalSplittingWorkCorrectly() {
+        val asset = File("src/main/assets/cc_cedict.dat")
+        assertTrue(asset.exists())
+        asset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
+        assertTrue(HanLpEngine.ensureInitialized())
+
+        // Official HSK 3.0 primary readings & beginner-friendly definitions
+        val ba = ChineseDictionary.lookup("吧")
+        assertNotNull(ba)
+        assertEquals(1, ba!!.hskLevel)
+        assertEquals("ba", ba.pinyin)
+        assertTrue("Expected particle sense for 吧, got '${ba.primaryDefinition}'", ba.primaryDefinition.contains("particle", ignoreCase = true))
+
+        val dou = ChineseDictionary.lookup("都")
+        assertNotNull(dou)
+        assertEquals(1, dou!!.hskLevel)
+        assertEquals("dōu", dou.pinyin)
+        assertTrue("Expected 'all' sense for 都, got '${dou.primaryDefinition}'", dou.primaryDefinition.contains("all", ignoreCase = true))
+
+        val jia = ChineseDictionary.lookup("家")
+        assertNotNull(jia)
+        assertEquals(1, jia!!.hskLevel)
+        assertEquals("jiā", jia.pinyin)
+        assertTrue("Expected home/family sense for 家, got '${jia.primaryDefinition}'", jia.primaryDefinition.contains("home", ignoreCase = true) || jia.primaryDefinition.contains("family", ignoreCase = true))
+
+        val xing = ChineseDictionary.lookup("行")
+        assertNotNull(xing)
+        assertEquals("xíng", xing!!.pinyin)
+
+        // Compositional non-dictionary token '店里' must split into '店' + '里', while real dictionary entries '家里' / '心里' stay intact
+        val (shopTokens, _) = ChineseDictionary.segmentParagraph("店里很干净，也很安静。")
+        val shopWords = shopTokens.filter { it.isCjk }.map { it.text }
+        assertTrue("Expected 店里 to be split into 店 and 里, got $shopWords", !shopWords.contains("店里") && shopWords.contains("店") && shopWords.contains("里"))
+
+        val (homeTokens, _) = ChineseDictionary.segmentParagraph("他家里和心里都很踏实。")
+        val homeWords = homeTokens.filter { it.isCjk }.map { it.text }
+        assertTrue("Expected real dictionary words 家里 and 心里 to stay intact, got $homeWords", homeWords.contains("家里") && homeWords.contains("心里"))
+    }
+
+    @Test
+    fun tatoebaStoreAndExampleProviderReturnAuthenticSentencesWithoutPlaceholders() {
+        val dictAsset = File("src/main/assets/cc_cedict.dat")
+        dictAsset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
+        val tatAsset = File("src/main/assets/tatoeba_zh.dat")
+        assertTrue("tatoeba_zh.dat must exist", tatAsset.exists())
+        tatAsset.inputStream().use { stream ->
+            assertTrue(com.example.data.dictionary.TatoebaStore.loadFromGzipStream(stream))
+        }
+        assertTrue("Expected >10,000 direct HSK 3.0 examples, got ${com.example.data.dictionary.TatoebaStore.directCount}", com.example.data.dictionary.TatoebaStore.directCount > 10_000)
+        assertTrue("Expected >20,000 Tatoeba pairs, got ${com.example.data.dictionary.TatoebaStore.tatoebaCount}", com.example.data.dictionary.TatoebaStore.tatoebaCount > 20_000)
+
+        val baEx = com.example.data.dictionary.ExampleSentenceProvider.primaryExampleFor("吧", "ba", "particle", 1)
+        assertNotNull("Expected authentic example for 吧", baEx)
+        assertTrue("Example for 吧 must contain 吧: ${baEx!!.chinese}", baEx.chinese.contains("吧"))
+        assertTrue("Example must have English translation", baEx.english.isNotBlank())
+        assertTrue("Must not be legacy placeholder", !com.example.data.dictionary.ExampleSentenceProvider.isLegacyPlaceholder(baEx.chinese, baEx.english))
+
+        val ceilingEx = com.example.data.dictionary.ExampleSentenceProvider.primaryExampleFor("天花板", "tiān huā bǎn", "ceiling", 0)
+        assertNotNull("Expected Tatoeba example for non-HSK word 天花板", ceilingEx)
+        assertTrue(ceilingEx!!.chinese.contains("天花板"))
+
+        // Legacy placeholder detection works
+        assertTrue(com.example.data.dictionary.ExampleSentenceProvider.isLegacyPlaceholder("这个句子里有「吧」。", "This sentence uses \"吧\"."))
+        assertTrue(com.example.data.dictionary.ExampleSentenceProvider.isLegacyPlaceholder("他经常学习。", "He often studies."))
+
+        // Rare nonsense word returns null rather than a fabricated placeholder
+        val missingEx = com.example.data.dictionary.ExampleSentenceProvider.primaryExampleFor("龖龘龖", "dá dá dá", "rare", 0)
+        assertEquals(null, missingEx)
+    }
+
+    @Test
+    fun segmentCacheCodecRoundTripsAndLibrarySectionOrderIsOnlineFirst() {
+        val dictAsset = File("src/main/assets/cc_cedict.dat")
+        dictAsset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
+        HanLpEngine.ensureInitialized()
+
+        val sampleBody = "周明瑞推开木门，走进店里。\n店里很安静。"
+        val detectedNames = ChineseDictionary.detectCharacterNames(sampleBody)
+        val (p1, nextIdx) = ChineseDictionary.segmentParagraph("周明瑞推开木门，走进店里。", sentenceOffset = 0, detectedNames = detectedNames)
+        val (p2, _) = ChineseDictionary.segmentParagraph("店里很安静。", sentenceOffset = nextIdx, detectedNames = detectedNames)
+        val payload = com.example.data.dictionary.CachedSegmentationPayload(
+            titleTokens = ChineseDictionary.segmentParagraph("第一章", sentenceOffset = 0, detectedNames = detectedNames).first,
+            bookTitleTokens = null,
+            paragraphTokens = listOf(p1, p2),
+            sentences = listOf("周明瑞推开木门，走进店里。", "店里很安静。")
+        )
+        val encoded = com.example.data.dictionary.SegmentCacheCodec.encode(payload)
+        assertTrue("Encoded segment cache should be non-empty", encoded.isNotEmpty())
+
+        val decoded = com.example.data.dictionary.SegmentCacheCodec.decode(encoded)
+        assertNotNull("SegmentCacheCodec must decode cleanly", decoded)
+        assertEquals(payload.paragraphTokens.size, decoded!!.paragraphTokens.size)
+        assertEquals(payload.sentences, decoded.sentences)
+        assertEquals(payload.titleTokens?.map { it.text }, decoded.titleTokens?.map { it.text })
+        for (pIdx in payload.paragraphTokens.indices) {
+            val origPara = payload.paragraphTokens[pIdx]
+            val restPara = decoded.paragraphTokens[pIdx]
+            assertEquals(origPara.size, restPara.size)
+            for (tIdx in origPara.indices) {
+                val orig = origPara[tIdx]
+                val restored = restPara[tIdx]
+                assertEquals(orig.text, restored.text)
+                assertEquals(orig.isCjk, restored.isCjk)
+                assertEquals(orig.isDetectedName, restored.isDetectedName)
+                assertEquals(orig.sentenceIndex, restored.sentenceIndex)
+                assertEquals(orig.entry?.hanzi, restored.entry?.hanzi)
+            }
+        }
+
+        // Library tabs: Online on left, Local on right
+        assertEquals(
+            listOf(com.example.ui.library.LibrarySection.ONLINE, com.example.ui.library.LibrarySection.LOCAL),
+            com.example.ui.library.LibrarySection.entries
+        )
+    }
 }

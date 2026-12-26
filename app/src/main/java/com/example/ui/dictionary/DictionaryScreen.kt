@@ -3,6 +3,7 @@ package com.example.ui.dictionary
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,9 +65,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.ui.platform.LocalContext
 import com.example.R
-import com.example.data.dictionary.ChineseExampleSentences
 import com.example.data.dictionary.DictionaryEntry
 import com.example.data.dictionary.ExampleSentence
+import com.example.data.dictionary.ExampleSentenceProvider
 import com.example.data.local.DeckIds
 import com.example.data.local.FlashcardDeckEntity
 import com.example.ui.components.FrequencyBadge
@@ -183,17 +184,20 @@ fun DictionaryScreen(
                     )
                 }
 
-                item(key = "dict_hsk_filters") {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            FilterChip(
-                                selected = uiState.selectedHsk == null,
-                                onClick = { viewModel.selectHsk(null) },
-                                label = { Text("All HSK") },
-                                shape = RoundedCornerShape(12.dp)
-                            )
-                        }
-                        items((1..7).toList(), key = { it }) { level ->
+                item(key = "dict_hsk_filters", contentType = "filters") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = uiState.selectedHsk == null,
+                            onClick = { viewModel.selectHsk(null) },
+                            label = { Text("All HSK") },
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        for (level in 1..7) {
                             FilterChip(
                                 selected = uiState.selectedHsk == level,
                                 onClick = { viewModel.selectHsk(level) },
@@ -205,7 +209,7 @@ fun DictionaryScreen(
                 }
 
                 if (uiState.results.isEmpty()) {
-                    item(key = "dict_empty") {
+                    item(key = "dict_empty", contentType = "empty") {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -226,14 +230,18 @@ fun DictionaryScreen(
                         }
                     }
                 } else {
-                    items(uiState.results, key = { it.hanzi }) { entry ->
+                    items(
+                        items = uiState.results,
+                        key = { it.hanzi },
+                        contentType = { "entry" }
+                    ) { entry ->
                         DictionaryResultRow(
                             entry = entry,
                             isSaved = uiState.savedHanziSet.contains(entry.hanzi),
                             isDark = isDark,
-                            onTap = { viewModel.openEntryDetail(entry) },
-                            onSpeak = { viewModel.speak(entry.hanzi) },
-                            onToggleSave = { viewModel.toggleSave(entry) }
+                            onTap = viewModel::openEntryDetail,
+                            onSpeak = viewModel::speak,
+                            onToggleSave = viewModel::toggleSave
                         )
                     }
                 }
@@ -275,17 +283,17 @@ private fun DictionaryResultRow(
     entry: DictionaryEntry,
     isSaved: Boolean,
     isDark: Boolean,
-    onTap: () -> Unit,
-    onSpeak: () -> Unit,
-    onToggleSave: () -> Unit
+    onTap: (DictionaryEntry) -> Unit,
+    onSpeak: (String) -> Unit,
+    onToggleSave: (DictionaryEntry) -> Unit
 ) {
     val snippet = remember(entry.hanzi) {
-        ChineseExampleSentences.directMap[entry.hanzi]?.firstOrNull()
+        ExampleSentenceProvider.quickSnippetFor(entry.hanzi)
     }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onTap),
+            .clickable { onTap(entry) },
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -343,7 +351,7 @@ private fun DictionaryResultRow(
                 }
             }
 
-            IconButton(onClick = onSpeak) {
+            IconButton(onClick = { onSpeak(entry.hanzi) }) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                     contentDescription = stringResource(R.string.cd_speak_word),
@@ -351,7 +359,7 @@ private fun DictionaryResultRow(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            IconButton(onClick = onToggleSave) {
+            IconButton(onClick = { onToggleSave(entry) }) {
                 Icon(
                     imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                     contentDescription = if (isSaved) stringResource(R.string.cd_remove_word) else stringResource(R.string.cd_save_word),
@@ -465,67 +473,69 @@ private fun WordDetailSheetContent(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (examples.isNotEmpty()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        Text("Example Sentences", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text("Example Sentences", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
 
-        examples.forEach { ex ->
-            val translated = ex.english.ifBlank { translatedSentences[ex.chinese].orEmpty() }
-            val isTranslating = translatingSentence == ex.chinese
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            examples.forEach { ex ->
+                val translated = ex.english.ifBlank { translatedSentences[ex.chinese].orEmpty() }
+                val isTranslating = translatingSentence == ex.chinese
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(ex.sourceLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        Row {
-                            if (translated.isBlank()) {
-                                TextButton(
-                                    onClick = { onTranslate(ex.chinese) },
-                                    enabled = !isTranslating
-                                ) {
-                                    if (isTranslating) {
-                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Translate")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(ex.sourceLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            Row {
+                                if (translated.isBlank()) {
+                                    TextButton(
+                                        onClick = { onTranslate(ex.chinese) },
+                                        enabled = !isTranslating
+                                    ) {
+                                        if (isTranslating) {
+                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Translate")
+                                        }
                                     }
                                 }
-                            }
-                            IconButton(onClick = { onSpeak(ex.chinese) }) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = "Speak example sentence",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                IconButton(onClick = { onSpeak(ex.chinese) }) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = "Speak example sentence",
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
-                    }
-                    Text(ex.chinese, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-                    if (ex.pinyin.isNotBlank()) {
-                        ToneColoredPinyinText(
-                            pinyin = ex.pinyin,
-                            style = MaterialTheme.typography.bodySmall,
-                            useToneColors = true,
-                            isDark = isDark,
-                            fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 4
-                        )
-                    }
-                    if (translated.isNotBlank()) {
-                        Text(translated, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(ex.chinese, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                        if (ex.pinyin.isNotBlank()) {
+                            ToneColoredPinyinText(
+                                pinyin = ex.pinyin,
+                                style = MaterialTheme.typography.bodySmall,
+                                useToneColors = true,
+                                isDark = isDark,
+                                fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 4
+                            )
+                        }
+                        if (translated.isNotBlank()) {
+                            Text(translated, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }

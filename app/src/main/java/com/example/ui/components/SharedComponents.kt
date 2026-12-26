@@ -2,12 +2,14 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
@@ -16,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,19 +117,21 @@ fun HskBadge(
     }
 }
 
+private val HSK_UNDERLINE_LEVELS = listOf(1, 2, 3, 4, 5, 6, 7)
+
 @Composable
 fun HskUnderlineLevelSelector(
     selectedLevels: Set<Int>,
     onToggleLevel: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val levels = listOf(1, 2, 3, 4, 5, 6, 7)
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(levels.size, key = { levels[it] }) { idx ->
-            val level = levels[idx]
+        HSK_UNDERLINE_LEVELS.forEach { level ->
             val selected = level in selectedLevels
             val accent = hskBadgeColor(level)
             val label = if (level == 7) "HSK 7–9" else "HSK $level"
@@ -274,6 +279,8 @@ fun buildToneColoredPinyin(
     }
 }
 
+private val WHITESPACE_SPLIT_REGEX = Regex("\\s+")
+
 /**
  * Colors each Hanzi character with the exact same color as its matching pinyin syllable
  * (or the user's custom solid pinyin color when tone coloring is off).
@@ -295,7 +302,7 @@ fun buildToneColoredHanzi(
             }
         }
     }
-    val syllables = pinyin.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val syllables = pinyin.trim().split(WHITESPACE_SPLIT_REGEX).filter { it.isNotEmpty() }
     return buildAnnotatedString {
         var sylIdx = 0
         for (ch in hanzi) {
@@ -339,8 +346,11 @@ fun ToneColoredPinyinText(
 ) {
     val config = LocalPinyinColors.current
     val resolvedColor = if (useToneColors) fallbackColor else resolvedSolidPinyinColor(config, fallbackColor)
+    val annotated = remember(pinyin, useToneColors, isDark, fallbackColor, config) {
+        buildToneColoredPinyin(pinyin, useToneColors, isDark, fallbackColor, config)
+    }
     Text(
-        text = buildToneColoredPinyin(pinyin, useToneColors, isDark, fallbackColor, config),
+        text = annotated,
         style = style,
         color = resolvedColor,
         maxLines = maxLines,
@@ -362,8 +372,11 @@ fun ToneColoredHanziText(
 ) {
     val config = LocalPinyinColors.current
     val resolvedColor = if (useToneColors) fallbackColor else resolvedSolidPinyinColor(config, fallbackColor)
+    val annotated = remember(hanzi, pinyin, useToneColors, isDark, fallbackColor, config) {
+        buildToneColoredHanzi(hanzi, pinyin, useToneColors, isDark, fallbackColor, config)
+    }
     Text(
-        text = buildToneColoredHanzi(hanzi, pinyin, useToneColors, isDark, fallbackColor, config),
+        text = annotated,
         style = style,
         color = resolvedColor,
         maxLines = maxLines,

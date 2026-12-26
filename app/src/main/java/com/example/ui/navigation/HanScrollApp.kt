@@ -1,6 +1,6 @@
 package com.example.ui.navigation
 
-import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
@@ -31,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -62,8 +65,10 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import com.example.ui.wordbook.WordbookScreen
 import com.example.ui.wordbook.WordbookViewModel
+import kotlinx.coroutines.launch
 
 object HanScrollRoutes {
+    const val MAIN_TABS = "main_tabs"
     const val LIBRARY = "library"
     const val BROWSER = "browser"
     const val DICTIONARY = "dictionary"
@@ -74,7 +79,14 @@ object HanScrollRoutes {
     fun reader(articleId: Long) = "reader/$articleId"
 }
 
+private const val PAGE_LIBRARY = 0
+private const val PAGE_BROWSER = 1
+private const val PAGE_DICTIONARY = 2
+private const val PAGE_WORDBOOK = 3
+private const val PAGE_SETTINGS = 4
+
 private data class TopDestination(
+    val pageIndex: Int,
     val route: String,
     val labelRes: Int,
     val selectedIcon: ImageVector,
@@ -84,6 +96,7 @@ private data class TopDestination(
 
 private val topDestinations = listOf(
     TopDestination(
+        pageIndex = PAGE_LIBRARY,
         route = HanScrollRoutes.LIBRARY,
         labelRes = R.string.nav_library,
         selectedIcon = Icons.AutoMirrored.Filled.MenuBook,
@@ -91,6 +104,7 @@ private val topDestinations = listOf(
         testTag = "nav_library"
     ),
     TopDestination(
+        pageIndex = PAGE_BROWSER,
         route = HanScrollRoutes.BROWSER,
         labelRes = R.string.nav_browser,
         selectedIcon = Icons.Filled.Language,
@@ -98,6 +112,7 @@ private val topDestinations = listOf(
         testTag = "nav_browser"
     ),
     TopDestination(
+        pageIndex = PAGE_DICTIONARY,
         route = HanScrollRoutes.DICTIONARY,
         labelRes = R.string.nav_dictionary,
         selectedIcon = Icons.Filled.Search,
@@ -105,6 +120,7 @@ private val topDestinations = listOf(
         testTag = "nav_dictionary"
     ),
     TopDestination(
+        pageIndex = PAGE_WORDBOOK,
         route = HanScrollRoutes.WORDBOOK,
         labelRes = R.string.nav_wordbook,
         selectedIcon = Icons.Filled.Bookmarks,
@@ -112,6 +128,7 @@ private val topDestinations = listOf(
         testTag = "nav_wordbook"
     ),
     TopDestination(
+        pageIndex = PAGE_SETTINGS,
         route = HanScrollRoutes.SETTINGS,
         labelRes = R.string.nav_settings,
         selectedIcon = Icons.Filled.Settings,
@@ -125,32 +142,29 @@ fun HanScrollApp(container: AppContainer) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showTopLevelNav = topDestinations.any { it.route == currentRoute }
+    val showTopLevelNav = currentRoute == null || currentRoute == HanScrollRoutes.MAIN_TABS
     val appSettings by container.preferences.settings.collectAsStateWithLifecycle(initialValue = ReaderSettings())
     val pendingBrowserUrl by container.pendingBrowserUrl.collectAsStateWithLifecycle()
 
-    val navigateTab: (String) -> Unit = { route ->
-        if (route == HanScrollRoutes.LIBRARY) {
-            val popped = navController.popBackStack(HanScrollRoutes.LIBRARY, inclusive = false)
-            if (!popped) {
-                navController.navigate(HanScrollRoutes.LIBRARY) {
-                    launchSingleTop = true
-                }
-            }
-        } else {
-            navController.navigate(route) {
-                popUpTo(HanScrollRoutes.LIBRARY) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
+    val pagerState = rememberPagerState(initialPage = PAGE_LIBRARY) { topDestinations.size }
+    val scope = rememberCoroutineScope()
+
+    val navigateToPage: (Int) -> Unit = { targetPage ->
+        if (currentRoute != HanScrollRoutes.MAIN_TABS) {
+            navController.popBackStack(HanScrollRoutes.MAIN_TABS, inclusive = false)
+        }
+        scope.launch {
+            pagerState.animateScrollToPage(targetPage.coerceIn(0, topDestinations.lastIndex))
         }
     }
 
     val openUrlInBrowser: (String) -> Unit = { url ->
         container.requestBrowserUrl(url)
-        navController.navigate(HanScrollRoutes.BROWSER) {
-            popUpTo(HanScrollRoutes.LIBRARY) { saveState = true }
-            launchSingleTop = true
+        if (currentRoute != HanScrollRoutes.MAIN_TABS) {
+            navController.popBackStack(HanScrollRoutes.MAIN_TABS, inclusive = false)
+        }
+        scope.launch {
+            pagerState.animateScrollToPage(PAGE_BROWSER)
         }
     }
 
@@ -169,10 +183,10 @@ fun HanScrollApp(container: AppContainer) {
                             modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                         ) {
                             topDestinations.forEach { dest ->
-                                val selected = currentRoute == dest.route
+                                val selected = pagerState.currentPage == dest.pageIndex
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { navigateTab(dest.route) },
+                                    onClick = { navigateToPage(dest.pageIndex) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -202,10 +216,10 @@ fun HanScrollApp(container: AppContainer) {
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
                             topDestinations.forEach { dest ->
-                                val selected = currentRoute == dest.route
+                                val selected = pagerState.currentPage == dest.pageIndex
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = { navigateTab(dest.route) },
+                                    onClick = { navigateToPage(dest.pageIndex) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -221,11 +235,11 @@ fun HanScrollApp(container: AppContainer) {
 
                     NavHost(
                         navController = navController,
-                        startDestination = HanScrollRoutes.LIBRARY,
+                        startDestination = HanScrollRoutes.MAIN_TABS,
                         modifier = Modifier.weight(1f)
                     ) {
-                        composable(HanScrollRoutes.LIBRARY) {
-                            val vm: LibraryViewModel = viewModel(
+                        composable(HanScrollRoutes.MAIN_TABS) {
+                            val libraryVm: LibraryViewModel = viewModel(
                                 factory = viewModelFactory {
                                     initializer {
                                         LibraryViewModel(
@@ -236,29 +250,12 @@ fun HanScrollApp(container: AppContainer) {
                                     }
                                 }
                             )
-                            LibraryScreen(
-                                viewModel = vm,
-                                onOpenArticle = { id -> navController.navigate(HanScrollRoutes.reader(id)) },
-                                onOpenUrlInBrowser = openUrlInBrowser
-                            )
-                        }
-
-                        composable(HanScrollRoutes.BROWSER) {
-                            val vm: BrowserViewModel = viewModel(
+                            val browserVm: BrowserViewModel = viewModel(
                                 factory = viewModelFactory {
                                     initializer { BrowserViewModel(container.repository) }
                                 }
                             )
-                            BrowserScreen(
-                                viewModel = vm,
-                                pendingUrl = pendingBrowserUrl,
-                                onConsumePendingUrl = container::consumeBrowserUrl,
-                                onOpenReader = { id -> navController.navigate(HanScrollRoutes.reader(id)) }
-                            )
-                        }
-
-                        composable(HanScrollRoutes.DICTIONARY) {
-                            val vm: DictionaryViewModel = viewModel(
+                            val dictionaryVm: DictionaryViewModel = viewModel(
                                 factory = viewModelFactory {
                                     initializer {
                                         DictionaryViewModel(
@@ -269,11 +266,7 @@ fun HanScrollApp(container: AppContainer) {
                                     }
                                 }
                             )
-                            DictionaryScreen(viewModel = vm)
-                        }
-
-                        composable(HanScrollRoutes.WORDBOOK) {
-                            val vm: WordbookViewModel = viewModel(
+                            val wordbookVm: WordbookViewModel = viewModel(
                                 factory = viewModelFactory {
                                     initializer {
                                         WordbookViewModel(
@@ -285,19 +278,51 @@ fun HanScrollApp(container: AppContainer) {
                                     }
                                 }
                             )
-                            WordbookScreen(
-                                viewModel = vm,
-                                onOpenDictionary = { navigateTab(HanScrollRoutes.DICTIONARY) }
-                            )
-                        }
-
-                        composable(HanScrollRoutes.SETTINGS) {
-                            val vm: SettingsViewModel = viewModel(
+                            val settingsVm: SettingsViewModel = viewModel(
                                 factory = viewModelFactory {
-                                    initializer { SettingsViewModel(container.repository, container.preferences, container.ttsManager) }
+                                    initializer {
+                                        SettingsViewModel(
+                                            container.repository,
+                                            container.preferences,
+                                            container.ttsManager
+                                        )
+                                    }
                                 }
                             )
-                            SettingsScreen(viewModel = vm)
+
+                            BackHandler(enabled = pagerState.currentPage != PAGE_LIBRARY) {
+                                scope.launch { pagerState.animateScrollToPage(PAGE_LIBRARY) }
+                            }
+
+                            HorizontalPager(
+                                state = pagerState,
+                                // Pause horizontal pager swipe while inside Browser so web-page scrolls never fight navigation
+                                userScrollEnabled = pagerState.currentPage != PAGE_BROWSER,
+                                beyondViewportPageCount = 1,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("main_horizontal_pager")
+                            ) { page ->
+                                when (page) {
+                                    PAGE_LIBRARY -> LibraryScreen(
+                                        viewModel = libraryVm,
+                                        onOpenArticle = { id -> navController.navigate(HanScrollRoutes.reader(id)) },
+                                        onOpenUrlInBrowser = openUrlInBrowser
+                                    )
+                                    PAGE_BROWSER -> BrowserScreen(
+                                        viewModel = browserVm,
+                                        pendingUrl = pendingBrowserUrl,
+                                        onConsumePendingUrl = container::consumeBrowserUrl,
+                                        onOpenReader = { id -> navController.navigate(HanScrollRoutes.reader(id)) }
+                                    )
+                                    PAGE_DICTIONARY -> DictionaryScreen(viewModel = dictionaryVm)
+                                    PAGE_WORDBOOK -> WordbookScreen(
+                                        viewModel = wordbookVm,
+                                        onOpenDictionary = { navigateToPage(PAGE_DICTIONARY) }
+                                    )
+                                    PAGE_SETTINGS -> SettingsScreen(viewModel = settingsVm)
+                                }
+                            }
                         }
 
                         composable(
@@ -325,7 +350,7 @@ fun HanScrollApp(container: AppContainer) {
                                 viewModel = vm,
                                 onBack = {
                                     if (!navController.popBackStack()) {
-                                        navigateTab(HanScrollRoutes.LIBRARY)
+                                        navigateToPage(PAGE_LIBRARY)
                                     }
                                 },
                                 onOpenArticle = { nextId -> vm.switchToArticle(nextId) },

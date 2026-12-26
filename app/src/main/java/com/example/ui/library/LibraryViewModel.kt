@@ -16,14 +16,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class LibrarySection(val label: String) {
-    LOCAL("Local"),
-    ONLINE("Online")
+    ONLINE("Online"),
+    LOCAL("Local")
 }
 
 enum class LibraryFilter(val label: String) {
@@ -96,6 +97,8 @@ class LibraryViewModel(
 ) : ViewModel() {
 
     private val _selectedSection = MutableStateFlow(LibrarySection.LOCAL)
+    @Volatile
+    private var hasManualSectionSelection = false
     private val _selectedFilter = MutableStateFlow(LibraryFilter.ALL)
     private val _searchQuery = MutableStateFlow("")
     private val _isFetchingUrl = MutableStateFlow(false)
@@ -142,11 +145,11 @@ class LibraryViewModel(
 
     val uiState: StateFlow<LibraryUiState> = combine(
         repository.articles,
-        repository.savedWords,
+        repository.savedWordCount,
         _queryState,
         combine(_isFetchingUrl, _fetchError, _fetchedPreview) { f, e, p -> Triple(f, e, p) },
         _seriesBundle
-    ) { articles, savedWords, qs, fetchState, sb ->
+    ) { articles, savedCount, qs, fetchState, sb ->
         val localList = articles
             .filter { !isOnlineArticle(it) }
             .sortedWith(
@@ -241,7 +244,7 @@ class LibraryViewModel(
             localCount = localList.size,
             onlineCount = allOnlineGroups.size + ungroupedSeriesCount,
             searchQuery = qs.query,
-            savedWordCount = savedWords.size,
+            savedWordCount = savedCount,
             isFetchingUrl = fetchState.first,
             fetchError = fetchState.second,
             fetchedPreview = fetchState.third
@@ -255,10 +258,22 @@ class LibraryViewModel(
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
+            if (!hasManualSectionSelection) {
+                val initialArticles = repository.articles.first()
+                val initialSeries = repository.series.first()
+                val hasBookmarkedOnline = initialArticles.any { isOnlineArticle(it) && it.isBookmarked } ||
+                    initialSeries.isNotEmpty()
+                _selectedSection.value = if (hasBookmarkedOnline) {
+                    LibrarySection.ONLINE
+                } else {
+                    LibrarySection.LOCAL
+                }
+            }
         }
     }
 
     fun selectSection(section: LibrarySection) {
+        hasManualSectionSelection = true
         _selectedSection.value = section
         if (section == LibrarySection.ONLINE && _selectedFilter.value == LibraryFilter.PASTED) {
             _selectedFilter.value = LibraryFilter.ALL

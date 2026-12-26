@@ -1,5 +1,8 @@
 package com.example.data.dictionary
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class DictionaryEntry(
     val hanzi: String,
     val pinyin: String,
@@ -11,6 +14,13 @@ data class DictionaryEntry(
 ) {
     val pinyinPlain: String
         get() = PinyinUtils.stripTones(pinyin)
+
+    /**
+     * Clean primary sense without trailing ` | Also: [...]` alternate readings,
+     * ideal for beginner-friendly HSK flashcards.
+     */
+    val primaryDefinition: String
+        get() = definition.substringBefore(" | Also:").trim()
 
     val hskBadgeLabel: String
         get() = when {
@@ -28,6 +38,7 @@ data class DictionaryEntry(
         }
 }
 
+@Immutable
 data class TextToken(
     val text: String,
     val isCjk: Boolean,

@@ -270,11 +270,11 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateFlashcardNewCardsPerDay(limit: Int) {
-        context.dataStore.edit { it[Keys.FC_NEW_PER_DAY] = limit.coerceIn(5, 200) }
+        context.dataStore.edit { it[Keys.FC_NEW_PER_DAY] = limit.coerceIn(0, 999) }
     }
 
     suspend fun updateFlashcardMaxReviewsPerDay(limit: Int) {
-        context.dataStore.edit { it[Keys.FC_MAX_REVIEWS] = limit.coerceIn(20, 500) }
+        context.dataStore.edit { it[Keys.FC_MAX_REVIEWS] = limit.coerceIn(0, 9999) }
     }
 
     suspend fun updatePinyinSolidColor(argb: Long) {

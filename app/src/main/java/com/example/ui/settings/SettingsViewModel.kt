@@ -6,18 +6,18 @@ import com.example.audio.ChineseTtsManager
 import com.example.audio.SystemVoiceInfo
 import com.example.audio.TtsState
 import com.example.data.local.AppDarkMode
-import com.example.data.local.DailyStatsEntity
 import com.example.data.local.PinyinMode
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReaderSettings
-import com.example.data.local.SavedWordEntity
-import com.example.data.local.WordStatus
 import com.example.data.repository.HanScrollRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SettingsUiState(
     val settings: ReaderSettings = ReaderSettings(),
@@ -27,9 +27,7 @@ data class SettingsUiState(
     val totalSavedWords: Int = 0,
     val masteredWords: Int = 0,
     val totalCharsRead: Int = 0,
-    val todayReviews: Int = 0,
-    val recentStats: List<DailyStatsEntity> = emptyList(),
-    val savedWords: List<SavedWordEntity> = emptyList()
+    val todayReviews: Int = 0
 )
 
 class SettingsViewModel(
@@ -45,28 +43,33 @@ class SettingsViewModel(
         ttsState to sysVoices
     }
 
+    private val countsBundleFlow = combine(
+        repository.articleCount,
+        repository.savedWordCount,
+        repository.masteredWordCount
+    ) { artCount, savedCount, masteredCount ->
+        Triple(artCount, savedCount, masteredCount)
+    }
+
     val uiState: StateFlow<SettingsUiState> = combine(
         preferences.settings,
         voiceBundleFlow,
-        repository.articles,
-        repository.savedWords,
+        countsBundleFlow,
         repository.recentStats
-    ) { settings, (ttsState, sysVoices), articles, words, stats ->
+    ) { settings, (ttsState, sysVoices), (artCount, savedCount, masteredCount), stats ->
         val today = repository.todayKey()
         val todayStats = stats.firstOrNull { it.dayKey == today }
         SettingsUiState(
             settings = settings,
             ttsState = ttsState,
             systemVoices = sysVoices,
-            totalArticles = articles.size,
-            totalSavedWords = words.size,
-            masteredWords = words.count { it.status == WordStatus.MASTERED },
+            totalArticles = artCount,
+            totalSavedWords = savedCount,
+            masteredWords = masteredCount,
             totalCharsRead = stats.sumOf { it.charactersRead },
-            todayReviews = todayStats?.reviewsCompleted ?: 0,
-            recentStats = stats,
-            savedWords = words
+            todayReviews = todayStats?.reviewsCompleted ?: 0
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = SettingsUiState()
@@ -146,5 +149,7 @@ class SettingsViewModel(
         ttsManager.speakWord("欢迎使用册汀阅读，春风拂面，读书正当时。")
     }
 
-    fun exportVocabularyText(): String = repository.formatWordsForExport(uiState.value.savedWords)
+    suspend fun exportVocabularyText(): String = withContext(Dispatchers.IO) {
+        repository.formatWordsForExport(repository.getAllSavedWordsSnapshot())
+    }
 }

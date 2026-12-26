@@ -3,6 +3,7 @@ package com.example.ui.settings
 import android.content.Intent
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -40,6 +41,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +58,7 @@ import com.example.data.local.AppDarkMode
 import com.example.data.local.PinyinMode
 import com.example.ui.components.HskUnderlineLevelSelector
 import com.example.ui.components.PinyinColorPickerSection
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -63,6 +69,7 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -154,12 +161,13 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(PinyinMode.entries.size) { index ->
-                                val mode = PinyinMode.entries[index]
+                            PinyinMode.entries.forEach { mode ->
                                 FilterChip(
                                     selected = uiState.settings.pinyinMode == mode,
                                     onClick = { viewModel.setPinyinMode(mode) },
@@ -169,24 +177,29 @@ fun SettingsScreen(
                             }
                         }
 
-                        // Word spacing default
+                        // Word spacing default (local drag state -> persist on release for zero jank)
                         Column {
-                            val snapped = ((uiState.settings.wordSpacingDp * 2f).roundToInt() / 2f).coerceIn(0f, 10f)
+                            var spacingDraft by remember(uiState.settings.wordSpacingDp) {
+                                mutableFloatStateOf(((uiState.settings.wordSpacingDp * 2f).roundToInt() / 2f).coerceIn(0f, 10f))
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Word spacing", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "${String.format(Locale.US, "%.1f", snapped)} dp",
+                                    text = "${String.format(Locale.US, "%.1f", spacingDraft)} dp",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Slider(
-                                value = snapped,
+                                value = spacingDraft,
                                 onValueChange = { raw ->
-                                    viewModel.setWordSpacingDp(((raw * 2f).roundToInt() / 2f).coerceIn(0f, 10f))
+                                    spacingDraft = ((raw * 2f).roundToInt() / 2f).coerceIn(0f, 10f)
+                                },
+                                onValueChangeFinished = {
+                                    viewModel.setWordSpacingDp(spacingDraft)
                                 },
                                 valueRange = 0f..10f,
                                 steps = 19,
@@ -265,40 +278,48 @@ fun SettingsScreen(
                         }
 
                         Column {
+                            var rateDraft by remember(uiState.settings.ttsSpeechRate) {
+                                mutableFloatStateOf(uiState.settings.ttsSpeechRate)
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Speech speed", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "${String.format(Locale.US, "%.2f", uiState.settings.ttsSpeechRate).trimEnd('0').trimEnd('.')}×",
+                                    text = "${String.format(Locale.US, "%.2f", rateDraft).trimEnd('0').trimEnd('.')}×",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Slider(
-                                value = uiState.settings.ttsSpeechRate,
-                                onValueChange = viewModel::setTtsRate,
+                                value = rateDraft,
+                                onValueChange = { rateDraft = it },
+                                onValueChangeFinished = { viewModel.setTtsRate(rateDraft) },
                                 valueRange = 0.55f..1.8f,
                                 modifier = Modifier.testTag("tts_speed_slider")
                             )
                         }
 
                         Column {
+                            var pitchDraft by remember(uiState.settings.ttsPitch) {
+                                mutableFloatStateOf(uiState.settings.ttsPitch)
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Voice pitch", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    text = "${String.format(Locale.US, "%.2f", uiState.settings.ttsPitch).trimEnd('0').trimEnd('.')}×",
+                                    text = "${String.format(Locale.US, "%.2f", pitchDraft).trimEnd('0').trimEnd('.')}×",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
                             Slider(
-                                value = uiState.settings.ttsPitch,
-                                onValueChange = viewModel::setTtsPitch,
+                                value = pitchDraft,
+                                onValueChange = { pitchDraft = it },
+                                onValueChangeFinished = { viewModel.setTtsPitch(pitchDraft) },
                                 valueRange = 0.7f..1.3f,
                                 modifier = Modifier.testTag("tts_pitch_slider")
                             )
@@ -328,20 +349,19 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            LazyRow(
-                                modifier = Modifier.fillMaxWidth(),
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                item(key = "sys_voice_auto") {
-                                    FilterChip(
-                                        selected = uiState.settings.ttsSystemVoiceName.isBlank(),
-                                        onClick = { viewModel.setTtsSystemVoice("") },
-                                        label = { Text("Auto (Best Offline)", maxLines = 1) },
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
-                                }
-                                items(uiState.systemVoices.size) { index ->
-                                    val voice = uiState.systemVoices[index]
+                                FilterChip(
+                                    selected = uiState.settings.ttsSystemVoiceName.isBlank(),
+                                    onClick = { viewModel.setTtsSystemVoice("") },
+                                    label = { Text("Auto (Best Offline)", maxLines = 1) },
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                uiState.systemVoices.forEach { voice ->
                                     FilterChip(
                                         selected = uiState.settings.ttsSystemVoiceName == voice.name,
                                         onClick = { viewModel.setTtsSystemVoice(voice.name) },
@@ -405,12 +425,15 @@ fun SettingsScreen(
                         )
                         Button(
                             onClick = {
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Cètīng Vocabulary Export")
-                                    putExtra(Intent.EXTRA_TEXT, viewModel.exportVocabularyText())
+                                scope.launch {
+                                    val exportText = viewModel.exportVocabularyText()
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Cètīng Vocabulary Export")
+                                        putExtra(Intent.EXTRA_TEXT, exportText)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "Export vocabulary"))
                                 }
-                                context.startActivity(Intent.createChooser(intent, "Export vocabulary"))
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -429,7 +452,12 @@ fun SettingsScreen(
                 item(key = "credits_card") {
                     SettingsCard(title = "Open-Source Data & Engines") {
                         Text(
-                            text = "Offline dictionary powered by CC-CEDICT (121,892 entries, MDBG, CC BY-SA 4.0) enriched with the Official HSK 3.0 Syllabus (2025/2026 CLEC Levels 1–9, CC BY 4.0) and Ghent University SUBTLEX-CH Top 20k corpus frequencies.",
+                            text = "Offline dictionary powered by CC-CEDICT (121k+ entries, MDBG, CC BY-SA 4.0) aligned with the Official HSK 3.0 Syllabus (2025/2026 CLEC Levels 1–9, CC BY 4.0) and Ghent University SUBTLEX-CH Top 20k corpus frequencies.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Example sentences powered by Official HSK 3.0 examples (CC BY 4.0) and the Tatoeba Mandarin–English corpus (CC BY 2.0 FR).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -112,41 +112,39 @@ fun WordbookScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (uiState.activeTab != WordbookTab.REVIEW) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "Flashcards",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "${uiState.allWords.size} cards · ${uiState.studyQueue.size} queued",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val exportIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Cètīng Anki Export")
+                                putExtra(Intent.EXTRA_TEXT, viewModel.exportText())
+                            }
+                            context.startActivity(Intent.createChooser(exportIntent, "Export Anki TSV"))
+                        },
+                        modifier = Modifier.testTag("export_wordbook_button")
                     ) {
-                        Column {
-                            Text(
-                                text = "Flashcards",
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "${uiState.allWords.size} cards · ${uiState.studyQueue.size} queued",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                val exportIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Cètīng Anki Export")
-                                    putExtra(Intent.EXTRA_TEXT, viewModel.exportText())
-                                }
-                                context.startActivity(Intent.createChooser(exportIntent, "Export Anki TSV"))
-                            },
-                            modifier = Modifier.testTag("export_wordbook_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Share,
-                                contentDescription = "Export flashcards to Anki TSV",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Export flashcards to Anki TSV",
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
                     }
                 }
 

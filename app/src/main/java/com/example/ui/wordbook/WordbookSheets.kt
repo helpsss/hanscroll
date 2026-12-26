@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.dictionary.ChineseDictionary
 import kotlinx.coroutines.launch
@@ -66,12 +68,21 @@ fun DeckOptionsDialog(
         studyMode: FlashcardStudyMode
     ) -> Unit
 ) {
-    var newPerDay by remember { mutableFloatStateOf((currentDeck?.newCardsPerDay ?: settings.flashcardNewCardsPerDay).toFloat()) }
-    var maxReviews by remember { mutableFloatStateOf((currentDeck?.maxReviewsPerDay ?: settings.flashcardMaxReviewsPerDay).toFloat()) }
-    var retention by remember { mutableFloatStateOf(currentDeck?.desiredRetention ?: settings.fsrsDesiredRetention) }
-    var autoAudio by remember { mutableStateOf(settings.flashcardAutoPlayAudio) }
-    var exampleFront by remember { mutableStateOf(settings.flashcardShowExampleOnFront) }
-    var studyMode by remember { mutableStateOf(settings.flashcardStudyMode) }
+    val initialNew = currentDeck?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
+    val initialMax = currentDeck?.maxReviewsPerDay ?: settings.flashcardMaxReviewsPerDay
+    val initialRetention = currentDeck?.desiredRetention ?: settings.fsrsDesiredRetention
+
+    var newPerDayText by remember(activeDeckId, initialNew) { mutableStateOf(initialNew.toString()) }
+    var maxReviewsText by remember(activeDeckId, initialMax) { mutableStateOf(initialMax.toString()) }
+    var retention by remember(activeDeckId, initialRetention) { mutableFloatStateOf(initialRetention) }
+    var autoAudio by remember(settings.flashcardAutoPlayAudio) { mutableStateOf(settings.flashcardAutoPlayAudio) }
+    var exampleFront by remember(settings.flashcardShowExampleOnFront) { mutableStateOf(settings.flashcardShowExampleOnFront) }
+    var studyMode by remember(settings.flashcardStudyMode) { mutableStateOf(settings.flashcardStudyMode) }
+
+    val parsedNew = newPerDayText.toIntOrNull()
+    val parsedMax = maxReviewsText.toIntOrNull()
+    val newInputError = newPerDayText.isNotEmpty() && (parsedNew == null || parsedNew !in 0..999)
+    val maxInputError = maxReviewsText.isNotEmpty() && (parsedMax == null || parsedMax !in 0..9999)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -79,7 +90,7 @@ fun DeckOptionsDialog(
             Column {
                 Text("FSRS & Study Options")
                 Text(
-                    text = if (activeDeckId == DeckIds.ALL) "Global defaults" else activeDeckName,
+                    text = if (activeDeckId == DeckIds.ALL) "Global defaults (applies to all decks)" else activeDeckName,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -88,7 +99,7 @@ fun DeckOptionsDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -130,27 +141,37 @@ fun DeckOptionsDialog(
                     )
                 }
 
-                Column {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("New cards / day", style = MaterialTheme.typography.bodyMedium)
-                        Text("${newPerDay.roundToInt()}", style = MaterialTheme.typography.labelLarge)
-                    }
-                    Slider(
-                        value = newPerDay,
-                        onValueChange = { newPerDay = it },
-                        valueRange = 5f..100f
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newPerDayText,
+                        onValueChange = { raw ->
+                            newPerDayText = raw.filter { it.isDigit() }.take(3)
+                        },
+                        label = { Text("New / day") },
+                        placeholder = { Text("20") },
+                        singleLine = true,
+                        isError = newInputError,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fsrs_new_cards_input")
                     )
-                }
-
-                Column {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Max reviews / day", style = MaterialTheme.typography.bodyMedium)
-                        Text("${maxReviews.roundToInt()}", style = MaterialTheme.typography.labelLarge)
-                    }
-                    Slider(
-                        value = maxReviews,
-                        onValueChange = { maxReviews = it },
-                        valueRange = 20f..300f
+                    OutlinedTextField(
+                        value = maxReviewsText,
+                        onValueChange = { raw ->
+                            maxReviewsText = raw.filter { it.isDigit() }.take(4)
+                        },
+                        label = { Text("Max reviews / day") },
+                        placeholder = { Text("100") },
+                        singleLine = true,
+                        isError = maxInputError,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fsrs_max_reviews_input")
                     )
                 }
 
@@ -184,16 +205,20 @@ fun DeckOptionsDialog(
         },
         confirmButton = {
             Button(
+                enabled = !newInputError && !maxInputError,
                 onClick = {
+                    val finalNew = (newPerDayText.toIntOrNull() ?: initialNew).coerceIn(0, 999)
+                    val finalMax = (maxReviewsText.toIntOrNull() ?: initialMax).coerceIn(0, 9999)
                     onSave(
-                        newPerDay.roundToInt(),
-                        maxReviews.roundToInt(),
+                        finalNew,
+                        finalMax,
                         retention,
                         autoAudio,
                         exampleFront,
                         studyMode
                     )
-                }
+                },
+                modifier = Modifier.testTag("fsrs_options_save_button")
             ) { Text("Save") }
         },
         dismissButton = {

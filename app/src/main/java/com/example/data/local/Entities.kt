@@ -153,3 +153,29 @@ data class TranslationCacheEntity(
     val kind: String = "word",
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "article_segment_cache")
+data class ArticleSegmentCacheEntity(
+    @PrimaryKey val articleId: Long,
+    val bodyHash: Int,
+    val segmenterVersion: Int,
+    val payload: ByteArray,
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ArticleSegmentCacheEntity) return false
+        return articleId == other.articleId &&
+            bodyHash == other.bodyHash &&
+            segmenterVersion == other.segmenterVersion &&
+            payload.contentEquals(other.payload)
+    }
+
+    override fun hashCode(): Int {
+        var result = articleId.hashCode()
+        result = 31 * result + bodyHash
+        result = 31 * result + segmenterVersion
+        result = 31 * result + payload.contentHashCode()
+        return result
+    }
+}

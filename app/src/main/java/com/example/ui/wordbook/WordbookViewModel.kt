@@ -489,16 +489,22 @@ class WordbookViewModel(
         showExampleOnFront: Boolean,
         studyMode: FlashcardStudyMode
     ) {
+        val safeNew = newPerDay.coerceIn(0, 999)
+        val safeReviews = maxReviews.coerceIn(0, 9999)
+        val safeRetention = desiredRetention.coerceIn(0.75f, 0.97f)
         viewModelScope.launch {
-            preferences.updateFlashcardNewCardsPerDay(newPerDay)
-            preferences.updateFlashcardMaxReviewsPerDay(maxReviews)
-            preferences.updateFsrsDesiredRetention(desiredRetention)
             preferences.updateFlashcardAutoPlayAudio(autoPlayAudio)
             preferences.updateFlashcardShowExampleOnFront(showExampleOnFront)
             preferences.updateFlashcardStudyMode(studyMode)
-            if (deckId != null && deckId != DeckIds.ALL) {
-                repository.updateDeckOptions(deckId, newPerDay, maxReviews, desiredRetention)
+            if (deckId == null || deckId == DeckIds.ALL) {
+                preferences.updateFlashcardNewCardsPerDay(safeNew)
+                preferences.updateFlashcardMaxReviewsPerDay(safeReviews)
+                preferences.updateFsrsDesiredRetention(safeRetention)
+                repository.updateAllDecksOptions(safeNew, safeReviews, safeRetention)
+            } else {
+                repository.updateDeckOptions(deckId, safeNew, safeReviews, safeRetention)
             }
+            _tickNow.value = System.currentTimeMillis()
         }
     }
 
@@ -567,7 +573,7 @@ class WordbookViewModel(
             ?: ChineseDictionary.fallbackPinyin(clean)
         val hsk = entry?.hskLevel ?: 0
 
-        var resolvedDef = entry?.definition?.trim().orEmpty()
+        var resolvedDef = entry?.primaryDefinition?.ifBlank { entry.definition }?.trim().orEmpty()
         if (resolvedDef.isNotEmpty()) {
             notes.add("Dictionary")
         } else if (sentenceTranslator != null) {
@@ -591,9 +597,10 @@ class WordbookViewModel(
             hskLevel = hsk,
             libraryBodies = libraryBodies
         )
-        var exEn = example.english.trim()
-        if (exEn.isEmpty() && example.chinese.isNotBlank() && sentenceTranslator != null) {
-            sentenceTranslator.translateToEnglish(example.chinese, kind = "sentence").onSuccess { tr ->
+        val exZh = example?.chinese.orEmpty()
+        var exEn = example?.english?.trim().orEmpty()
+        if (exEn.isEmpty() && exZh.isNotBlank() && sentenceTranslator != null) {
+            sentenceTranslator.translateToEnglish(exZh, kind = "sentence").onSuccess { tr ->
                 exEn = tr.trim()
                 if (!notes.contains("Translated")) notes.add("Example translated")
             }
@@ -603,8 +610,8 @@ class WordbookViewModel(
             pinyin = resolvedPinyin,
             definition = resolvedDef,
             hskLevel = hsk,
-            exampleChinese = example.chinese,
-            examplePinyin = example.pinyin,
+            exampleChinese = exZh,
+            examplePinyin = example?.pinyin.orEmpty(),
             exampleTranslation = exEn,
             statusNote = status
         )

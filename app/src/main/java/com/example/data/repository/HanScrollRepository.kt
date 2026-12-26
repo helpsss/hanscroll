@@ -1,10 +1,14 @@
 package com.example.data.repository
 
+import com.example.data.dictionary.CachedSegmentationPayload
 import com.example.data.dictionary.ChineseDictionary
 import com.example.data.dictionary.ExampleSentenceProvider
 import com.example.data.dictionary.PinyinUtils
+import com.example.data.dictionary.SegmentCacheCodec
 import com.example.data.local.ArticleDao
 import com.example.data.local.ArticleEntity
+import com.example.data.local.ArticleSegmentCacheDao
+import com.example.data.local.ArticleSegmentCacheEntity
 import com.example.data.local.CardState
 import com.example.data.local.ChapterGrouping
 import com.example.data.local.DailyStatsDao
@@ -64,11 +68,16 @@ class HanScrollRepository(
     private val seriesDao: SeriesDao,
     private val seriesChapterDao: SeriesChapterDao,
     private val deckDao: FlashcardDeckDao,
-    private val reviewLogDao: ReviewLogDao
+    private val reviewLogDao: ReviewLogDao,
+    private val articleSegmentCacheDao: ArticleSegmentCacheDao? = null
 ) {
     val articles: Flow<List<ArticleEntity>> = articleDao.observeAll()
+    val articleCount: Flow<Int> = articleDao.observeCount()
     val series: Flow<List<SeriesEntity>> = seriesDao.observeAll()
     val savedWords: Flow<List<SavedWordEntity>> = savedWordDao.observeAll()
+    val savedWordCount: Flow<Int> = savedWordDao.observeCount()
+    val masteredWordCount: Flow<Int> = savedWordDao.observeMasteredCount()
+    val savedHanziList: Flow<List<String>> = savedWordDao.observeAllHanzi()
     val decks: Flow<List<FlashcardDeckEntity>> = deckDao.observeAll()
     val recentStats: Flow<List<DailyStatsEntity>> = dailyStatsDao.observeRecent()
     val recentReviewLogs: Flow<List<ReviewLogEntity>> =
@@ -77,6 +86,42 @@ class HanScrollRepository(
     fun observeArticle(id: Long): Flow<ArticleEntity?> = articleDao.observeById(id)
     fun observeSeriesChapters(seriesId: Long): Flow<List<SeriesChapterEntity>> =
         seriesChapterDao.observeForSeries(seriesId)
+
+    suspend fun getAllSavedWordsSnapshot(): List<SavedWordEntity> = withContext(Dispatchers.IO) {
+        savedWordDao.getAllSnapshot()
+    }
+
+    suspend fun getCachedSegmentation(
+        articleId: Long,
+        bodyHash: Int,
+        segmenterVersion: Int
+    ): CachedSegmentationPayload? = withContext(Dispatchers.IO) {
+        val dao = articleSegmentCacheDao ?: return@withContext null
+        val row = dao.get(articleId) ?: return@withContext null
+        if (row.bodyHash != bodyHash || row.segmenterVersion != segmenterVersion) {
+            return@withContext null
+        }
+        SegmentCacheCodec.decode(row.payload)
+    }
+
+    suspend fun saveCachedSegmentation(
+        articleId: Long,
+        bodyHash: Int,
+        segmenterVersion: Int,
+        payload: CachedSegmentationPayload
+    ) = withContext(Dispatchers.IO) {
+        val dao = articleSegmentCacheDao ?: return@withContext
+        val bytes = SegmentCacheCodec.encode(payload)
+        dao.upsert(
+            ArticleSegmentCacheEntity(
+                articleId = articleId,
+                bodyHash = bodyHash,
+                segmenterVersion = segmenterVersion,
+                payload = bytes,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
 
     suspend fun getRecentArticleBodies(): List<String> = withContext(Dispatchers.IO) {
         articleDao.getRecentBodies()
@@ -282,6 +327,7 @@ class HanScrollRepository(
     suspend fun deleteArticles(ids: List<Long>) {
         if (ids.isEmpty()) return
         articleDao.deleteByIds(ids)
+        articleSegmentCacheDao?.deleteByArticleIds(ids)
     }
 
     suspend fun getAdjacentSeriesChapterUrls(article: ArticleEntity): Triple<String, String, String> {
@@ -480,6 +526,7 @@ class HanScrollRepository(
             refreshSeriesCounts(ch.seriesId)
         }
         articleDao.deleteById(articleId)
+        articleSegmentCacheDao?.deleteByArticleId(articleId)
     }
 
     // -------------------------------------------------------------------------
@@ -506,7 +553,7 @@ class HanScrollRepository(
                 name = deckTitle,
                 description = descriptions[safeLevel] ?: "$deckTitle vocabulary",
                 hskLevel = safeLevel,
-                newCardsPerDay = newCardsPerDay.coerceIn(5, 200),
+                newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
                 maxReviewsPerDay = 150,
                 desiredRetention = 0.90f,
                 isInstalled = true,
@@ -515,21 +562,22 @@ class HanScrollRepository(
         )
         val now = System.currentTimeMillis()
         val cards = entries.mapIndexed { idx, entry ->
+            val primaryDef = entry.primaryDefinition.ifBlank { entry.definition }
             val example = ExampleSentenceProvider.primaryExampleFor(
                 hanzi = entry.hanzi,
                 pinyin = entry.pinyin,
-                definition = entry.definition,
+                definition = primaryDef,
                 hskLevel = safeLevel
             )
             SavedWordEntity(
                 hanzi = entry.hanzi,
                 pinyin = entry.pinyin,
                 pinyinPlain = entry.pinyinPlain,
-                definition = entry.definition,
+                definition = primaryDef,
                 hskLevel = safeLevel,
-                contextSentence = example.chinese,
-                examplePinyin = example.pinyin,
-                exampleTranslation = example.english,
+                contextSentence = example?.chinese.orEmpty(),
+                examplePinyin = example?.pinyin.orEmpty(),
+                exampleTranslation = example?.english.orEmpty(),
                 sourceArticleTitle = deckTitle,
                 deckId = deckId,
                 status = WordStatus.LEARNING,
@@ -542,6 +590,60 @@ class HanScrollRepository(
             savedWordDao.insertIgnoreAll(batch)
         }
         cards.size
+    }
+
+    /**
+     * Non-destructive upgrade pass:
+     * 1. Aligns existing unedited HSK cards (e.g. 吧 bā "bar" -> 吧 ba "particle...") with official HSK 3.0 readings.
+     * 2. Replaces any legacy synthetic placeholder example ("这个句子里有...") with real HSK/Tatoeba sentences.
+     * Never modifies FSRS review progress, intervals, or user-authored personal notes.
+     */
+    suspend fun refreshLegacyHskCardsAndExamples() = withContext(Dispatchers.Default) {
+        if (!ChineseDictionary.isDictionaryLoaded) return@withContext
+        val allCards = savedWordDao.getAllSnapshot()
+        if (allCards.isEmpty()) return@withContext
+        val updates = ArrayList<SavedWordEntity>()
+        for (card in allCards) {
+            var next = card
+            if (card.personalNote.isBlank() && card.deckId.startsWith("hsk_")) {
+                val dict = ChineseDictionary.lookup(card.hanzi)
+                if (dict != null) {
+                    val expectedDef = dict.primaryDefinition.ifBlank { dict.definition }
+                    if (card.pinyin != dict.pinyin || card.definition != expectedDef) {
+                        next = next.copy(
+                            pinyin = dict.pinyin,
+                            pinyinPlain = dict.pinyinPlain,
+                            definition = expectedDef
+                        )
+                    }
+                }
+            }
+            val needsExampleFix = ExampleSentenceProvider.isLegacyPlaceholder(
+                next.contextSentence,
+                next.exampleTranslation
+            )
+            if (needsExampleFix) {
+                val replacement = ExampleSentenceProvider.primaryExampleFor(
+                    hanzi = next.hanzi,
+                    pinyin = next.pinyin,
+                    definition = next.definition,
+                    hskLevel = next.hskLevel
+                )
+                next = next.copy(
+                    contextSentence = replacement?.chinese.orEmpty(),
+                    examplePinyin = replacement?.pinyin.orEmpty(),
+                    exampleTranslation = replacement?.english.orEmpty()
+                )
+            }
+            if (next != card) {
+                updates.add(next)
+            }
+        }
+        if (updates.isNotEmpty()) {
+            updates.chunked(500).forEach { batch ->
+                savedWordDao.upsertAll(batch)
+            }
+        }
     }
 
     suspend fun removeHskDeck(level: Int, deleteAllCards: Boolean = false) {
@@ -563,7 +665,7 @@ class HanScrollRepository(
                 name = cleanName,
                 description = description.trim(),
                 hskLevel = 0,
-                newCardsPerDay = newCardsPerDay.coerceIn(5, 200),
+                newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
                 maxReviewsPerDay = 100,
                 desiredRetention = 0.90f,
                 isInstalled = true,
@@ -582,10 +684,22 @@ class HanScrollRepository(
         val existing = deckDao.getById(deckId) ?: return
         deckDao.upsert(
             existing.copy(
-                newCardsPerDay = newCardsPerDay.coerceIn(5, 200),
-                maxReviewsPerDay = maxReviewsPerDay.coerceIn(20, 500),
+                newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
+                maxReviewsPerDay = maxReviewsPerDay.coerceIn(0, 9999),
                 desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f)
             )
+        )
+    }
+
+    suspend fun updateAllDecksOptions(
+        newCardsPerDay: Int,
+        maxReviewsPerDay: Int,
+        desiredRetention: Float
+    ) {
+        deckDao.updateAllOptions(
+            newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
+            maxReviewsPerDay = maxReviewsPerDay.coerceIn(0, 9999),
+            desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f)
         )
     }
 

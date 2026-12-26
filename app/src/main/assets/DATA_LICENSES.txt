@@ -5,7 +5,7 @@ Cètīng (册汀) Bundled Lexical Data Licenses & Citations
    License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
    https://cc-cedict.org/wiki/
 
-2. HSK 3.0 Official Examination Syllabus Vocabulary Lists (Levels 1–6 & Band 7–9, 11,000 entries)
+2. HSK 3.0 Official Examination Syllabus Vocabulary Lists & Examples (Levels 1–6 & Band 7–9, 11,000 entries)
    Source: itsyujay/hsk3-vocabulary (compiled from official CLEC HSK 3.0 2025/2026 syllabus)
    License: Creative Commons Attribution 4.0 International (CC BY 4.0)
    https://github.com/itsyujay/hsk3-vocabulary
@@ -15,3 +15,8 @@ Cètīng (册汀) Bundled Lexical Data Licenses & Citations
    Citation: Cai, Q., & Brysbaert, M. (2010). SUBTLEX-CH: Chinese word and character
    frequencies based on film subtitles. PLoS ONE, 5(6), e10729.
    https://www.ugent.be/pp/experimentele-psychologie/en/research/documents/subtlexch
+
+4. Tatoeba Mandarin–English Parallel Corpus (tatoeba_zh.dat)
+   Source: Tatoeba community sentence corpus via OPUS-Tatoeba (cmn-en)
+   License: Creative Commons Attribution 2.0 France (CC BY 2.0 FR)
+   https://tatoeba.org/

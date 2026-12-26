@@ -489,11 +489,11 @@ fun FlashcardReviewView(
                                 ToneColoredHanziText(
                                     hanzi = currentCard.hanzi,
                                     pinyin = currentCard.pinyin,
-                                    style = MaterialTheme.typography.displaySmall.copy(
+                                    style = MaterialTheme.typography.displayLarge.copy(
                                         fontSize = when {
-                                            currentCard.hanzi.length <= 2 -> 44.sp
-                                            currentCard.hanzi.length <= 4 -> 36.sp
-                                            else -> 28.sp
+                                            currentCard.hanzi.length <= 2 -> 64.sp
+                                            currentCard.hanzi.length <= 4 -> 50.sp
+                                            else -> 38.sp
                                         },
                                         fontWeight = FontWeight.SemiBold
                                     ),

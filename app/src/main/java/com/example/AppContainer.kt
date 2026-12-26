@@ -27,6 +27,21 @@ class AppContainer(context: Context) {
     val sentenceTranslator = SentenceTranslator(database.translationCacheDao())
     val ttsManager = ChineseTtsManager(appContext)
 
+    val repository = HanScrollRepository(
+        articleDao = database.articleDao(),
+        savedWordDao = database.savedWordDao(),
+        dailyStatsDao = database.dailyStatsDao(),
+        seriesDao = database.seriesDao(),
+        seriesChapterDao = database.seriesChapterDao(),
+        deckDao = database.flashcardDeckDao(),
+        reviewLogDao = database.reviewLogDao(),
+        articleSegmentCacheDao = database.articleSegmentCacheDao()
+    )
+    val seriesDownloader = SeriesDownloader(
+        repository = repository,
+        articleFetcher = articleFetcher
+    )
+
     init {
         ChineseDictionary.initAsync(appContext)
         appScope.launch {
@@ -38,20 +53,14 @@ class AppContainer(context: Context) {
                 )
             }
         }
+        appScope.launch {
+            ChineseDictionary.readyVersion.collect { ver ->
+                if (ver == 1) {
+                    repository.refreshLegacyHskCardsAndExamples()
+                }
+            }
+        }
     }
-    val repository = HanScrollRepository(
-        articleDao = database.articleDao(),
-        savedWordDao = database.savedWordDao(),
-        dailyStatsDao = database.dailyStatsDao(),
-        seriesDao = database.seriesDao(),
-        seriesChapterDao = database.seriesChapterDao(),
-        deckDao = database.flashcardDeckDao(),
-        reviewLogDao = database.reviewLogDao()
-    )
-    val seriesDownloader = SeriesDownloader(
-        repository = repository,
-        articleFetcher = articleFetcher
-    )
 
     private val _pendingBrowserUrl = MutableStateFlow<String?>(null)
     val pendingBrowserUrl: StateFlow<String?> = _pendingBrowserUrl.asStateFlow()

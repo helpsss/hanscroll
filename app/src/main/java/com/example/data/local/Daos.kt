@@ -33,6 +33,9 @@ interface ArticleDao {
     @Query("SELECT COUNT(*) FROM articles")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM articles")
+    fun observeCount(): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(article: ArticleEntity): Long
 
@@ -141,6 +144,9 @@ interface FlashcardDeckDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnoreAll(decks: List<FlashcardDeckEntity>)
 
+    @Query("UPDATE flashcard_decks SET newCardsPerDay = :newCardsPerDay, maxReviewsPerDay = :maxReviewsPerDay, desiredRetention = :desiredRetention")
+    suspend fun updateAllOptions(newCardsPerDay: Int, maxReviewsPerDay: Int, desiredRetention: Float)
+
     @Query("DELETE FROM flashcard_decks WHERE id = :id")
     suspend fun deleteById(id: String)
 }
@@ -159,8 +165,23 @@ interface SavedWordDao {
     @Query("SELECT COUNT(*) FROM saved_words")
     suspend fun count(): Int
 
+    @Query("SELECT COUNT(*) FROM saved_words")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM saved_words WHERE status = 'MASTERED'")
+    fun observeMasteredCount(): Flow<Int>
+
+    @Query("SELECT hanzi FROM saved_words")
+    fun observeAllHanzi(): Flow<List<String>>
+
+    @Query("SELECT * FROM saved_words ORDER BY savedAt DESC")
+    suspend fun getAllSnapshot(): List<SavedWordEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(word: SavedWordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(words: List<SavedWordEntity>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnoreAll(words: List<SavedWordEntity>)
@@ -221,4 +242,19 @@ interface TranslationCacheDao {
 
     @Query("SELECT COUNT(*) FROM translation_cache")
     suspend fun count(): Int
+}
+
+@Dao
+interface ArticleSegmentCacheDao {
+    @Query("SELECT * FROM article_segment_cache WHERE articleId = :articleId LIMIT 1")
+    suspend fun get(articleId: Long): ArticleSegmentCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: ArticleSegmentCacheEntity)
+
+    @Query("DELETE FROM article_segment_cache WHERE articleId = :articleId")
+    suspend fun deleteByArticleId(articleId: Long)
+
+    @Query("DELETE FROM article_segment_cache WHERE articleId IN (:ids)")
+    suspend fun deleteByArticleIds(ids: List<Long>)
 }

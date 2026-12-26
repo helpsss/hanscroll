@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.ChineseTtsManager
 import com.example.audio.TtsState
+import com.example.data.dictionary.CachedSegmentationPayload
 import com.example.data.dictionary.ChineseDictionary
 import com.example.data.dictionary.ClauseDiscourseSplitter
 import com.example.data.dictionary.DictionaryEntry
@@ -192,7 +193,8 @@ class ReaderViewModel(
     }
 
     private fun peekCachedSegment(article: ArticleEntity, dictVersion: Int): SegmentedChapterData? {
-        val key = SegmentCacheKey(article.id, article.body.hashCode(), dictVersion)
+        val bodyHash = (article.title.hashCode() * 31) + (article.englishTitle.hashCode() * 17) + article.body.hashCode()
+        val key = SegmentCacheKey(article.id, bodyHash, dictVersion)
         return synchronized(segmentCacheLock) { segmentCache[key] }
     }
 
@@ -377,34 +379,61 @@ class ReaderViewModel(
         article: ArticleEntity,
         dictVersion: Int
     ): SegmentedChapterData {
-        val key = SegmentCacheKey(article.id, article.body.hashCode(), dictVersion)
+        val bodyHash = (article.title.hashCode() * 31) + (article.englishTitle.hashCode() * 17) + article.body.hashCode()
+        val key = SegmentCacheKey(article.id, bodyHash, dictVersion)
         synchronized(segmentCacheLock) {
             segmentCache[key]?.let { cached ->
-                // Refresh URLs in case bidirectional links were updated after caching
                 return cached
             }
         }
 
+        // Fast path 2: Persisted Room segmentation cache (~3 ms hydration, zero HanLP recomputation on cold start!)
+        if (ChineseDictionary.isDictionaryLoaded) {
+            val persisted = repository.getCachedSegmentation(
+                articleId = article.id,
+                bodyHash = bodyHash,
+                segmenterVersion = ChineseDictionary.SEGMENTER_VERSION
+            )
+            if (persisted != null) {
+                val (prevUrl, nextUrl, catalogUrl) = repository.getAdjacentSeriesChapterUrls(article)
+                val hydrated = SegmentedChapterData(
+                    articleId = article.id,
+                    titleParagraph = persisted.titleTokens?.let { PreparedParagraph.from(it) },
+                    bookTitleParagraph = persisted.bookTitleTokens?.let { PreparedParagraph.from(it) },
+                    paragraphs = persisted.paragraphTokens.map { PreparedParagraph.from(it) },
+                    sentences = persisted.sentences,
+                    resolvedPrevUrl = prevUrl,
+                    resolvedNextUrl = nextUrl,
+                    resolvedCatalogUrl = catalogUrl
+                )
+                synchronized(segmentCacheLock) {
+                    segmentCache[key] = hydrated
+                }
+                return hydrated
+            }
+        }
+
         val detectedNames = ChineseDictionary.detectCharacterNames(article.title + "\n" + article.body)
-        val titleParagraph = if (article.title.any { PinyinUtils.isCjkChar(it) }) {
-            val toks = ChineseDictionary.segmentParagraph(
+        val titleTokens = if (article.title.any { PinyinUtils.isCjkChar(it) }) {
+            ChineseDictionary.segmentParagraph(
                 paragraph = article.title,
                 sentenceOffset = TITLE_SENTENCE_INDEX,
                 detectedNames = detectedNames
             ).first.map { it.copy(sentenceIndex = TITLE_SENTENCE_INDEX) }
-            PreparedParagraph.from(toks)
         } else null
+        val titleParagraph = titleTokens?.let { PreparedParagraph.from(it) }
 
-        val bookTitleParagraph = if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
-            val toks = ChineseDictionary.segmentParagraph(
+        val bookTitleTokens = if (article.englishTitle.any { PinyinUtils.isCjkChar(it) }) {
+            ChineseDictionary.segmentParagraph(
                 paragraph = article.englishTitle,
                 sentenceOffset = BOOK_TITLE_SENTENCE_INDEX,
                 detectedNames = detectedNames
             ).first.map { it.copy(sentenceIndex = BOOK_TITLE_SENTENCE_INDEX) }
-            PreparedParagraph.from(toks)
         } else null
+        val bookTitleParagraph = bookTitleTokens?.let { PreparedParagraph.from(it) }
 
         val rawParagraphs = PinyinUtils.splitParagraphs(article.body)
+        val rawParagraphTokens = ArrayList<List<TextToken>>(rawParagraphs.size)
         val preparedParagraphs = ArrayList<PreparedParagraph>(rawParagraphs.size)
         var offset = 0
         for (para in rawParagraphs) {
@@ -413,6 +442,7 @@ class ReaderViewModel(
                 sentenceOffset = offset,
                 detectedNames = detectedNames
             )
+            rawParagraphTokens.add(tokens)
             preparedParagraphs.add(PreparedParagraph.from(tokens))
             offset = nextOffset
         }
@@ -432,6 +462,20 @@ class ReaderViewModel(
         )
         synchronized(segmentCacheLock) {
             segmentCache[key] = result
+        }
+        // Only persist once both CC-CEDICT and HanLP have finished initializing so cached segmentation is full-quality
+        if (ChineseDictionary.isDictionaryLoaded && dictVersion >= 2) {
+            repository.saveCachedSegmentation(
+                articleId = article.id,
+                bodyHash = bodyHash,
+                segmenterVersion = ChineseDictionary.SEGMENTER_VERSION,
+                payload = CachedSegmentationPayload(
+                    titleTokens = titleTokens,
+                    bookTitleTokens = bookTitleTokens,
+                    paragraphTokens = rawParagraphTokens,
+                    sentences = allSentences
+                )
+            )
         }
         return result
     }
