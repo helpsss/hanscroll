@@ -81,6 +81,22 @@ object ChineseNameDetector {
     )
 
     /**
+     * Guardrail shared with HanLP NER so 2-char literary/classical words (e.g. 修为, 废去, 秘旨)
+     * whose first character happens to be a rare surname are never mislabeled as person names.
+     */
+    fun isPlausiblePersonName(word: String, isForeign: Boolean = false): Boolean {
+        if (word.length !in 2..6) return false
+        if (word in commonNonNames) return false
+        if (word.any { !PinyinUtils.isCjkChar(it) }) return false
+        if (isForeign) {
+            return word.none { it in notNameChars }
+        }
+        if (word.any { it in notNameChars }) return false
+        if (word.length == 2 && word.first() !in commonSurnames) return false
+        return true
+    }
+
+    /**
      * Scans full article text (title + body) and returns high-confidence detected character names.
      */
     fun detectNames(text: String, knownLexiconWords: (String) -> Boolean): Set<String> {

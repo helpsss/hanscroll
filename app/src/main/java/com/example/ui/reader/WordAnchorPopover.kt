@@ -350,14 +350,26 @@ fun WordAnchorPopover(
                     )
                 }
             } else {
+                val primaryDef = word.definition.substringBefore(" | Also:").trim()
+                val alternateDef = word.definition.substringAfter(" | Also:", "").trim()
                 Text(
-                    text = word.definition,
+                    text = primaryDef,
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.text.copy(alpha = 0.9f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(end = 8.dp)
                 )
+                if (alternateDef.isNotBlank()) {
+                    Text(
+                        text = "Also: $alternateDef",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.secondaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp, end = 8.dp)
+                    )
+                }
             }
 
             if (word.personalNote.isNotBlank()) {

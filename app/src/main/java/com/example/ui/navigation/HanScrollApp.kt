@@ -1,6 +1,8 @@
 package com.example.ui.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,6 +11,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -32,12 +36,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -62,14 +63,12 @@ import com.example.ui.components.LocalPinyinColors
 import com.example.ui.dictionary.DictionaryScreen
 import com.example.ui.dictionary.DictionaryViewModel
 import com.example.ui.library.LibraryScreen
-import com.example.ui.library.LibrarySection
 import com.example.ui.library.LibraryViewModel
 import com.example.ui.reader.ReaderScreen
 import com.example.ui.reader.ReaderViewModel
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import com.example.ui.wordbook.WordbookScreen
-import com.example.ui.wordbook.WordbookTab
 import com.example.ui.wordbook.WordbookViewModel
 import kotlinx.coroutines.launch
 
@@ -85,24 +84,15 @@ object HanScrollRoutes {
     fun reader(articleId: Long) = "reader/$articleId"
 }
 
-// Continuous 8-page horizontal navigation across subscreens and main tabs:
-// Online (0) <-> Local (1) <-> Browser (2) <-> Dictionary (3) <-> Decks (4) <-> Study (5) <-> Cards (6) <-> Settings (7)
-private const val PAGE_LIBRARY_ONLINE = 0
-private const val PAGE_LIBRARY_LOCAL = 1
-private const val PAGE_BROWSER = 2
-private const val PAGE_DICTIONARY = 3
-private const val PAGE_WORDBOOK_DECKS = 4
-private const val PAGE_WORDBOOK_STUDY = 5
-private const val PAGE_WORDBOOK_CARDS = 6
-private const val PAGE_SETTINGS = 7
-private const val TOTAL_MAIN_PAGES = 8
-
-private enum class TopNavTab {
-    LIBRARY, BROWSER, DICTIONARY, WORDBOOK, SETTINGS
-}
+private const val PAGE_LIBRARY = 0
+private const val PAGE_BROWSER = 1
+private const val PAGE_DICTIONARY = 2
+private const val PAGE_WORDBOOK = 3
+private const val PAGE_SETTINGS = 4
+private const val TOTAL_MAIN_PAGES = 5
 
 private data class TopDestination(
-    val tab: TopNavTab,
+    val pageIndex: Int,
     val route: String,
     val labelRes: Int,
     val selectedIcon: ImageVector,
@@ -112,7 +102,7 @@ private data class TopDestination(
 
 private val topDestinations = listOf(
     TopDestination(
-        tab = TopNavTab.LIBRARY,
+        pageIndex = PAGE_LIBRARY,
         route = HanScrollRoutes.LIBRARY,
         labelRes = R.string.nav_library,
         selectedIcon = Icons.AutoMirrored.Filled.MenuBook,
@@ -120,7 +110,7 @@ private val topDestinations = listOf(
         testTag = "nav_library"
     ),
     TopDestination(
-        tab = TopNavTab.BROWSER,
+        pageIndex = PAGE_BROWSER,
         route = HanScrollRoutes.BROWSER,
         labelRes = R.string.nav_browser,
         selectedIcon = Icons.Filled.Language,
@@ -128,7 +118,7 @@ private val topDestinations = listOf(
         testTag = "nav_browser"
     ),
     TopDestination(
-        tab = TopNavTab.DICTIONARY,
+        pageIndex = PAGE_DICTIONARY,
         route = HanScrollRoutes.DICTIONARY,
         labelRes = R.string.nav_dictionary,
         selectedIcon = Icons.Filled.Search,
@@ -136,7 +126,7 @@ private val topDestinations = listOf(
         testTag = "nav_dictionary"
     ),
     TopDestination(
-        tab = TopNavTab.WORDBOOK,
+        pageIndex = PAGE_WORDBOOK,
         route = HanScrollRoutes.WORDBOOK,
         labelRes = R.string.nav_wordbook,
         selectedIcon = Icons.Filled.Bookmarks,
@@ -144,7 +134,7 @@ private val topDestinations = listOf(
         testTag = "nav_wordbook"
     ),
     TopDestination(
-        tab = TopNavTab.SETTINGS,
+        pageIndex = PAGE_SETTINGS,
         route = HanScrollRoutes.SETTINGS,
         labelRes = R.string.nav_settings,
         selectedIcon = Icons.Filled.Settings,
@@ -152,20 +142,6 @@ private val topDestinations = listOf(
         testTag = "nav_settings"
     )
 )
-
-private fun pageToTopTab(page: Int): TopNavTab = when (page) {
-    PAGE_LIBRARY_ONLINE, PAGE_LIBRARY_LOCAL -> TopNavTab.LIBRARY
-    PAGE_BROWSER -> TopNavTab.BROWSER
-    PAGE_DICTIONARY -> TopNavTab.DICTIONARY
-    PAGE_WORDBOOK_DECKS, PAGE_WORDBOOK_STUDY, PAGE_WORDBOOK_CARDS -> TopNavTab.WORDBOOK
-    else -> TopNavTab.SETTINGS
-}
-
-private fun wordbookTabToPage(tab: WordbookTab): Int = when (tab) {
-    WordbookTab.DECKS -> PAGE_WORDBOOK_DECKS
-    WordbookTab.REVIEW -> PAGE_WORDBOOK_STUDY
-    WordbookTab.LIST -> PAGE_WORDBOOK_CARDS
-}
 
 @Composable
 fun HanScrollApp(container: AppContainer) {
@@ -182,40 +158,31 @@ fun HanScrollApp(container: AppContainer) {
     val appSettings by container.preferences.settings.collectAsStateWithLifecycle(initialValue = initialSettings)
     val pendingBrowserUrl by container.pendingBrowserUrl.collectAsStateWithLifecycle()
 
-    val initialLibraryPage = remember {
-        if (container.preferences.getCachedHasBookmarkedOnline()) PAGE_LIBRARY_ONLINE else PAGE_LIBRARY_LOCAL
-    }
-    val pagerState = rememberPagerState(initialPage = initialLibraryPage) { TOTAL_MAIN_PAGES }
-    var lastLibraryPage by remember { mutableIntStateOf(initialLibraryPage) }
-    var lastWordbookPage by remember { mutableIntStateOf(PAGE_WORDBOOK_DECKS) }
+    val pagerState = rememberPagerState(initialPage = PAGE_LIBRARY) { TOTAL_MAIN_PAGES }
     val scope = rememberCoroutineScope()
+    val snappySpring = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 1800f
+        )
+    }
 
     val navigateToPage: (Int) -> Unit = { targetPage ->
         if (currentRoute != HanScrollRoutes.MAIN_TABS) {
             navController.popBackStack(HanScrollRoutes.MAIN_TABS, inclusive = false)
         }
         scope.launch {
-            pagerState.animateScrollToPage(targetPage.coerceIn(0, TOTAL_MAIN_PAGES - 1))
+            pagerState.animateScrollToPage(
+                page = targetPage.coerceIn(0, TOTAL_MAIN_PAGES - 1),
+                animationSpec = snappySpring
+            )
         }
-    }
-
-    val navigateToTopTab: (TopNavTab) -> Unit = { tab ->
-        val target = when (tab) {
-            TopNavTab.LIBRARY -> lastLibraryPage
-            TopNavTab.BROWSER -> PAGE_BROWSER
-            TopNavTab.DICTIONARY -> PAGE_DICTIONARY
-            TopNavTab.WORDBOOK -> lastWordbookPage
-            TopNavTab.SETTINGS -> PAGE_SETTINGS
-        }
-        navigateToPage(target)
     }
 
     val openUrlInBrowser: (String) -> Unit = { url ->
         container.requestBrowserUrl(url)
         navigateToPage(PAGE_BROWSER)
     }
-
-    val activeTopTab = pageToTopTab(pagerState.currentPage)
 
     CompositionLocalProvider(LocalPinyinColors provides appSettings.pinyinColors) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -232,10 +199,10 @@ fun HanScrollApp(container: AppContainer) {
                             modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                         ) {
                             topDestinations.forEach { dest ->
-                                val selected = activeTopTab == dest.tab
+                                val selected = pagerState.currentPage == dest.pageIndex
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { navigateToTopTab(dest.tab) },
+                                    onClick = { navigateToPage(dest.pageIndex) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -265,10 +232,10 @@ fun HanScrollApp(container: AppContainer) {
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                         ) {
                             topDestinations.forEach { dest ->
-                                val selected = activeTopTab == dest.tab
+                                val selected = pagerState.currentPage == dest.pageIndex
                                 NavigationRailItem(
                                     selected = selected,
-                                    onClick = { navigateToTopTab(dest.tab) },
+                                    onClick = { navigateToPage(dest.pageIndex) },
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -343,66 +310,34 @@ fun HanScrollApp(container: AppContainer) {
                             val browserState by browserVm.uiState.collectAsStateWithLifecycle()
                             val isBrowserWebpageOpen = browserState.currentUrl.isNotBlank()
 
-                            LaunchedEffect(pagerState.settledPage) {
-                                when (pagerState.settledPage) {
-                                    PAGE_LIBRARY_ONLINE -> {
-                                        lastLibraryPage = PAGE_LIBRARY_ONLINE
-                                        libraryVm.selectSection(LibrarySection.ONLINE)
-                                    }
-                                    PAGE_LIBRARY_LOCAL -> {
-                                        lastLibraryPage = PAGE_LIBRARY_LOCAL
-                                        libraryVm.selectSection(LibrarySection.LOCAL)
-                                    }
-                                    PAGE_WORDBOOK_DECKS -> {
-                                        lastWordbookPage = PAGE_WORDBOOK_DECKS
-                                        wordbookVm.selectTab(WordbookTab.DECKS)
-                                    }
-                                    PAGE_WORDBOOK_STUDY -> {
-                                        lastWordbookPage = PAGE_WORDBOOK_STUDY
-                                        wordbookVm.selectTab(WordbookTab.REVIEW)
-                                    }
-                                    PAGE_WORDBOOK_CARDS -> {
-                                        lastWordbookPage = PAGE_WORDBOOK_CARDS
-                                        wordbookVm.selectTab(WordbookTab.LIST)
-                                    }
+                            BackHandler(enabled = pagerState.currentPage != PAGE_LIBRARY) {
+                                scope.launch {
+                                    pagerState.animateScrollToPage(PAGE_LIBRARY, animationSpec = snappySpring)
                                 }
                             }
 
-                            BackHandler(enabled = pagerState.currentPage != initialLibraryPage) {
-                                scope.launch { pagerState.animateScrollToPage(initialLibraryPage) }
-                            }
+                            val outerFlingBehavior = PagerDefaults.flingBehavior(
+                                state = pagerState,
+                                pagerSnapDistance = PagerSnapDistance.atMost(1),
+                                snapAnimationSpec = snappySpring,
+                                snapPositionalThreshold = 0.22f
+                            )
 
                             HorizontalPager(
                                 state = pagerState,
                                 // Pause horizontal swipe ONLY when an actual webpage is open inside Browser
                                 userScrollEnabled = !(pagerState.currentPage == PAGE_BROWSER && isBrowserWebpageOpen),
-                                beyondViewportPageCount = 0,
+                                beyondViewportPageCount = 1,
+                                flingBehavior = outerFlingBehavior,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .testTag("main_horizontal_pager")
                             ) { page ->
                                 when (page) {
-                                    PAGE_LIBRARY_ONLINE -> LibraryScreen(
+                                    PAGE_LIBRARY -> LibraryScreen(
                                         viewModel = libraryVm,
                                         onOpenArticle = { id -> navController.navigate(HanScrollRoutes.reader(id)) },
-                                        onOpenUrlInBrowser = openUrlInBrowser,
-                                        sectionOverride = LibrarySection.ONLINE,
-                                        onSelectSectionOverride = { sec ->
-                                            navigateToPage(
-                                                if (sec == LibrarySection.ONLINE) PAGE_LIBRARY_ONLINE else PAGE_LIBRARY_LOCAL
-                                            )
-                                        }
-                                    )
-                                    PAGE_LIBRARY_LOCAL -> LibraryScreen(
-                                        viewModel = libraryVm,
-                                        onOpenArticle = { id -> navController.navigate(HanScrollRoutes.reader(id)) },
-                                        onOpenUrlInBrowser = openUrlInBrowser,
-                                        sectionOverride = LibrarySection.LOCAL,
-                                        onSelectSectionOverride = { sec ->
-                                            navigateToPage(
-                                                if (sec == LibrarySection.ONLINE) PAGE_LIBRARY_ONLINE else PAGE_LIBRARY_LOCAL
-                                            )
-                                        }
+                                        onOpenUrlInBrowser = openUrlInBrowser
                                     )
                                     PAGE_BROWSER -> BrowserScreen(
                                         viewModel = browserVm,
@@ -411,22 +346,8 @@ fun HanScrollApp(container: AppContainer) {
                                         onOpenReader = { id -> navController.navigate(HanScrollRoutes.reader(id)) }
                                     )
                                     PAGE_DICTIONARY -> DictionaryScreen(viewModel = dictionaryVm)
-                                    PAGE_WORDBOOK_DECKS -> WordbookScreen(
+                                    PAGE_WORDBOOK -> WordbookScreen(
                                         viewModel = wordbookVm,
-                                        activeTabOverride = WordbookTab.DECKS,
-                                        onSelectTabOverride = { tab -> navigateToPage(wordbookTabToPage(tab)) },
-                                        onOpenDictionary = { navigateToPage(PAGE_DICTIONARY) }
-                                    )
-                                    PAGE_WORDBOOK_STUDY -> WordbookScreen(
-                                        viewModel = wordbookVm,
-                                        activeTabOverride = WordbookTab.REVIEW,
-                                        onSelectTabOverride = { tab -> navigateToPage(wordbookTabToPage(tab)) },
-                                        onOpenDictionary = { navigateToPage(PAGE_DICTIONARY) }
-                                    )
-                                    PAGE_WORDBOOK_CARDS -> WordbookScreen(
-                                        viewModel = wordbookVm,
-                                        activeTabOverride = WordbookTab.LIST,
-                                        onSelectTabOverride = { tab -> navigateToPage(wordbookTabToPage(tab)) },
                                         onOpenDictionary = { navigateToPage(PAGE_DICTIONARY) }
                                     )
                                     PAGE_SETTINGS -> SettingsScreen(viewModel = settingsVm)
@@ -459,7 +380,7 @@ fun HanScrollApp(container: AppContainer) {
                                 viewModel = vm,
                                 onBack = {
                                     if (!navController.popBackStack()) {
-                                        navigateToPage(lastLibraryPage)
+                                        navigateToPage(PAGE_LIBRARY)
                                     }
                                 },
                                 onOpenArticle = { nextId -> vm.switchToArticle(nextId) },

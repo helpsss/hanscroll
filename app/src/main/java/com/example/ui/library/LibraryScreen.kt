@@ -1,6 +1,8 @@
 package com.example.ui.library
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +25,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,9 +65,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,20 +91,53 @@ import com.example.data.remote.SeriesDownloadProgress
 import com.example.ui.components.HskBadge
 import com.example.ui.components.StoryCoverImage
 import com.example.ui.theme.NewsreaderFontFamily
+import kotlinx.coroutines.launch
 
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenArticle: (Long) -> Unit,
     onOpenUrlInBrowser: (String) -> Unit = {},
-    sectionOverride: LibrarySection? = null,
-    onSelectSectionOverride: ((LibrarySection) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val activeSection = sectionOverride ?: uiState.selectedSection
     var showImportSheet by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
+
+    val sectionPagerState = rememberPagerState(
+        initialPage = uiState.selectedSection.ordinal
+    ) { LibrarySection.entries.size }
+    val scope = rememberCoroutineScope()
+    val snappySpring = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 1800f
+        )
+    }
+    val innerFlingBehavior = PagerDefaults.flingBehavior(
+        state = sectionPagerState,
+        pagerSnapDistance = PagerSnapDistance.atMost(1),
+        snapAnimationSpec = snappySpring,
+        snapPositionalThreshold = 0.22f
+    )
+
+    // Keep ViewModel synced when the user finishes swiping between Online and Local
+    LaunchedEffect(sectionPagerState.settledPage) {
+        val settledSection = LibrarySection.entries[sectionPagerState.settledPage]
+        if (uiState.selectedSection != settledSection) {
+            viewModel.selectSection(settledSection)
+        }
+    }
+
+    // Reflect initial or external ViewModel section changes without fighting an active drag
+    LaunchedEffect(uiState.selectedSection) {
+        val target = uiState.selectedSection.ordinal
+        if (sectionPagerState.currentPage != target && !sectionPagerState.isScrollInProgress) {
+            sectionPagerState.scrollToPage(target)
+        }
+    }
+
+    val activeSection = LibrarySection.entries[sectionPagerState.currentPage]
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -112,422 +153,433 @@ fun LibraryScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            LazyColumn(
+            // Pinned top chrome: brand header, search, Online/Local switcher, and download banner
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 760.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp, start = 16.dp, end = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 760.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Brand Editorial Header
-                item(key = "header") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
                     ) {
-                        // Traditional red seal stamp badge
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "册",
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
                         Text(
-                            text = stringResource(R.string.library_title),
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.weight(1f)
+                            text = "册",
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        IconButton(
-                            onClick = {
-                                showSearchBar = !showSearchBar
-                                if (!showSearchBar) viewModel.updateSearchQuery("")
-                            },
-                            modifier = Modifier.testTag("library_search_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
-                                contentDescription = stringResource(R.string.cd_search),
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.library_title),
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) viewModel.updateSearchQuery("")
+                        },
+                        modifier = Modifier.testTag("library_search_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = stringResource(R.string.cd_search),
+                            tint = MaterialTheme.colorScheme.onBackground
+                        )
                     }
                 }
 
-                // Expandable Search Bar
-                item(key = "search_bar") {
-                    AnimatedVisibility(visible = showSearchBar) {
-                        OutlinedTextField(
-                            value = uiState.searchQuery,
-                            onValueChange = viewModel::updateSearchQuery,
-                            placeholder = { Text("Search titles, authors, genres…") },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (uiState.searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
-                                    }
+                AnimatedVisibility(visible = showSearchBar) {
+                    OutlinedTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = viewModel::updateSearchQuery,
+                        placeholder = { Text("Search titles, authors, genres…") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (uiState.searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("library_search_input")
+                    )
+                }
+
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("library_section_switcher")
+                ) {
+                    LibrarySection.entries.forEachIndexed { index, section ->
+                        val selected = activeSection == section
+                        val count = if (section == LibrarySection.LOCAL) uiState.localCount else uiState.onlineCount
+                        val label = "${section.label} ($count)"
+                        SegmentedButton(
+                            selected = selected,
+                            onClick = {
+                                viewModel.selectSection(section)
+                                scope.launch {
+                                    sectionPagerState.animateScrollToPage(index, animationSpec = snappySpring)
                                 }
                             },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = LibrarySection.entries.size
+                            ),
+                            icon = {
+                                Icon(
+                                    imageVector = if (section == LibrarySection.LOCAL) {
+                                        Icons.Filled.FolderOpen
+                                    } else {
+                                        Icons.Filled.Public
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = if (section == LibrarySection.LOCAL) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                },
+                                activeContentColor = if (section == LibrarySection.LOCAL) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                             ),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("library_search_input")
-                        )
-                    }
-                }
-
-                // Clear Local vs Online Library Switcher
-                item(key = "section_switcher") {
-                    SingleChoiceSegmentedButtonRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("library_section_switcher")
-                    ) {
-                        LibrarySection.entries.forEachIndexed { index, section ->
-                            val selected = activeSection == section
-                            val count = if (section == LibrarySection.LOCAL) uiState.localCount else uiState.onlineCount
-                            val label = "${section.label} ($count)"
-                            SegmentedButton(
-                                selected = selected,
-                                onClick = {
-                                    viewModel.selectSection(section)
-                                    onSelectSectionOverride?.invoke(section)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = LibrarySection.entries.size
-                                ),
-                                icon = {
-                                    Icon(
-                                        imageVector = if (section == LibrarySection.LOCAL) {
-                                            Icons.Filled.FolderOpen
-                                        } else {
-                                            Icons.Filled.Public
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                colors = SegmentedButtonDefaults.colors(
-                                    activeContainerColor = if (section == LibrarySection.LOCAL) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    },
-                                    activeContentColor = if (section == LibrarySection.LOCAL) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
-                                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                                ),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("library_section_${section.name.lowercase()}")
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Active / completed download progress banner (always visible if running)
-                val dl = uiState.downloadProgress
-                if (dl != null) {
-                    item(key = "download_banner") {
-                        SeriesDownloadBanner(
-                            progress = dl,
-                            onCancel = viewModel::cancelDownload,
-                            onDismiss = viewModel::clearDownloadNotice
-                        )
-                    }
-                }
-
-                // Continue Reading Hero Card (scoped cleanly with origin badge)
-                val hero = uiState.continueArticle
-                val showHero = hero != null &&
-                    uiState.searchQuery.isBlank() &&
-                    uiState.selectedFilter == LibraryFilter.ALL &&
-                    ((activeSection == LibrarySection.LOCAL && !isOnlineArticle(hero)) ||
-                        (activeSection == LibrarySection.ONLINE && isOnlineArticle(hero)))
-                if (showHero && hero != null) {
-                    item(key = "continue_hero") {
-                        ContinueReadingCard(
-                            article = hero,
-                            chapterLabel = uiState.continueChapterLabel,
-                            onClick = { onOpenArticle(hero.id) }
-                        )
-                    }
-                }
-
-                // Filter Chips (hide "Pasted" on Online section)
-                val availableFilters = if (activeSection == LibrarySection.ONLINE) {
-                    LibraryFilter.entries.filter { it != LibraryFilter.PASTED }
-                } else {
-                    LibraryFilter.entries
-                }
-                item(key = "filters") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        availableFilters.forEach { filter ->
-                            val selected = uiState.selectedFilter == filter
-                            FilterChip(
-                                selected = selected,
-                                onClick = { viewModel.selectFilter(filter) },
-                                label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
-                                shape = RoundedCornerShape(12.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = selected,
-                                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    selectedBorderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                                ),
-                                modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
+                                .height(48.dp)
+                                .testTag("library_section_${section.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
 
-                if (activeSection == LibrarySection.ONLINE) {
-                    // Saved Web Series Shelf
-                    if (uiState.filteredSeries.isNotEmpty() && uiState.selectedFilter == LibraryFilter.ALL) {
-                        item(key = "series_header") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Saved Web Series",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
-                                Text(
-                                    text = "${uiState.filteredSeries.size} series",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                val dl = uiState.downloadProgress
+                if (dl != null) {
+                    SeriesDownloadBanner(
+                        progress = dl,
+                        onCancel = viewModel::cancelDownload,
+                        onDismiss = viewModel::clearDownloadNotice
+                    )
+                }
+            }
+
+            // Inner pager: slides ONLY the shelf content beneath the pinned header;
+            // swiping past Local flows naturally into the outer pager's Browser tab.
+            HorizontalPager(
+                state = sectionPagerState,
+                beyondViewportPageCount = 1,
+                flingBehavior = innerFlingBehavior,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("library_section_pager")
+            ) { pageIndex ->
+                val pageSection = LibrarySection.entries[pageIndex]
+                val dl = uiState.downloadProgress
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 760.dp),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp, start = 16.dp, end = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        val hero = uiState.continueArticle
+                        val showHero = hero != null &&
+                            uiState.searchQuery.isBlank() &&
+                            uiState.selectedFilter == LibraryFilter.ALL &&
+                            ((pageSection == LibrarySection.LOCAL && !isOnlineArticle(hero)) ||
+                                (pageSection == LibrarySection.ONLINE && isOnlineArticle(hero)))
+                        if (showHero && hero != null) {
+                            item(key = "continue_hero_${pageSection.name}") {
+                                ContinueReadingCard(
+                                    article = hero,
+                                    chapterLabel = uiState.continueChapterLabel,
+                                    onClick = { onOpenArticle(hero.id) }
                                 )
                             }
                         }
-                        item(key = "series_shelf") {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                contentPadding = PaddingValues(vertical = 2.dp)
+
+                        val availableFilters = if (pageSection == LibrarySection.ONLINE) {
+                            LibraryFilter.entries.filter { it != LibraryFilter.PASTED }
+                        } else {
+                            LibraryFilter.entries
+                        }
+                        item(key = "filters_${pageSection.name}") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(uiState.filteredSeries, key = { it.id }) { item ->
-                                    SeriesShelfCard(
-                                        series = item,
-                                        isDownloading = dl != null && !dl.isFinished && dl.seriesId == item.id,
-                                        onOpen = { viewModel.openSeriesDetail(item.id) },
-                                        onDownloadUnread = { viewModel.downloadUnreadForSeries(item.id) }
+                                availableFilters.forEach { filter ->
+                                    val selected = uiState.selectedFilter == filter
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.selectFilter(filter) },
+                                        label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = selected,
+                                            borderColor = MaterialTheme.colorScheme.outlineVariant,
+                                            selectedBorderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                                        ),
+                                        modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
                                     )
                                 }
                             }
                         }
-                    }
 
-                    // Grouped Online Stories header
-                    item(key = "online_section_title") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (uiState.selectedFilter == LibraryFilter.ALL) {
-                                    "Online Stories"
-                                } else {
-                                    "Online · ${uiState.selectedFilter.label}"
-                                },
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            val totalCh = uiState.filteredOnlineGroups.sumOf { it.chapterCount }
-                            Text(
-                                text = if (uiState.filteredOnlineGroups.size == 1) {
-                                    "1 story · $totalCh ch"
-                                } else {
-                                    "${uiState.filteredOnlineGroups.size} stories · $totalCh ch"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    if (uiState.filteredOnlineGroups.isEmpty()) {
-                        if (uiState.filteredSeries.isEmpty() || uiState.selectedFilter != LibraryFilter.ALL) {
-                            item(key = "empty_online_shelf") {
-                                Surface(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    tonalElevation = 1.dp
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(28.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        if (pageSection == LibrarySection.ONLINE) {
+                            if (uiState.filteredSeries.isNotEmpty() && uiState.selectedFilter == LibraryFilter.ALL) {
+                                item(key = "series_header") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Public,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(36.dp),
-                                            tint = MaterialTheme.colorScheme.secondary
+                                        Text(
+                                            text = "Saved Web Series",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = MaterialTheme.colorScheme.onBackground
                                         )
                                         Text(
-                                            text = if (uiState.selectedFilter == LibraryFilter.ALL) {
-                                                "No online stories saved"
-                                            } else {
-                                                "No matching online stories"
-                                            },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            text = "${uiState.filteredSeries.size} series",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        if (uiState.selectedFilter == LibraryFilter.ALL && uiState.searchQuery.isBlank()) {
-                                            Spacer(Modifier.height(4.dp))
-                                            Button(
-                                                onClick = { onOpenUrlInBrowser("https://m.qidian.com") },
-                                                shape = RoundedCornerShape(12.dp),
-                                                modifier = Modifier
-                                                    .height(48.dp)
-                                                    .testTag("empty_online_open_browser_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Public,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("Open Browser")
-                                            }
+                                    }
+                                }
+                                item(key = "series_shelf") {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        contentPadding = PaddingValues(vertical = 2.dp)
+                                    ) {
+                                        items(uiState.filteredSeries, key = { it.id }) { item ->
+                                            SeriesShelfCard(
+                                                series = item,
+                                                isDownloading = dl != null && !dl.isFinished && dl.seriesId == item.id,
+                                                onOpen = { viewModel.openSeriesDetail(item.id) },
+                                                onDownloadUnread = { viewModel.downloadUnreadForSeries(item.id) }
+                                            )
                                         }
                                     }
                                 }
                             }
-                        }
-                    } else {
-                        items(uiState.filteredOnlineGroups, key = { it.groupKey }) { group ->
-                            val latestArt = group.latestChapter.article
-                            val groupDownloading = dl != null && !dl.isFinished && (
-                                (group.seriesId != null && dl.seriesId == group.seriesId) ||
-                                    group.articleIds.any { dl.seriesId == -it }
-                                )
-                            OnlineBookGroupCard(
-                                group = group,
-                                isDownloading = groupDownloading,
-                                onOpenActiveChapter = { onOpenArticle(group.activeChapter.article.id) },
-                                onOpenChaptersList = { viewModel.openBookGroupChapters(group.groupKey) },
-                                onToggleBookmark = { viewModel.toggleBookmarkForGroup(group) },
-                                onDownloadAhead = if (latestArt.nextChapterUrl.isNotBlank() || group.seriesId != null) {
-                                    { viewModel.downloadAheadFromArticle(latestArt.id, count = 10) }
-                                } else null,
-                                onDeleteGroup = { viewModel.deleteBookGroup(group) }
-                            )
-                        }
-                    }
-                } else {
-                    // Local Stories Section Header
-                    item(key = "local_section_title") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (uiState.selectedFilter == LibraryFilter.ALL) {
-                                    "Local Stories"
-                                } else {
-                                    "Local · ${uiState.selectedFilter.label}"
-                                },
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = "${uiState.filteredArticles.size} stories",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
 
-                    // Local Empty State
-                    if (uiState.filteredArticles.isEmpty()) {
-                        item(key = "empty_shelf") {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                tonalElevation = 1.dp
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                            item(key = "online_section_title") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(36.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                     Text(
-                                        text = "No matching local stories",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        text = if (uiState.selectedFilter == LibraryFilter.ALL) {
+                                            "Online Stories"
+                                        } else {
+                                            "Online · ${uiState.selectedFilter.label}"
+                                        },
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    val totalCh = uiState.filteredOnlineGroups.sumOf { it.chapterCount }
+                                    Text(
+                                        text = if (uiState.filteredOnlineGroups.size == 1) {
+                                            "1 story · $totalCh ch"
+                                        } else {
+                                            "${uiState.filteredOnlineGroups.size} stories · $totalCh ch"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
-                        }
-                    } else {
-                        items(uiState.filteredArticles, key = { it.id }) { article ->
-                            ArticleShelfCard(
-                                article = article,
-                                onClick = { onOpenArticle(article.id) },
-                                onToggleBookmark = { viewModel.toggleBookmark(article) },
-                                onDelete = if (article.isImported) {
-                                    { viewModel.deleteArticle(article.id) }
-                                } else null
-                            )
+
+                            if (uiState.filteredOnlineGroups.isEmpty()) {
+                                if (uiState.filteredSeries.isEmpty() || uiState.selectedFilter != LibraryFilter.ALL) {
+                                    item(key = "empty_online_shelf") {
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            tonalElevation = 1.dp
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(28.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Public,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(36.dp),
+                                                    tint = MaterialTheme.colorScheme.secondary
+                                                )
+                                                Text(
+                                                    text = if (uiState.selectedFilter == LibraryFilter.ALL) {
+                                                        "No online stories saved"
+                                                    } else {
+                                                        "No matching online stories"
+                                                    },
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (uiState.selectedFilter == LibraryFilter.ALL && uiState.searchQuery.isBlank()) {
+                                                    Spacer(Modifier.height(4.dp))
+                                                    Button(
+                                                        onClick = { onOpenUrlInBrowser("https://m.qidian.com") },
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier
+                                                            .height(48.dp)
+                                                            .testTag("empty_online_open_browser_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Public,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text("Open Browser")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                items(uiState.filteredOnlineGroups, key = { it.groupKey }) { group ->
+                                    val latestArt = group.latestChapter.article
+                                    val groupDownloading = dl != null && !dl.isFinished && (
+                                        (group.seriesId != null && dl.seriesId == group.seriesId) ||
+                                            group.articleIds.any { dl.seriesId == -it }
+                                        )
+                                    OnlineBookGroupCard(
+                                        group = group,
+                                        isDownloading = groupDownloading,
+                                        onOpenActiveChapter = { onOpenArticle(group.activeChapter.article.id) },
+                                        onOpenChaptersList = { viewModel.openBookGroupChapters(group.groupKey) },
+                                        onToggleBookmark = { viewModel.toggleBookmarkForGroup(group) },
+                                        onDownloadAhead = if (latestArt.nextChapterUrl.isNotBlank() || group.seriesId != null) {
+                                            { viewModel.downloadAheadFromArticle(latestArt.id, count = 10) }
+                                        } else null,
+                                        onDeleteGroup = { viewModel.deleteBookGroup(group) }
+                                    )
+                                }
+                            }
+                        } else {
+                            item(key = "local_section_title") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (uiState.selectedFilter == LibraryFilter.ALL) {
+                                            "Local Stories"
+                                        } else {
+                                            "Local · ${uiState.selectedFilter.label}"
+                                        },
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = "${uiState.filteredArticles.size} stories",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (uiState.filteredArticles.isEmpty()) {
+                                item(key = "empty_shelf") {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        tonalElevation = 1.dp
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(28.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(36.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = "No matching local stories",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                items(uiState.filteredArticles, key = { it.id }) { article ->
+                                    ArticleShelfCard(
+                                        article = article,
+                                        onClick = { onOpenArticle(article.id) },
+                                        onToggleBookmark = { viewModel.toggleBookmark(article) },
+                                        onDelete = if (article.isImported) {
+                                            { viewModel.deleteArticle(article.id) }
+                                        } else null
+                                    )
+                                }
+                            }
                         }
                     }
                 }

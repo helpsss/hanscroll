@@ -764,31 +764,48 @@ class ReaderViewModel(
         wordLookupJob?.cancel()
         _selectedSentence.value = null
         val state = uiState.value
-        val entry: DictionaryEntry? = token.entry ?: ChineseDictionary.lookup(token.text, state.savedWordsMap)
-        val saved = state.savedWordsMap[token.text]
         val contextSentence = resolveSentenceText(state, token.sentenceIndex, token.text)
-        val isAutoName = token.isDetectedName && saved == null && entry == null
-        val charBreakdown = if (saved == null && entry == null && token.text.length >= 2) {
+        val baseEntry: DictionaryEntry? = (ChineseDictionary.lookupBase(token.text) ?: token.entry)
+            ?.let { ChineseDictionary.resolveContextualReading(token.text, contextSentence, it) }
+        val saved = state.savedWordsMap[token.text]
+        val hasCustomSavedDef = saved != null &&
+            !saved.deckId.startsWith("hsk_") &&
+            saved.definition.isNotBlank() &&
+            baseEntry != null &&
+            saved.definition != baseEntry.primaryDefinition &&
+            saved.definition != baseEntry.definition
+
+        val isAutoName = token.isDetectedName && saved == null && baseEntry == null
+        val charBreakdown = if (saved == null && baseEntry == null && token.text.length >= 2) {
             ChineseDictionary.characterBreakdown(token.text, state.savedWordsMap)
         } else {
             ""
         }
-        val hasLocalDefinition = saved != null || entry != null || isAutoName
+        val hasLocalDefinition = saved != null || baseEntry != null || isAutoName
 
         val breakdownItems = buildCharacterBreakdown(token.text, state.savedWordsMap)
 
+        val resolvedPinyin = when {
+            hasCustomSavedDef && !saved?.pinyin.isNullOrBlank() -> saved!!.pinyin
+            baseEntry != null -> baseEntry.pinyin
+            saved != null && saved.pinyin.isNotBlank() -> saved.pinyin
+            else -> ChineseDictionary.fallbackPinyin(token.text)
+        }
+        val resolvedDefinition = when {
+            hasCustomSavedDef -> saved!!.definition
+            baseEntry != null -> baseEntry.definition
+            saved != null -> saved.definition
+            isAutoName -> charBreakdown.ifEmpty { "Character name" }
+            charBreakdown.isNotEmpty() -> charBreakdown
+            else -> ""
+        }
+
         _selectedWord.value = SelectedWordDetail(
             hanzi = token.text,
-            pinyin = saved?.pinyin ?: entry?.pinyin ?: ChineseDictionary.fallbackPinyin(token.text),
-            definition = when {
-                saved != null -> saved.definition
-                entry != null -> entry.definition
-                isAutoName -> charBreakdown.ifEmpty { "Character name" }
-                charBreakdown.isNotEmpty() -> charBreakdown
-                else -> ""
-            },
-            hskLevel = saved?.hskLevel?.takeIf { it > 0 } ?: entry?.hskLevel ?: 0,
-            frequencyTier = entry?.frequencyTier ?: 0,
+            pinyin = resolvedPinyin,
+            definition = resolvedDefinition,
+            hskLevel = saved?.hskLevel?.takeIf { it > 0 } ?: baseEntry?.hskLevel ?: 0,
+            frequencyTier = baseEntry?.frequencyTier ?: 0,
             contextSentence = contextSentence,
             isSaved = saved != null,
             personalNote = saved?.personalNote ?: "",
@@ -845,15 +862,16 @@ class ReaderViewModel(
         return cjkChars.map { ch ->
             val key = ch.toString()
             val saved = savedMap[key]
-            val entry = ChineseDictionary.lookup(key, savedMap)
-            val py = saved?.pinyin?.takeIf { it.isNotBlank() }
-                ?: entry?.pinyin?.takeIf { it.isNotBlank() }
+            val baseEntry = ChineseDictionary.lookupBase(key)
+                ?.let { ChineseDictionary.resolveContextualReading(key, hanzi, it) }
+            val py = baseEntry?.pinyin?.takeIf { it.isNotBlank() }
+                ?: saved?.pinyin?.takeIf { it.isNotBlank() }
                 ?: ChineseDictionary.fallbackPinyin(key)
-            val fullDef = saved?.definition?.takeIf { it.isNotBlank() }
-                ?: entry?.definition?.takeIf { it.isNotBlank() }
+            val fullDef = baseEntry?.definition?.takeIf { it.isNotBlank() }
+                ?: saved?.definition?.takeIf { it.isNotBlank() }
                 ?: "—"
-            val primary = saved?.definition?.takeIf { it.isNotBlank() }
-                ?: entry?.primaryDefinition?.takeIf { it.isNotBlank() }
+            val primary = baseEntry?.primaryDefinition?.takeIf { it.isNotBlank() }
+                ?: saved?.definition?.takeIf { it.isNotBlank() }
                 ?: fullDef
             val shortGloss = primary
                 .substringBefore(';')
@@ -865,8 +883,8 @@ class ReaderViewModel(
                 pinyin = py,
                 shortGloss = shortGloss,
                 fullDefinition = fullDef,
-                hskLevel = saved?.hskLevel?.takeIf { it > 0 } ?: entry?.hskLevel ?: 0,
-                frequencyTier = entry?.frequencyTier ?: 0
+                hskLevel = saved?.hskLevel?.takeIf { it > 0 } ?: baseEntry?.hskLevel ?: 0,
+                frequencyTier = baseEntry?.frequencyTier ?: 0
             )
         }
     }
@@ -878,8 +896,8 @@ class ReaderViewModel(
         val saved = state.savedWordsMap[item.char]
         _selectedWord.value = SelectedWordDetail(
             hanzi = item.char,
-            pinyin = saved?.pinyin?.takeIf { it.isNotBlank() } ?: item.pinyin,
-            definition = saved?.definition?.takeIf { it.isNotBlank() } ?: item.fullDefinition,
+            pinyin = item.pinyin,
+            definition = item.fullDefinition,
             hskLevel = saved?.hskLevel?.takeIf { it > 0 } ?: item.hskLevel,
             frequencyTier = item.frequencyTier,
             contextSentence = parent.contextSentence,

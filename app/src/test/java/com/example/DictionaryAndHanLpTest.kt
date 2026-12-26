@@ -388,5 +388,57 @@ class DictionaryAndHanLpTest {
         assertTrue(filtered.all { it.isOffline })
         assertEquals(listOf("Mainland 1", "Mainland 2", "Taiwan 1"), filtered.map { it.displayLabel })
     }
+
+    @Test
+    fun contextualPolyphonicReadingsAndWebnovelSegmentationWorkCorrectly() {
+        val dictAsset = File("src/main/assets/cc_cedict.dat")
+        dictAsset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
+        assertTrue(HanLpEngine.ensureInitialized())
+
+        // 1. 只 defaults to zhǐ (only) and retains zhī (measure word) as an alternate reading
+        val zhi = ChineseDictionary.lookupBase("只")
+        assertNotNull("只 must be in CC-CEDICT", zhi)
+        assertEquals("zhǐ", zhi!!.pinyin)
+        assertTrue("Expected 'only' in primary definition, got '${zhi.primaryDefinition}'", zhi.primaryDefinition.contains("only", ignoreCase = true))
+        assertTrue("Expected alternate reading [zhī] preserved, got '${zhi.definition}'", zhi.definition.contains("[zhī]"))
+
+        // Context-aware disambiguation for 只
+        val zhiAdv = ChineseDictionary.resolveContextualReading("只", "我等可以只废去你修为。", zhi)
+        assertEquals("zhǐ", zhiAdv.pinyin)
+        assertTrue(zhiAdv.primaryDefinition.contains("only", ignoreCase = true))
+
+        val zhiMw = ChineseDictionary.resolveContextualReading("只", "树上有一只小鸟。", zhi)
+        assertEquals("zhī", zhiMw.pinyin)
+        assertTrue("Expected measure word gloss for 一只, got '${zhiMw.primaryDefinition}'", zhiMw.primaryDefinition.contains("measure", ignoreCase = true))
+
+        // 2. 修为 must resolve to xiū wéi (cultivation level) and NEVER be tagged as a person name
+        val xiuwei = ChineseDictionary.lookupBase("修为")
+        assertNotNull("修为 must be in dictionary", xiuwei)
+        assertEquals("xiū wéi", xiuwei!!.pinyin)
+        assertTrue("Expected cultivation gloss for 修为, got '${xiuwei.definition}'", xiuwei.definition.contains("cultivation", ignoreCase = true))
+
+        val excerpt = "“将《太阴吐纳练气诀》与《月华纪要秘旨》交出，我等可以只废去你修为。”\n" +
+            "一道悦耳又冰冷的女声在耳边响起，陆江仙隐隐约约看见一张朦胧的脸庞，却什么也看不清楚。"
+        val detectedNames = ChineseDictionary.detectCharacterNames(excerpt)
+        assertTrue("修为 must NOT be detected as a person name: $detectedNames", !detectedNames.contains("修为"))
+        assertTrue("陆江仙 should still be detected as a person name: $detectedNames", detectedNames.contains("陆江仙"))
+
+        // 3. Compound segmentation for xianxia book titles & dialogue
+        val (tokens, _) = ChineseDictionary.segmentParagraph(
+            paragraph = "“将《太阴吐纳练气诀》与《月华纪要秘旨》交出，我等可以只废去你修为。”",
+            detectedNames = detectedNames
+        )
+        val cjkWords = tokens.filter { it.isCjk }.map { it.text }
+        assertTrue("Expected 太阴 kept together: $cjkWords", cjkWords.contains("太阴"))
+        assertTrue("Expected 吐纳 kept together: $cjkWords", cjkWords.contains("吐纳"))
+        assertTrue("Expected 秘旨 kept together: $cjkWords", cjkWords.contains("秘旨"))
+        assertTrue("Expected 废去 kept together: $cjkWords", cjkWords.contains("废去"))
+        assertTrue("Expected 修为 kept together: $cjkWords", cjkWords.contains("修为"))
+        assertTrue("Must not mis-segment as 阴吐: $cjkWords", !cjkWords.contains("阴吐"))
+        val xiuweiToken = tokens.first { it.text == "修为" }
+        assertTrue("修为 token must not have isDetectedName=true", !xiuweiToken.isDetectedName)
+        assertEquals("xiū wéi", xiuweiToken.entry?.pinyin)
+    }
 }
+
 

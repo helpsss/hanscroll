@@ -2,6 +2,8 @@ package com.example.ui.wordbook
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +19,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,9 +49,11 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,23 +75,57 @@ import com.example.ui.components.ToneColoredPinyinText
 import com.example.ui.theme.Hsk1Color
 import com.example.ui.theme.Hsk3Color
 import com.example.ui.theme.Hsk6Color
+import kotlinx.coroutines.launch
 
 @Composable
 fun WordbookScreen(
     viewModel: WordbookViewModel,
     onOpenDictionary: () -> Unit = {},
-    activeTabOverride: WordbookTab? = null,
-    onSelectTabOverride: ((WordbookTab) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val currentTab = activeTabOverride ?: uiState.activeTab
-    val selectTab: (WordbookTab) -> Unit = { tab ->
-        viewModel.selectTab(tab)
-        onSelectTabOverride?.invoke(tab)
-    }
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
+
+    val tabPagerState = rememberPagerState(
+        initialPage = uiState.activeTab.ordinal
+    ) { WordbookTab.entries.size }
+    val scope = rememberCoroutineScope()
+    val snappySpring = remember {
+        spring<Float>(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 1800f
+        )
+    }
+    val innerFlingBehavior = PagerDefaults.flingBehavior(
+        state = tabPagerState,
+        pagerSnapDistance = PagerSnapDistance.atMost(1),
+        snapAnimationSpec = snappySpring,
+        snapPositionalThreshold = 0.22f
+    )
+
+    val selectTab: (WordbookTab) -> Unit = { tab ->
+        viewModel.selectTab(tab)
+        scope.launch {
+            tabPagerState.animateScrollToPage(tab.ordinal, animationSpec = snappySpring)
+        }
+    }
+
+    LaunchedEffect(tabPagerState.settledPage) {
+        val settledTab = WordbookTab.entries[tabPagerState.settledPage]
+        if (uiState.activeTab != settledTab) {
+            viewModel.selectTab(settledTab)
+        }
+    }
+
+    LaunchedEffect(uiState.activeTab) {
+        val target = uiState.activeTab.ordinal
+        if (tabPagerState.currentPage != target && !tabPagerState.isScrollInProgress) {
+            tabPagerState.animateScrollToPage(target, animationSpec = snappySpring)
+        }
+    }
+
+    val currentTab = WordbookTab.entries[tabPagerState.currentPage]
 
     var showAddDialog by remember { mutableStateOf(false) }
     var showCreateDeckDialog by remember { mutableStateOf(false) }
@@ -208,164 +250,177 @@ fun WordbookScreen(
                 }
             }
 
-            when (currentTab) {
-                WordbookTab.DECKS -> {
-                    WordbookDecksView(
-                        uiState = uiState,
-                        onStudyDeck = { deckId ->
-                            viewModel.studyDeck(deckId)
-                            onSelectTabOverride?.invoke(WordbookTab.REVIEW)
-                        },
-                        onAddHskDeck = viewModel::addHskDeck,
-                        onRemoveHskDeck = { level -> viewModel.removeHskDeck(level, deleteAllCards = false) },
-                        onDeleteCustomDeck = viewModel::deleteCustomDeck,
-                        onCreateDeckClick = { showCreateDeckDialog = true },
-                        onOpenDeckOptions = { deckId -> optionsDeckId = deckId ?: DeckIds.ALL },
-                        onOpenDictionary = onOpenDictionary,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                WordbookTab.REVIEW -> {
-                    FlashcardReviewView(
-                        deckName = uiState.activeDeckName,
-                        dueWords = uiState.studyQueue,
-                        queueNewCount = uiState.queueNewCount,
-                        queueLearnCount = uiState.queueLearnCount,
-                        queueReviewCount = uiState.queueReviewCount,
-                        nextLearningWaitMinutes = uiState.nextLearningWaitMinutes,
-                        previews = uiState.currentCardPreviews,
-                        reviewedThisSession = uiState.reviewedThisSession,
-                        canUndo = uiState.canUndo,
-                        autoPlayAudio = uiState.settings.flashcardAutoPlayAudio,
-                        showExampleOnFront = uiState.settings.flashcardShowExampleOnFront,
-                        useToneColors = uiState.settings.toneColorPinyin,
-                        onSpeak = viewModel::speak,
-                        onGrade = viewModel::gradeCardFsrs,
-                        onUndo = viewModel::undoLastReview,
-                        onOpenOptions = { optionsDeckId = uiState.activeDeckId },
-                        onEditCard = { editingCard = it },
-                        onInspectStats = { statsCard = it },
-                        onBuryCard = { viewModel.buryCard(it.hanzi) },
-                        onSuspendCard = viewModel::toggleSuspendCard,
-                        onResetCard = { viewModel.resetCard(it.hanzi) },
-                        onDeleteCard = { viewModel.deleteWord(it.hanzi) },
-                        onBackToDecks = { selectTab(WordbookTab.DECKS) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                WordbookTab.LIST -> {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 760.dp),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            item(key = "word_search") {
-                                OutlinedTextField(
-                                    value = uiState.searchQuery,
-                                    onValueChange = viewModel::updateSearchQuery,
-                                    placeholder = { Text("Search cards, pinyin, examples…") },
-                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                    trailingIcon = {
-                                        if (uiState.searchQuery.isNotEmpty()) {
-                                            IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
-                                            }
-                                        }
-                                    },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-
-                            item(key = "word_filters") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    WordFilter.entries.forEach { filter ->
-                                        FilterChip(
-                                            selected = uiState.filter == filter,
-                                            onClick = { viewModel.selectFilter(filter) },
-                                            label = { Text(filter.label) },
-                                            shape = RoundedCornerShape(12.dp)
-                                        )
-                                    }
+            HorizontalPager(
+                state = tabPagerState,
+                beyondViewportPageCount = 1,
+                flingBehavior = innerFlingBehavior,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .testTag("wordbook_tab_pager")
+            ) { pageIndex ->
+                when (WordbookTab.entries[pageIndex]) {
+                    WordbookTab.DECKS -> {
+                        WordbookDecksView(
+                            uiState = uiState,
+                            onStudyDeck = { deckId ->
+                                viewModel.studyDeck(deckId)
+                                scope.launch {
+                                    tabPagerState.animateScrollToPage(
+                                        WordbookTab.REVIEW.ordinal,
+                                        animationSpec = snappySpring
+                                    )
                                 }
-                            }
+                            },
+                            onAddHskDeck = viewModel::addHskDeck,
+                            onRemoveHskDeck = { level -> viewModel.removeHskDeck(level, deleteAllCards = false) },
+                            onDeleteCustomDeck = viewModel::deleteCustomDeck,
+                            onCreateDeckClick = { showCreateDeckDialog = true },
+                            onOpenDeckOptions = { deckId -> optionsDeckId = deckId ?: DeckIds.ALL },
+                            onOpenDictionary = onOpenDictionary,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-                            if (uiState.decks.size > 1) {
-                                item(key = "deck_filters") {
+                    WordbookTab.REVIEW -> {
+                        FlashcardReviewView(
+                            deckName = uiState.activeDeckName,
+                            dueWords = uiState.studyQueue,
+                            queueNewCount = uiState.queueNewCount,
+                            queueLearnCount = uiState.queueLearnCount,
+                            queueReviewCount = uiState.queueReviewCount,
+                            nextLearningWaitMinutes = uiState.nextLearningWaitMinutes,
+                            previews = uiState.currentCardPreviews,
+                            reviewedThisSession = uiState.reviewedThisSession,
+                            canUndo = uiState.canUndo,
+                            autoPlayAudio = uiState.settings.flashcardAutoPlayAudio,
+                            showExampleOnFront = uiState.settings.flashcardShowExampleOnFront,
+                            useToneColors = uiState.settings.toneColorPinyin,
+                            onSpeak = viewModel::speak,
+                            onGrade = viewModel::gradeCardFsrs,
+                            onUndo = viewModel::undoLastReview,
+                            onOpenOptions = { optionsDeckId = uiState.activeDeckId },
+                            onEditCard = { editingCard = it },
+                            onInspectStats = { statsCard = it },
+                            onBuryCard = { viewModel.buryCard(it.hanzi) },
+                            onSuspendCard = viewModel::toggleSuspendCard,
+                            onResetCard = { viewModel.resetCard(it.hanzi) },
+                            onDeleteCard = { viewModel.deleteWord(it.hanzi) },
+                            onBackToDecks = { selectTab(WordbookTab.DECKS) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    WordbookTab.LIST -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 760.dp),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                item(key = "word_search") {
+                                    OutlinedTextField(
+                                        value = uiState.searchQuery,
+                                        onValueChange = viewModel::updateSearchQuery,
+                                        placeholder = { Text("Search cards, pinyin, examples…") },
+                                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                        trailingIcon = {
+                                            if (uiState.searchQuery.isNotEmpty()) {
+                                                IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.cd_clear_search))
+                                                }
+                                            }
+                                        },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                item(key = "word_filters") {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        FilterChip(
-                                            selected = uiState.browseDeckId == DeckIds.ALL,
-                                            onClick = { viewModel.selectBrowseDeck(DeckIds.ALL) },
-                                            label = { Text("All decks") },
-                                            shape = RoundedCornerShape(12.dp)
-                                        )
-                                        uiState.decks.forEach { ds ->
+                                        WordFilter.entries.forEach { filter ->
                                             FilterChip(
-                                                selected = uiState.browseDeckId == ds.deck.id,
-                                                onClick = { viewModel.selectBrowseDeck(ds.deck.id) },
-                                                label = { Text(ds.deck.name) },
+                                                selected = uiState.filter == filter,
+                                                onClick = { viewModel.selectFilter(filter) },
+                                                label = { Text(filter.label) },
                                                 shape = RoundedCornerShape(12.dp)
                                             )
                                         }
                                     }
                                 }
-                            }
 
-                            if (uiState.filteredWords.isEmpty()) {
-                                item(key = "empty_words") {
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(24.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                if (uiState.decks.size > 1) {
+                                    item(key = "deck_filters") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text("No matching cards", style = MaterialTheme.typography.titleMedium)
+                                            FilterChip(
+                                                selected = uiState.browseDeckId == DeckIds.ALL,
+                                                onClick = { viewModel.selectBrowseDeck(DeckIds.ALL) },
+                                                label = { Text("All decks") },
+                                                shape = RoundedCornerShape(12.dp)
+                                            )
+                                            uiState.decks.forEach { ds ->
+                                                FilterChip(
+                                                    selected = uiState.browseDeckId == ds.deck.id,
+                                                    onClick = { viewModel.selectBrowseDeck(ds.deck.id) },
+                                                    label = { Text(ds.deck.name) },
+                                                    shape = RoundedCornerShape(12.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            } else {
-                                items(uiState.filteredWords, key = { it.hanzi }) { word ->
-                                    SavedWordCard(
-                                        word = word,
-                                        isDark = isDark,
-                                        useToneColors = uiState.settings.toneColorPinyin,
-                                        onTap = { statsCard = word },
-                                        onEdit = { editingCard = word },
-                                        onToggleSuspend = { viewModel.toggleSuspendCard(word) },
-                                        onSpeak = { viewModel.speak(word.hanzi) },
-                                        onDelete = { viewModel.deleteWord(word.hanzi) }
-                                    )
+
+                                if (uiState.filteredWords.isEmpty()) {
+                                    item(key = "empty_words") {
+                                        Surface(
+                                            shape = RoundedCornerShape(18.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(24.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text("No matching cards", style = MaterialTheme.typography.titleMedium)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    items(uiState.filteredWords, key = { it.hanzi }) { word ->
+                                        SavedWordCard(
+                                            word = word,
+                                            isDark = isDark,
+                                            useToneColors = uiState.settings.toneColorPinyin,
+                                            onTap = { statsCard = word },
+                                            onEdit = { editingCard = word },
+                                            onToggleSuspend = { viewModel.toggleSuspendCard(word) },
+                                            onSpeak = { viewModel.speak(word.hanzi) },
+                                            onDelete = { viewModel.deleteWord(word.hanzi) }
+                                        )
+                                    }
                                 }
                             }
                         }

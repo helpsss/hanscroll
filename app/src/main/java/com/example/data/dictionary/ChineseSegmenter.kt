@@ -45,7 +45,7 @@ object ChineseDictionary {
     }
 
     /** Bump whenever segmentation rules change to auto-refresh persisted story caches. */
-    const val SEGMENTER_VERSION = 2
+    const val SEGMENTER_VERSION = 3
 
     /**
      * Compact table of everyday primary readings for high-frequency polyphonic characters
@@ -58,6 +58,8 @@ object ChineseDictionary {
         "得" to "de",
         "地" to "de",
         "吧" to "ba",
+        "只" to "zhǐ",
+        "重" to "zhòng",
         "和" to "hé",
         "为" to "wèi",
         "行" to "xíng",
@@ -157,10 +159,15 @@ object ChineseDictionary {
     fun detectCharacterNames(fullText: String): Set<String> {
         if (fullText.length < 4) return emptySet()
         val names = LinkedHashSet<String>()
-        val hanLpNames = HanLpEngine.detectPersonNames(fullText)
-        for (n in hanLpNames) {
-            if (!isCommonNonNamePronounOrWord(n)) {
-                names.add(n)
+        val hanLpTokens = HanLpEngine.segment(fullText).orEmpty()
+        for (tok in hanLpTokens) {
+            if (tok.isPersonName && tok.word.length in 2..6 &&
+                tok.word.all { PinyinUtils.isCjkChar(it) }
+            ) {
+                val isForeign = tok.nature == "nrf" || tok.nature == "nrj"
+                if (!isCommonNonNamePronounOrWord(tok.word, isForeign = isForeign)) {
+                    names.add(tok.word)
+                }
             }
         }
         val heuristicNames = ChineseNameDetector.detectNames(fullText) { word ->
@@ -170,16 +177,33 @@ object ChineseDictionary {
         return names
     }
 
-    private fun isCommonNonNamePronounOrWord(word: String): Boolean {
+    private fun isCommonNonNamePronounOrWord(word: String, isForeign: Boolean = false): Boolean {
         if (word.length < 2) return true
+        val entry = CcCedictStore.lookup(word)
+        if (entry != null) {
+            // Transliterated foreign names like 奥黛丽 (Audrey) exist in CC-CEDICT as proper-name entries;
+            // allow them when HanLP tagged them as foreign person names (`nrf`/`nrj`).
+            val isForeignNameEntry = isForeign && (
+                entry.definition.contains("(name)", ignoreCase = true) ||
+                    entry.definition.contains("given name", ignoreCase = true) ||
+                    entry.definition.contains("surname", ignoreCase = true) ||
+                    entry.definition.firstOrNull()?.isUpperCase() == true
+                )
+            if (!isForeignNameEntry) return true
+        }
         val hsk = CcCedictStore.hskLevelOf(word)
-        return hsk in 1..4
+        if (hsk in 1..7) return true
+        return !ChineseNameDetector.isPlausiblePersonName(word, isForeign = isForeign)
     }
 
     private fun applyPolyphonicOverride(entry: DictionaryEntry): DictionaryEntry {
         val preferred = polyphonicPinyinOverrides[entry.hanzi] ?: return entry
         return if (entry.pinyin != preferred) entry.copy(pinyin = preferred) else entry
     }
+
+    /** Direct dictionary lookup ignoring saved flashcard overrides (preserves full `| Also:` readings). */
+    fun lookupBase(hanzi: String): DictionaryEntry? =
+        CcCedictStore.lookup(hanzi)?.let { applyPolyphonicOverride(it) }
 
     fun lookup(hanzi: String, savedWords: Map<String, SavedWordEntity> = emptyMap()): DictionaryEntry? {
         savedWords[hanzi]?.let { saved ->
@@ -193,6 +217,92 @@ object ChineseDictionary {
             )
         }
         return CcCedictStore.lookup(hanzi)?.let { applyPolyphonicOverride(it) }
+    }
+
+    private val quantifierPrefixChars = setOf(
+        '一', '二', '两', '三', '四', '五', '六', '七', '八', '九', '十',
+        '百', '千', '万', '几', '这', '那', '每', '半', '单', '多', '双', '数', '哪', '某', '另', '整'
+    )
+    private val weiVerbPrefixChars = setOf('成', '作', '化', '称', '视', '认', '以', '名', '号', '变', '转', '沦', '修')
+    private val diNounPrefixChars = setOf('大', '天', '土', '草', '山', '雪', '各', '本', '当', '外', '原', '实', '落', '倒', '跪', '坐', '在', '满', '遍')
+    private val huanVerbNextChars = setOf('给', '回', '钱', '债', '礼', '手', '击', '清', '款', '原')
+    private val chongNextChars = setOf('新', '复', '来', '现', '逢', '建', '生', '申', '演', '合', '叠', '聚', '回')
+    private val zhangNextChars = setOf('大', '高', '成', '出', '着', '了', '得', '满', '老', '辈', '子', '女', '孙')
+    private val jiangGeneralPrefixChars = setOf('大', '老', '名', '猛', '主', '副', '上', '中', '少', '神', '天', '战', '武', '败', '降', '残')
+    private val deiNextChars = setOf('去', '做', '等', '看', '说', '找', '先', '把', '有', '给', '走', '来', '用', '靠', '花', '要')
+
+    /**
+     * Context-aware polyphonic disambiguation for Reader popovers.
+     * Inspects surrounding characters in [contextSentence] to surface the matching reading first
+     * while keeping alternate readings visible under `| Also:`.
+     */
+    fun resolveContextualReading(
+        hanzi: String,
+        contextSentence: String,
+        baseEntry: DictionaryEntry
+    ): DictionaryEntry {
+        if (hanzi.length != 1 || contextSentence.isBlank()) return baseEntry
+        val idx = contextSentence.indexOf(hanzi)
+        if (idx < 0) return baseEntry
+        val prev = if (idx > 0) contextSentence[idx - 1] else null
+        val next = if (idx + 1 < contextSentence.length) contextSentence[idx + 1] else null
+
+        return when (hanzi) {
+            "只" -> if (prev != null && (prev in quantifierPrefixChars || prev.isDigit())) {
+                baseEntry.copy(
+                    pinyin = "zhī",
+                    definition = "measure word for birds, animals, or one of a pair | Also: [zhǐ] only; merely; just; but"
+                )
+            } else {
+                baseEntry.copy(
+                    pinyin = "zhǐ",
+                    definition = "only; merely; just; but | Also: [zhī] measure word for birds, animals, or one of a pair"
+                )
+            }
+            "为" -> if (prev != null && prev in weiVerbPrefixChars) {
+                baseEntry.copy(
+                    pinyin = "wéi",
+                    definition = "to become; to be; to act as; to do | Also: [wèi] for; for the sake of; because of"
+                )
+            } else baseEntry
+            "地" -> if (prev != null && prev in diNounPrefixChars) {
+                baseEntry.copy(
+                    pinyin = "dì",
+                    definition = "earth; ground; field; place | Also: [de] adverbial particle"
+                )
+            } else baseEntry
+            "还" -> if (next != null && next in huanVerbNextChars) {
+                baseEntry.copy(
+                    pinyin = "huán",
+                    definition = "to return; to give back; to repay | Also: [hái] still; also; yet"
+                )
+            } else baseEntry
+            "重" -> if (next != null && next in chongNextChars) {
+                baseEntry.copy(
+                    pinyin = "chóng",
+                    definition = "again; anew; to repeat; layer | Also: [zhòng] heavy; serious; important"
+                )
+            } else baseEntry
+            "长" -> if (next != null && next in zhangNextChars) {
+                baseEntry.copy(
+                    pinyin = "zhǎng",
+                    definition = "to grow; elder; chief; head | Also: [cháng] long; lasting"
+                )
+            } else baseEntry
+            "将" -> if (prev != null && prev in jiangGeneralPrefixChars) {
+                baseEntry.copy(
+                    pinyin = "jiàng",
+                    definition = "general; military commander | Also: [jiāng] will; about to; disposal marker"
+                )
+            } else baseEntry
+            "得" -> if (next != null && next in deiNextChars && (prev == null || prev in setOf('你', '我', '他', '她', '就', '总', '也', '还', '只', '都', '才', '，', '。', '“', ' '))) {
+                baseEntry.copy(
+                    pinyin = "děi",
+                    definition = "must; have to; need to | Also: [de] complement particle; [dé] to get; to obtain"
+                )
+            } else baseEntry
+            else -> baseEntry
+        }
     }
 
     fun search(query: String, hskFilter: Int? = null): List<DictionaryEntry> {
@@ -277,6 +387,13 @@ object ChineseDictionary {
         return tokens to nextOffset
     }
 
+    private val nonMergeFunctionChars = setOf(
+        '的', '了', '着', '过', '地', '得', '在', '是', '有', '没', '不', '也', '都',
+        '很', '太', '又', '还', '就', '只', '和', '与', '把', '被', '让', '给', '向',
+        '对', '我', '你', '他', '她', '它', '这', '那', '吗', '呢', '吧', '啊', '呀',
+        '一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '个', '里', '上', '下'
+    )
+
     private fun refineHanLpTokens(
         rawTokens: List<HanLpToken>,
         savedWords: Map<String, SavedWordEntity>,
@@ -288,7 +405,8 @@ object ChineseDictionary {
 
         while (i < count) {
             val cur = rawTokens[i]
-            val curIsName = cur.isPersonName && !isCommonNonNamePronounOrWord(cur.word)
+            val curIsForeign = cur.nature == "nrf" || cur.nature == "nrj"
+            val curIsName = cur.isPersonName && !isCommonNonNamePronounOrWord(cur.word, isForeign = curIsForeign)
 
             var merged = false
             val maxSpan = minOf(4, count - i)
@@ -298,7 +416,8 @@ object ChineseDictionary {
                 for (k in 0 until span) {
                     val t = rawTokens[i + k]
                     sb.append(t.word)
-                    if (t.isPersonName && !isCommonNonNamePronounOrWord(t.word)) {
+                    val tForeign = t.nature == "nrf" || t.nature == "nrj"
+                    if (t.isPersonName && !isCommonNonNamePronounOrWord(t.word, isForeign = tForeign)) {
                         containsNerPerson = true
                     }
                 }
@@ -354,7 +473,31 @@ object ChineseDictionary {
                 i++
             }
         }
-        return result
+
+        // Post-pass: re-merge adjacent single-character tokens that form a real dictionary compound
+        // (e.g. 太 + 阴 -> 太阴, 吐 + 纳 -> 吐纳, 修 + 为 -> 修为 after splitting bogus HanLP tokens like 阴吐)
+        if (result.size < 2 || !CcCedictStore.isLoaded) return result
+        val mergedOut = ArrayList<Pair<String, Boolean>>(result.size)
+        var k = 0
+        while (k < result.size) {
+            if (k + 1 < result.size &&
+                result[k].first.length == 1 && !result[k].second &&
+                result[k + 1].first.length == 1 && !result[k + 1].second
+            ) {
+                val c1 = result[k].first[0]
+                val c2 = result[k + 1].first[0]
+                val pair = result[k].first + result[k + 1].first
+                val skipParticleMerge = (c1 in nonMergeFunctionChars && c1 != '太') || c2 in nonMergeFunctionChars
+                if (!skipParticleMerge && (hasEntry(pair) || savedWords.containsKey(pair))) {
+                    mergedOut.add(pair to false)
+                    k += 2
+                    continue
+                }
+            }
+            mergedOut.add(result[k])
+            k++
+        }
+        return mergedOut
     }
 
     private fun isKnownToken(
