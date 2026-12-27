@@ -395,14 +395,20 @@ class DictionaryAndHanLpTest {
         dictAsset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
         assertTrue(HanLpEngine.ensureInitialized())
 
-        // 1. 只 defaults to zhǐ (only) and retains zhī (measure word) as an alternate reading
+        // 1. 只 keeps its official HSK 1 primary reading zhī (measure word) and retains [zhǐ] (only) as alternate
         val zhi = ChineseDictionary.lookupBase("只")
         assertNotNull("只 must be in CC-CEDICT", zhi)
-        assertEquals("zhǐ", zhi!!.pinyin)
-        assertTrue("Expected 'only' in primary definition, got '${zhi.primaryDefinition}'", zhi.primaryDefinition.contains("only", ignoreCase = true))
-        assertTrue("Expected alternate reading [zhī] preserved, got '${zhi.definition}'", zhi.definition.contains("[zhī]"))
+        assertEquals("zhī", zhi!!.pinyin)
+        assertEquals(1, zhi.hskLevel)
+        assertTrue("Expected 'measure' in primary definition, got '${zhi.primaryDefinition}'", zhi.primaryDefinition.contains("measure", ignoreCase = true))
+        assertTrue("Expected alternate reading [zhǐ] preserved, got '${zhi.definition}'", zhi.definition.contains("[zhǐ]"))
 
-        // Context-aware disambiguation for 只
+        // Other HSK polyphonic characters keep their official HSK primary readings in lookupBase
+        assertEquals("jiāo", ChineseDictionary.lookupBase("教")?.pinyin)
+        assertEquals("chǔ", ChineseDictionary.lookupBase("处")?.pinyin)
+        assertEquals("bēi", ChineseDictionary.lookupBase("背")?.pinyin)
+
+        // Context-aware disambiguation for 只 (both standalone helper and full Reader segmentation)
         val zhiAdv = ChineseDictionary.resolveContextualReading("只", "我等可以只废去你修为。", zhi)
         assertEquals("zhǐ", zhiAdv.pinyin)
         assertTrue(zhiAdv.primaryDefinition.contains("only", ignoreCase = true))
@@ -410,6 +416,13 @@ class DictionaryAndHanLpTest {
         val zhiMw = ChineseDictionary.resolveContextualReading("只", "树上有一只小鸟。", zhi)
         assertEquals("zhī", zhiMw.pinyin)
         assertTrue("Expected measure word gloss for 一只, got '${zhiMw.primaryDefinition}'", zhiMw.primaryDefinition.contains("measure", ignoreCase = true))
+
+        // Mixed sentence with BOTH zhǐ (adverb) and zhī (measure word)
+        val (mixedTokens, _) = ChineseDictionary.segmentParagraph("我只养了一只小猫。")
+        val zhiTokensInMixed = mixedTokens.filter { it.text == "只" }
+        assertEquals("Expected two 只 tokens in mixed sentence: ${mixedTokens.map { it.text }}", 2, zhiTokensInMixed.size)
+        assertEquals("zhǐ", zhiTokensInMixed[0].entry?.pinyin)
+        assertEquals("zhī", zhiTokensInMixed[1].entry?.pinyin)
 
         // 2. 修为 must resolve to xiū wéi (cultivation level) and NEVER be tagged as a person name
         val xiuwei = ChineseDictionary.lookupBase("修为")
@@ -435,13 +448,19 @@ class DictionaryAndHanLpTest {
         assertTrue("Expected 废去 kept together: $cjkWords", cjkWords.contains("废去"))
         assertTrue("Expected 修为 kept together: $cjkWords", cjkWords.contains("修为"))
         assertTrue("Must not mis-segment as 阴吐: $cjkWords", !cjkWords.contains("阴吐"))
+        val zhiTokenInDialogue = tokens.first { it.text == "只" }
+        assertEquals("Reader token for 只 in '可以只废去你修为' must be zhǐ", "zhǐ", zhiTokenInDialogue.entry?.pinyin)
+        assertTrue(
+            "Reader token definition for 只 must be 'only', got '${zhiTokenInDialogue.entry?.primaryDefinition}'",
+            zhiTokenInDialogue.entry?.primaryDefinition?.contains("only", ignoreCase = true) == true
+        )
         val xiuweiToken = tokens.first { it.text == "修为" }
         assertTrue("修为 token must not have isDetectedName=true", !xiuweiToken.isDetectedName)
         assertEquals("xiū wéi", xiuweiToken.entry?.pinyin)
     }
 
     @Test
-    fun pinyinModeHasOnlyAllAndOffOptions() {
+    fun pinyinModeAndFlashcardAutoPlayModesAreExpected() {
         assertEquals(
             listOf(
                 com.example.data.local.PinyinMode.ALWAYS,
@@ -449,6 +468,42 @@ class DictionaryAndHanLpTest {
             ),
             com.example.data.local.PinyinMode.entries
         )
+        assertEquals(
+            listOf(
+                com.example.data.local.FlashcardAutoPlayMode.NEVER,
+                com.example.data.local.FlashcardAutoPlayMode.BEFORE_REVEAL,
+                com.example.data.local.FlashcardAutoPlayMode.AFTER_REVEAL
+            ),
+            com.example.data.local.FlashcardAutoPlayMode.entries
+        )
+    }
+
+    @Test
+    fun chapterTitleSanitizationBodyDeduplicationAndQidianCoverPriorityWork() {
+        assertEquals("第一章 初入", com.example.data.local.ChapterGrouping.cleanChapterTitle("第一章 初入 42"))
+        assertEquals("第一章 初入", com.example.data.local.ChapterGrouping.cleanChapterTitle("第一章 初入42"))
+        assertEquals("第12章 破境", com.example.data.local.ChapterGrouping.cleanChapterTitle("第12章 破境"))
+        assertEquals("第12章", com.example.data.local.ChapterGrouping.cleanChapterTitle("第12章"))
+
+        val noisyBody = listOf(
+            "顿悟修仙定律，每周速通仙法!",
+            "陆江仙做了一个很长很长的梦，梦见田间种稻。",
+            "陆江仙做了一个很长很长的梦，梦见田间种稻。",
+            "“将《太阴吐纳练气诀》交出，我等可以只废去你修为。”",
+            "“将《太阴吐纳练气诀》交出，我等可以只废去你修为。”"
+        ).joinToString("\n\n")
+        val cleanedBody = com.example.data.local.ChapterGrouping.sanitizeExtractedBody(noisyBody)
+        assertEquals(
+            "陆江仙做了一个很长很长的梦，梦见田间种稻。\n\n“将《太阴吐纳练气诀》交出，我等可以只废去你修为。”",
+            cleanedBody
+        )
+
+        val resolvedCover = com.example.data.local.ChapterGrouping.resolveCoverKey(
+            explicitCoverUrl = "https://bookcover.yuewen.com/qdbimg/349573/999999/180",
+            sourceUrl = "https://m.qidian.com/chapter/1034922147/7320001/",
+            fallbackKey = "lantern"
+        )
+        assertEquals("https://bookcover.yuewen.com/qdbimg/349573/1034922147/180", resolvedCover)
     }
 }
 

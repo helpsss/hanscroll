@@ -45,11 +45,11 @@ object ChineseDictionary {
     }
 
     /** Bump whenever segmentation rules change to auto-refresh persisted story caches. */
-    const val SEGMENTER_VERSION = 3
+    const val SEGMENTER_VERSION = 4
 
     /**
      * Compact table of everyday primary readings for high-frequency polyphonic characters
-     * aligned with Official HSK 3.0 primary readings.
+     * strictly aligned with Official HSK 3.0 primary readings.
      */
     private val polyphonicPinyinOverrides: Map<String, String> = mapOf(
         "的" to "de",
@@ -58,7 +58,6 @@ object ChineseDictionary {
         "得" to "de",
         "地" to "de",
         "吧" to "ba",
-        "只" to "zhǐ",
         "重" to "zhòng",
         "和" to "hé",
         "为" to "wèi",
@@ -82,7 +81,6 @@ object ChineseDictionary {
         "中" to "zhōng",
         "大" to "dà",
         "觉" to "jué",
-        "教" to "jiào",
         "难" to "nán",
         "干" to "gàn",
         "空" to "kōng",
@@ -101,8 +99,6 @@ object ChineseDictionary {
         "参" to "cān",
         "落" to "luò",
         "省" to "shěng",
-        "处" to "chù",
-        "背" to "bèi",
         "角" to "jiǎo",
         "解" to "jiě",
         "曾" to "céng",
@@ -221,57 +217,75 @@ object ChineseDictionary {
 
     private val quantifierPrefixChars = setOf(
         '一', '二', '两', '三', '四', '五', '六', '七', '八', '九', '十',
-        '百', '千', '万', '几', '这', '那', '每', '半', '单', '多', '双', '数', '哪', '某', '另', '整'
+        '百', '千', '万', '几', '这', '那', '每', '半', '单', '多', '双', '数', '哪', '某', '另', '整', '零', '余', '来'
+    )
+    private val zhiBareClassifierNouns = setOf(
+        '猫', '狗', '鸟', '鸡', '鸭', '鹅', '兔', '鼠', '虎', '狼', '熊', '羊', '牛', '马', '猪', '猴', '鹿',
+        '鹤', '鹰', '鸦', '雀', '蝶', '蜂', '蚁', '虫', '蛙', '龟', '蟹', '虾', '狐', '猿', '雁', '鸽',
+        '手', '脚', '眼', '耳', '鞋', '袜', '碗', '杯', '船', '箱', '盒', '袋', '瓶'
     )
     private val weiVerbPrefixChars = setOf('成', '作', '化', '称', '视', '认', '以', '名', '号', '变', '转', '沦', '修')
     private val diNounPrefixChars = setOf('大', '天', '土', '草', '山', '雪', '各', '本', '当', '外', '原', '实', '落', '倒', '跪', '坐', '在', '满', '遍')
     private val huanVerbNextChars = setOf('给', '回', '钱', '债', '礼', '手', '击', '清', '款', '原')
-    private val chongNextChars = setOf('新', '复', '来', '现', '逢', '建', '生', '申', '演', '合', '叠', '聚', '回')
+    private val chongNextChars = setOf('新', '复', '来', '现', '逢', '建', '生', '申', '演', '合', '叠', '聚', '回', '写')
     private val zhangNextChars = setOf('大', '高', '成', '出', '着', '了', '得', '满', '老', '辈', '子', '女', '孙')
     private val jiangGeneralPrefixChars = setOf('大', '老', '名', '猛', '主', '副', '上', '中', '少', '神', '天', '战', '武', '败', '降', '残')
     private val deiNextChars = setOf('去', '做', '等', '看', '说', '找', '先', '把', '有', '给', '走', '来', '用', '靠', '花', '要')
+    private val deiPrevChars = setOf('你', '我', '他', '她', '就', '总', '也', '还', '只', '都', '才', '，', '。', '“', ' ')
+    private val daoFallPrevChars = setOf('吹', '摔', '跌', '晕', '病', '卧', '击', '打', '拉', '绝', '碰', '推', '撞', '压', '垮', '倾', '躺', '扑', '跪', '栽', '扳', '斩', '劈')
+    private val daoFallNextChars = setOf('下', '塌', '闭', '地', '在')
 
     /**
-     * Context-aware polyphonic disambiguation for Reader popovers.
-     * Inspects surrounding characters in [contextSentence] to surface the matching reading first
-     * while keeping alternate readings visible under `| Also:`.
+     * Context-aware polyphonic disambiguation for Reader text and popovers.
+     * Uses exact token position ([charIndex]) and optional HanLP POS tag ([posTag])
+     * so sentences containing both readings (e.g. "我只有一只小猫。") resolve each occurrence accurately.
      */
-    fun resolveContextualReading(
+    fun resolveContextualReadingAt(
         hanzi: String,
-        contextSentence: String,
-        baseEntry: DictionaryEntry
+        text: String,
+        charIndex: Int,
+        baseEntry: DictionaryEntry,
+        posTag: String? = null
     ): DictionaryEntry {
-        if (hanzi.length != 1 || contextSentence.isBlank()) return baseEntry
-        val idx = contextSentence.indexOf(hanzi)
-        if (idx < 0) return baseEntry
-        val prev = if (idx > 0) contextSentence[idx - 1] else null
-        val next = if (idx + 1 < contextSentence.length) contextSentence[idx + 1] else null
+        if (hanzi.length != 1 || text.isBlank() || charIndex !in text.indices) return baseEntry
+        val prev = if (charIndex > 0) text[charIndex - 1] else null
+        val prev2 = if (charIndex > 1) text[charIndex - 2] else null
+        val next = if (charIndex + 1 < text.length) text[charIndex + 1] else null
 
         return when (hanzi) {
-            "只" -> if (prev != null && (prev in quantifierPrefixChars || prev.isDigit())) {
-                baseEntry.copy(
-                    pinyin = "zhī",
-                    definition = "measure word for birds, animals, or one of a pair | Also: [zhǐ] only; merely; just; but"
-                )
-            } else {
-                baseEntry.copy(
-                    pinyin = "zhǐ",
-                    definition = "only; merely; just; but | Also: [zhī] measure word for birds, animals, or one of a pair"
-                )
+            "只" -> {
+                val isReduplicatedMw = prev == '只' && prev2 != null && (prev2 in quantifierPrefixChars || prev2.isDigit())
+                val isQuantifierPrev = prev != null && (prev in quantifierPrefixChars || prev.isDigit()) &&
+                    !(prev == '来' && (prev2 == null || (!prev2.isDigit() && prev2 !in quantifierPrefixChars))) &&
+                    !(prev == '余' && (prev2 == null || (!prev2.isDigit() && prev2 !in quantifierPrefixChars)))
+                // Colloquial omitted-"一" classifier (e.g. 养只猫, 买只鸡, 伸只手, 睁只眼)
+                val isBareClassifierNounNext = next != null && next in zhiBareClassifierNouns
+                val isMeasureWord = isQuantifierPrev || isReduplicatedMw || isBareClassifierNounNext
+                if (isMeasureWord) {
+                    baseEntry.copy(
+                        pinyin = "zhī",
+                        definition = "measure word for birds, animals, or one of a pair | Also: [zhǐ] only; merely; just; but"
+                    )
+                } else {
+                    baseEntry.copy(
+                        pinyin = "zhǐ",
+                        definition = "only; merely; just; but | Also: [zhī] measure word for birds, animals, or one of a pair"
+                    )
+                }
             }
-            "为" -> if (prev != null && prev in weiVerbPrefixChars) {
+            "为" -> if (posTag == "v" || (prev != null && prev in weiVerbPrefixChars)) {
                 baseEntry.copy(
                     pinyin = "wéi",
                     definition = "to become; to be; to act as; to do | Also: [wèi] for; for the sake of; because of"
                 )
             } else baseEntry
-            "地" -> if (prev != null && prev in diNounPrefixChars) {
+            "地" -> if (posTag == "n" || (prev != null && prev in diNounPrefixChars)) {
                 baseEntry.copy(
                     pinyin = "dì",
                     definition = "earth; ground; field; place | Also: [de] adverbial particle"
                 )
             } else baseEntry
-            "还" -> if (next != null && next in huanVerbNextChars) {
+            "还" -> if ((posTag == "v" && next != null && next != '是') || (next != null && next in huanVerbNextChars)) {
                 baseEntry.copy(
                     pinyin = "huán",
                     definition = "to return; to give back; to repay | Also: [hái] still; also; yet"
@@ -283,26 +297,43 @@ object ChineseDictionary {
                     definition = "again; anew; to repeat; layer | Also: [zhòng] heavy; serious; important"
                 )
             } else baseEntry
-            "长" -> if (next != null && next in zhangNextChars) {
+            "长" -> if (posTag == "v" || (next != null && next in zhangNextChars)) {
                 baseEntry.copy(
                     pinyin = "zhǎng",
                     definition = "to grow; elder; chief; head | Also: [cháng] long; lasting"
                 )
             } else baseEntry
-            "将" -> if (prev != null && prev in jiangGeneralPrefixChars) {
+            "将" -> if (posTag == "n" || (prev != null && prev in jiangGeneralPrefixChars)) {
                 baseEntry.copy(
                     pinyin = "jiàng",
                     definition = "general; military commander | Also: [jiāng] will; about to; disposal marker"
                 )
             } else baseEntry
-            "得" -> if (next != null && next in deiNextChars && (prev == null || prev in setOf('你', '我', '他', '她', '就', '总', '也', '还', '只', '都', '才', '，', '。', '“', ' '))) {
+            "得" -> if (next != null && next in deiNextChars && (prev == null || prev in deiPrevChars)) {
                 baseEntry.copy(
                     pinyin = "děi",
                     definition = "must; have to; need to | Also: [de] complement particle; [dé] to get; to obtain"
                 )
             } else baseEntry
+            "倒" -> if ((prev != null && prev in daoFallPrevChars) || (next != null && next in daoFallNextChars)) {
+                baseEntry.copy(
+                    pinyin = "dǎo",
+                    definition = "to fall; to collapse; to topple | Also: [dào] to pour; inverted; on the contrary"
+                )
+            } else baseEntry
             else -> baseEntry
         }
+    }
+
+    fun resolveContextualReading(
+        hanzi: String,
+        contextSentence: String,
+        baseEntry: DictionaryEntry
+    ): DictionaryEntry {
+        if (hanzi.length != 1 || contextSentence.isBlank()) return baseEntry
+        val idx = contextSentence.indexOf(hanzi)
+        if (idx < 0) return baseEntry
+        return resolveContextualReadingAt(hanzi, contextSentence, idx, baseEntry, posTag = null)
     }
 
     fun search(query: String, hskFilter: Int? = null): List<DictionaryEntry> {
@@ -355,20 +386,29 @@ object ChineseDictionary {
             val run = paragraph.substring(runStart, i)
 
             val hanLpTokens = HanLpEngine.segment(run)
-            val resolved: List<Pair<String, Boolean>> = if (hanLpTokens != null && hanLpTokens.isNotEmpty()) {
+            val resolved: List<SegmentedPiece> = if (hanLpTokens != null && hanLpTokens.isNotEmpty()) {
                 refineHanLpTokens(hanLpTokens, savedWords, detectedNames)
             } else {
                 segmentCjkRunBmm(run, savedWords, detectedNames, maxWordLen = 6).map { piece ->
                     val isName = !hasEntry(piece) && piece.length >= 2 && detectedNames.contains(piece)
-                    piece to isName
+                    SegmentedPiece(piece, isName, null)
                 }
             }
 
-            for ((piece, isNerName) in resolved) {
+            var offsetInRun = 0
+            for (seg in resolved) {
+                val piece = seg.word
+                val charIdxInParagraph = runStart + offsetInRun
+                offsetInRun += piece.length
                 val isSaved = savedWords.containsKey(piece)
-                val dictEntry = lookup(piece, savedWords)
+                val baseDict = lookupBase(piece)
+                val dictEntry = when {
+                    baseDict != null && piece.length == 1 ->
+                        resolveContextualReadingAt(piece, paragraph, charIdxInParagraph, baseDict, seg.posTag)
+                    else -> lookup(piece, savedWords)
+                }
                 val isNameMatch = !isSaved && dictEntry == null &&
-                    piece.length >= 2 && (isNerName || detectedNames.contains(piece))
+                    piece.length >= 2 && (seg.isNerName || detectedNames.contains(piece))
                 tokens.add(
                     TextToken(
                         text = piece,
@@ -387,6 +427,12 @@ object ChineseDictionary {
         return tokens to nextOffset
     }
 
+    private data class SegmentedPiece(
+        val word: String,
+        val isNerName: Boolean,
+        val posTag: String?
+    )
+
     private val nonMergeFunctionChars = setOf(
         '的', '了', '着', '过', '地', '得', '在', '是', '有', '没', '不', '也', '都',
         '很', '太', '又', '还', '就', '只', '和', '与', '把', '被', '让', '给', '向',
@@ -398,8 +444,8 @@ object ChineseDictionary {
         rawTokens: List<HanLpToken>,
         savedWords: Map<String, SavedWordEntity>,
         detectedNames: Set<String>
-    ): List<Pair<String, Boolean>> {
-        val result = ArrayList<Pair<String, Boolean>>(rawTokens.size)
+    ): List<SegmentedPiece> {
+        val result = ArrayList<SegmentedPiece>(rawTokens.size)
         var i = 0
         val count = rawTokens.size
 
@@ -432,7 +478,7 @@ object ChineseDictionary {
                     hasEntry(combined)
 
                 if (isSaved || isGlobalName || isIdiomOrCompound) {
-                    result.add(combined to (isGlobalName && !hasEntry(combined)))
+                    result.add(SegmentedPiece(combined, isGlobalName && !hasEntry(combined), null))
                     i += span
                     merged = true
                     break
@@ -462,13 +508,13 @@ object ChineseDictionary {
                     )
                     if (parts.size > 1) {
                         for (part in parts) {
-                            result.add(part to false)
+                            result.add(SegmentedPiece(part, false, null))
                         }
                     } else {
-                        result.add(word to curIsName)
+                        result.add(SegmentedPiece(word, curIsName, cur.nature))
                     }
                 } else {
-                    result.add(word to curIsName)
+                    result.add(SegmentedPiece(word, curIsName, cur.nature))
                 }
                 i++
             }
@@ -477,19 +523,19 @@ object ChineseDictionary {
         // Post-pass: re-merge adjacent single-character tokens that form a real dictionary compound
         // (e.g. 太 + 阴 -> 太阴, 吐 + 纳 -> 吐纳, 修 + 为 -> 修为 after splitting bogus HanLP tokens like 阴吐)
         if (result.size < 2 || !CcCedictStore.isLoaded) return result
-        val mergedOut = ArrayList<Pair<String, Boolean>>(result.size)
+        val mergedOut = ArrayList<SegmentedPiece>(result.size)
         var k = 0
         while (k < result.size) {
             if (k + 1 < result.size &&
-                result[k].first.length == 1 && !result[k].second &&
-                result[k + 1].first.length == 1 && !result[k + 1].second
+                result[k].word.length == 1 && !result[k].isNerName &&
+                result[k + 1].word.length == 1 && !result[k + 1].isNerName
             ) {
-                val c1 = result[k].first[0]
-                val c2 = result[k + 1].first[0]
-                val pair = result[k].first + result[k + 1].first
+                val c1 = result[k].word[0]
+                val c2 = result[k + 1].word[0]
+                val pair = result[k].word + result[k + 1].word
                 val skipParticleMerge = (c1 in nonMergeFunctionChars && c1 != '太') || c2 in nonMergeFunctionChars
                 if (!skipParticleMerge && (hasEntry(pair) || savedWords.containsKey(pair))) {
-                    mergedOut.add(pair to false)
+                    mergedOut.add(SegmentedPiece(pair, false, null))
                     k += 2
                     continue
                 }

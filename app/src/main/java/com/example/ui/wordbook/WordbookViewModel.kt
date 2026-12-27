@@ -7,6 +7,7 @@ import com.example.data.dictionary.ChineseDictionary
 import com.example.data.dictionary.ExampleSentenceProvider
 import com.example.data.local.CardState
 import com.example.data.local.DeckIds
+import com.example.data.local.FlashcardAutoPlayMode
 import com.example.data.local.FlashcardDeckEntity
 import com.example.data.local.PreferencesRepository
 import com.example.data.local.ReaderSettings
@@ -504,15 +505,13 @@ class WordbookViewModel(
         newPerDay: Int,
         maxReviews: Int,
         desiredRetention: Float,
-        autoPlayAudio: Boolean,
-        showExampleOnFront: Boolean
+        autoPlayMode: FlashcardAutoPlayMode
     ) {
         val safeNew = newPerDay.coerceIn(0, 999)
         val safeReviews = maxReviews.coerceIn(0, 9999)
         val safeRetention = desiredRetention.coerceIn(0.75f, 0.97f)
         viewModelScope.launch {
-            preferences.updateFlashcardAutoPlayAudio(autoPlayAudio)
-            preferences.updateFlashcardShowExampleOnFront(showExampleOnFront)
+            preferences.updateFlashcardAutoPlayMode(autoPlayMode)
             if (deckId == null || deckId == DeckIds.ALL) {
                 preferences.updateFlashcardNewCardsPerDay(safeNew)
                 preferences.updateFlashcardMaxReviewsPerDay(safeReviews)

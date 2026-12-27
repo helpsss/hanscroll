@@ -126,11 +126,22 @@ class ChapterGroupingTest {
             expectedQidianCover,
             ChapterGrouping.resolveCoverKey(sourceUrl = qidianChapter, existingCoverKey = "scholar")
         )
+        // For Qidian URLs, the deterministic book-ID cover always wins over scraped cover URLs
+        // (preventing sidebar/recommendation covers from hijacking the book's real cover).
+        assertEquals(
+            expectedQidianCover,
+            ChapterGrouping.resolveCoverKey(
+                explicitCoverUrl = "https://cdn.example.com/book42.jpg",
+                sourceUrl = qidianChapter,
+                existingCoverKey = "scholar"
+            )
+        )
+        // For non-Qidian sites, explicit scraped cover URLs are respected.
         assertEquals(
             "https://cdn.example.com/book42.jpg",
             ChapterGrouping.resolveCoverKey(
                 explicitCoverUrl = "https://cdn.example.com/book42.jpg",
-                sourceUrl = qidianChapter,
+                sourceUrl = "https://novel.example.org/book/42/ch1",
                 existingCoverKey = "scholar"
             )
         )

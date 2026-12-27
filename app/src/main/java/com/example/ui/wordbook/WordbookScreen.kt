@@ -4,6 +4,10 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -75,6 +79,7 @@ import com.example.ui.theme.Hsk6Color
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -135,6 +140,13 @@ fun WordbookScreen(
     var editingCard by remember { mutableStateOf<SavedWordEntity?>(null) }
     var statsCard by remember { mutableStateOf<SavedWordEntity?>(null) }
 
+    LaunchedEffect(uiState.statusBanner) {
+        if (uiState.statusBanner != null) {
+            delay(2800L)
+            viewModel.dismissBanner()
+        }
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -145,12 +157,15 @@ fun WordbookScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(innerPadding)
         ) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -191,39 +206,6 @@ fun WordbookScreen(
                             contentDescription = "Export flashcards to Anki TSV",
                             tint = MaterialTheme.colorScheme.onBackground
                         )
-                    }
-                }
-
-                AnimatedVisibility(visible = uiState.statusBanner != null) {
-                    uiState.statusBanner?.let { banner ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = banner,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(onClick = viewModel::dismissBanner) {
-                                    Icon(
-                                        Icons.Filled.Close,
-                                        contentDescription = "Dismiss message",
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -278,8 +260,7 @@ fun WordbookScreen(
                             reviewedThisSession = uiState.reviewedThisSession,
                             canUndo = uiState.canUndo,
                             isGrading = uiState.isGrading,
-                            autoPlayAudio = uiState.settings.flashcardAutoPlayAudio,
-                            showExampleOnFront = uiState.settings.flashcardShowExampleOnFront,
+                            autoPlayMode = uiState.settings.flashcardAutoPlayMode,
                             useToneColors = uiState.settings.toneColorPinyin,
                             onSpeak = viewModel::speak,
                             onGrade = viewModel::gradeCardFsrs,
@@ -412,6 +393,52 @@ fun WordbookScreen(
                     }
                 }
             }
+            }
+
+            // Floating overlay toast near the top so Undo / status notices never shift the screen
+            AnimatedVisibility(
+                visible = uiState.statusBanner != null,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp, start = 20.dp, end = 20.dp)
+            ) {
+                uiState.statusBanner?.let { banner ->
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .widthIn(max = 420.dp)
+                            .testTag("wordbook_status_toast")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = banner,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            IconButton(onClick = viewModel::dismissBanner) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Dismiss message",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.inverseOnSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -445,14 +472,13 @@ fun WordbookScreen(
             settings = uiState.settings,
             currentDeck = deckObj,
             onDismiss = { optionsDeckId = null },
-            onSave = { newPerDay, maxReviews, retention, autoAudio, exampleFront ->
+            onSave = { newPerDay, maxReviews, retention, autoAudioMode ->
                 viewModel.updateDeckAndFsrsOptions(
                     deckId = targetDeckId,
                     newPerDay = newPerDay,
                     maxReviews = maxReviews,
                     desiredRetention = retention,
-                    autoPlayAudio = autoAudio,
-                    showExampleOnFront = exampleFront
+                    autoPlayMode = autoAudioMode
                 )
                 optionsDeckId = null
             }

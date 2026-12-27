@@ -164,6 +164,33 @@ class HanScrollRepository(
                 )
             )
         }
+        // Repair any previously scraped online chapters with duplicate paragraphs, trailing comment counts,
+        // or hijacked Qidian recommendation cover URLs.
+        val onlineArticles = articleDao.getAllOnline()
+        for (art in onlineArticles) {
+            val fixedTitle = ChapterGrouping.cleanChapterTitle(art.title).ifBlank { art.title }
+            val fixedBody = ChapterGrouping.sanitizeExtractedBody(art.body).ifBlank { art.body }
+            val fixedCover = ChapterGrouping.resolveCoverKey(
+                sourceUrl = art.sourceUrl,
+                existingCoverKey = art.coverKey,
+                fallbackKey = "scholar"
+            )
+            if (fixedTitle != art.title || fixedBody != art.body || fixedCover != art.coverKey) {
+                val fixedChars = PinyinUtils.countCjkChars(fixedBody)
+                articleDao.update(
+                    art.copy(
+                        title = fixedTitle,
+                        body = fixedBody,
+                        coverKey = fixedCover,
+                        characterCount = fixedChars,
+                        estimatedMinutes = PinyinUtils.estimateReadingMinutes(fixedChars)
+                    )
+                )
+                if (fixedBody != art.body || fixedTitle != art.title) {
+                    articleSegmentCacheDao?.deleteByArticleId(art.id)
+                }
+            }
+        }
         // Do not pre-seed random flashcards — users start with a clean wordbook
         // and can save words while reading, from the dictionary, or add HSK decks.
     }
@@ -188,6 +215,10 @@ class HanScrollRepository(
         val cleanPrev = if (ChapterGrouping.isValidChapterUrl(prevChapterUrl, cleanUrl)) prevChapterUrl.trim() else ""
         val readTimestamp = if (markAsReadNow) System.currentTimeMillis() else 0L
         val defaultCover = if (cleanUrl.isNotBlank()) "scholar" else "starlight"
+        val incomingTitle = ChapterGrouping.cleanChapterTitle(title)
+        val incomingBookTitle = englishTitle.trim().replace("《", "").replace("》", "")
+        val incomingBody = ChapterGrouping.sanitizeExtractedBody(body)
+
         if (cleanUrl.isNotBlank()) {
             val existing = getArticleBySourceUrl(cleanUrl)
             if (existing != null) {
@@ -197,12 +228,37 @@ class HanScrollRepository(
                     existingCoverKey = existing.coverKey,
                     fallbackKey = defaultCover
                 )
+                val existingCleanTitle = ChapterGrouping.cleanChapterTitle(existing.title)
+                val existingTitleIsGeneric = existingCleanTitle.isBlank() ||
+                    existingCleanTitle.equals("Web Chapter", ignoreCase = true) ||
+                    existingCleanTitle.equals("Imported Web Article", ignoreCase = true) ||
+                    existingCleanTitle.equals("Untitled", ignoreCase = true)
+                val incomingTitleIsGeneric = incomingTitle.isBlank() ||
+                    incomingTitle.equals("Web Chapter", ignoreCase = true) ||
+                    incomingTitle.equals("Imported Web Article", ignoreCase = true) ||
+                    incomingTitle.equals("Untitled", ignoreCase = true)
+                val finalTitle = when {
+                    !existingTitleIsGeneric -> existingCleanTitle
+                    !incomingTitleIsGeneric -> incomingTitle
+                    else -> existingCleanTitle.ifBlank { incomingTitle.ifBlank { existing.title } }
+                }
+                val finalBookTitle = existing.englishTitle.trim().ifBlank { incomingBookTitle }
+                val finalAuthor = existing.author.trim().ifBlank { author.trim() }
+                val existingCleanBody = ChapterGrouping.sanitizeExtractedBody(existing.body)
+                val finalBody = when {
+                    existingCleanBody.length >= 150 -> existingCleanBody
+                    incomingBody.length > existingCleanBody.length -> incomingBody
+                    else -> existingCleanBody.ifBlank { incomingBody.ifBlank { existing.body } }
+                }
+                val finalChars = PinyinUtils.countCjkChars(finalBody)
                 val updated = existing.copy(
-                    title = title.trim().ifBlank { existing.title },
-                    englishTitle = englishTitle.trim().ifBlank { existing.englishTitle },
-                    author = author.trim().ifBlank { existing.author },
+                    title = finalTitle,
+                    englishTitle = finalBookTitle,
+                    author = finalAuthor,
                     coverKey = resolvedCover,
-                    body = body.trim().ifBlank { existing.body },
+                    body = finalBody,
+                    characterCount = finalChars,
+                    estimatedMinutes = PinyinUtils.estimateReadingMinutes(finalChars),
                     nextChapterUrl = cleanNext.ifBlank { existing.nextChapterUrl },
                     prevChapterUrl = cleanPrev.ifBlank { existing.prevChapterUrl },
                     seriesId = seriesId ?: existing.seriesId,
@@ -210,12 +266,15 @@ class HanScrollRepository(
                     lastReadAt = if (markAsReadNow) readTimestamp else existing.lastReadAt
                 )
                 articleDao.update(updated)
+                if (finalBody != existing.body || finalTitle != existing.title) {
+                    articleSegmentCacheDao?.deleteByArticleId(existing.id)
+                }
                 return existing.id
             }
         }
-        val cleanBody = body.trim()
+        val cleanBody = incomingBody.ifBlank { body.trim() }
         val cjkCount = PinyinUtils.countCjkChars(cleanBody)
-        val cleanTitle = title.trim().ifBlank {
+        val cleanTitle = incomingTitle.ifBlank {
             cleanBody.lineSequence().firstOrNull { it.isNotBlank() }?.take(18)?.trim() ?: "Untitled"
         }
         val resolvedCoverKey = ChapterGrouping.resolveCoverKey(
@@ -225,7 +284,7 @@ class HanScrollRepository(
         )
         val article = ArticleEntity(
             title = cleanTitle,
-            englishTitle = englishTitle.trim(),
+            englishTitle = incomingBookTitle,
             author = author.trim(),
             sourceUrl = cleanUrl,
             category = category,
@@ -606,7 +665,7 @@ class HanScrollRepository(
         for (card in allCards) {
             var next = card
             if (card.personalNote.isBlank() && card.deckId.startsWith("hsk_")) {
-                val dict = ChineseDictionary.lookup(card.hanzi)
+                val dict = ChineseDictionary.lookupBase(card.hanzi)
                 if (dict != null) {
                     val expectedDef = dict.primaryDefinition.ifBlank { dict.definition }
                     if (card.pinyin != dict.pinyin || card.definition != expectedDef) {

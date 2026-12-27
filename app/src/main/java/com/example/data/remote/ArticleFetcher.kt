@@ -140,30 +140,38 @@ class ArticleFetcher {
             ?.let(::decodeEntities)
             ?.trim()
             .orEmpty()
-        val rawTitle = fullDocTitle
-            .substringBefore(" - ")
-            .substringBefore(" | ")
-            .substringBefore("_")
-            .trim()
-            .ifBlank { "Imported Web Article" }
+        val rawTitle = ChapterGrouping.cleanChapterTitle(
+            fullDocTitle
+                .substringBefore(" - ")
+                .substringBefore(" | ")
+                .substringBefore("_")
+                .trim()
+        ).ifBlank { "Imported Web Article" }
 
-        var bookTitle = Regex("""["'](?:bookName|bookTitle|novelName)["']\s*:\s*["']([^"']{1,60})["']""")
-            .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
-        if (bookTitle.isBlank()) {
-            val guillemet = Regex("""《([^《》]{1,40})》""").find(fullDocTitle)?.groupValues?.get(1)?.trim()
-            if (!guillemet.isNullOrBlank()) {
-                bookTitle = guillemet
-            } else {
-                val parts = fullDocTitle.split(Regex("[_|\\-]"))
-                    .map { it.trim() }
-                    .filter { p ->
-                        p.length >= 2 && !Regex("(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录)").containsMatchIn(p)
-                    }
-                if (parts.size >= 2) {
-                    val alt = if (parts[0] == rawTitle) parts[1] else parts[0]
-                    if (alt != rawTitle && alt.length <= 45) bookTitle = alt
+        // Prefer <title> book name (e.g. "第一章 初入_玄鉴仙族_起点中文网" or "《玄鉴仙族》") and explicit bookInfo.bookName
+        // BEFORE broad JSON scanning, which can accidentally match recommended novels or volume names.
+        var bookTitle = ""
+        val guillemet = Regex("""《([^《》]{1,40})》""").find(fullDocTitle)?.groupValues?.get(1)?.trim()
+        if (!guillemet.isNullOrBlank()) {
+            bookTitle = guillemet
+        } else {
+            val parts = fullDocTitle.split(Regex("[_|\\-]"))
+                .map { it.trim() }
+                .filter { p ->
+                    p.length >= 2 && !Regex("(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录)").containsMatchIn(p)
                 }
+            if (parts.size >= 2) {
+                val alt = if (parts[0] == rawTitle) parts[1] else parts[0]
+                if (alt != rawTitle && alt.length <= 45) bookTitle = alt
             }
+        }
+        if (bookTitle.isBlank()) {
+            bookTitle = Regex("""["']bookInfo["']\s*:\s*\{[^\}]{0,400}["'](?:bookName|bookTitle|novelName)["']\s*:\s*["']([^"']{1,60})["']""")
+                .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
+        }
+        if (bookTitle.isBlank()) {
+            bookTitle = Regex("""["'](?:bookName|bookTitle|novelName)["']\s*:\s*["']([^"']{1,60})["']""")
+                .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
         }
 
         // Extract next / previous chapter links BEFORE stripping <nav>/<footer>
@@ -252,13 +260,13 @@ class ArticleFetcher {
             }
         }
 
-        val paragraphRegex = Regex("<(p|h1|h2|h3|li|blockquote)[^>]*>(.*?)</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val paragraphRegex = Regex("<(p|blockquote)[^>]*>(.*?)</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         val paragraphs = paragraphRegex.findAll(cleaned)
             .map { decodeEntities(stripHtmlTags(it.groupValues[2])).replace(Regex("\\s+"), " ").trim() }
             .filter { it.length >= 4 && !it.contains("下载起点") && !it.contains("打开App") }
             .toList()
 
-        val body = if (paragraphs.size >= 2) {
+        val rawBody = if (paragraphs.size >= 2) {
             paragraphs.joinToString("\n\n")
         } else {
             val withBreaks = cleaned.replace(Regex("<(br|p|div|/p|/div|/li|/h[1-6])[^>]*>", RegexOption.IGNORE_CASE), "\n")
@@ -269,6 +277,7 @@ class ArticleFetcher {
                 .filter { it.length >= 6 && !it.contains("下载起点") }
                 .joinToString("\n\n")
         }
+        val body = ChapterGrouping.sanitizeExtractedBody(rawBody)
 
         val isVipLocked = isQidian && body.length < 350 &&
             (html.contains("订阅本章") || html.contains("VIP章节") || html.contains("开通会员"))

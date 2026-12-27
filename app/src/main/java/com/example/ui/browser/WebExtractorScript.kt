@@ -277,7 +277,10 @@ object WebExtractorScript {
               '.read-hint', '.app-download', '.download-app', '.download-bar',
               '.comment-wrap', '.chapter-review', '.author-say', '.j_authorSay',
               '.read-section-foot', '.chapter-footer', '.book-ad', '.ad-wrap',
-              '.review', '.paragraph-review', '[class*="review-num"]', '[class*="comment"]'
+              '.review', '.paragraph-review', '[class*="review-num"]', '[class*="comment"]',
+              '[class*="promo"]', '[class*="banner"]', '[class*="activity"]', '[class*="guide"]',
+              '[class*="advert"]', '[class*="ad-"]', '[class*="notice"]', '[class*="toast"]',
+              '[hidden]', '[aria-hidden="true"]'
             ];
             selectors.forEach(function(sel) {
               try {
@@ -287,27 +290,39 @@ object WebExtractorScript {
             return clone;
           }
 
+          var promoTextRe = /(下载起点|打开\s*App|起点读书|顿悟.*仙法|百本好书|全订称号|限时领取|立即查看|扫码下载|客户端看书)/i;
+
+          function pushUniquePara(paras, text) {
+            if (!text || text.length < 2) return;
+            if (text.length <= 50 && promoTextRe.test(text)) return;
+            var norm = text.replace(/\s+/g, '');
+            if (!norm) return;
+            if (paras.length > 0 && paras[paras.length - 1].replace(/\s+/g, '') === norm) return;
+            paras.push(text);
+          }
+
           function extractParagraphsFromElement(el) {
             var clone = stripNoise(el.cloneNode(true));
             var paras = [];
-            var pNodes = clone.querySelectorAll('p, .content-text, .read-paragraph');
-            if (pNodes.length >= 2) {
-              pNodes.forEach(function(p) {
-                // Remove Qidian inline review badge numbers appended inside <p>
-                p.querySelectorAll('.review-count, .para-comment, sup, i.review-icon').forEach(function(n) { n.remove(); });
+            var rawNodes = Array.prototype.slice.call(clone.querySelectorAll('p, .content-text, .read-paragraph'));
+            // Avoid double-extraction when .read-paragraph wraps <p> or <p> wraps .content-text:
+            // keep only leaf matched nodes that do not contain another matched node.
+            var leafNodes = rawNodes.filter(function(node) {
+              if (node.style && (node.style.display === 'none' || node.style.visibility === 'hidden')) return false;
+              return !node.querySelector('p, .content-text, .read-paragraph');
+            });
+            if (leafNodes.length >= 2) {
+              leafNodes.forEach(function(p) {
+                p.querySelectorAll('.review-count, .para-comment, sup, i.review-icon, [class*="review"], [class*="comment"]').forEach(function(n) { n.remove(); });
                 var t = cleanText(p.innerText || p.textContent);
-                if (t.length >= 2 && t.indexOf('下载起点') === -1 && t.indexOf('打开App') === -1) {
-                  paras.push(t);
-                }
+                pushUniquePara(paras, t);
               });
             }
             if (paras.length < 2) {
               var raw = (clone.innerText || clone.textContent || '');
               raw.split(/\n+/).forEach(function(line) {
                 var t = cleanText(line);
-                if (t.length >= 4 && t.indexOf('下载起点') === -1 && t.indexOf('打开App') === -1) {
-                  paras.push(t);
-                }
+                if (t.length >= 4) pushUniquePara(paras, t);
               });
             }
             return paras;
@@ -380,26 +395,73 @@ object WebExtractorScript {
           var body = paragraphs.join('\n\n');
           var bodyCjk = countCjk(body);
 
-          // 3. Extract chapter title
-          var titleSelectors = isQidian
-            ? ['.j_chapterName', 'h1.title', '.chapter-title', 'h3.j_chapterName', 'h1', 'h2']
-            : ['h1', '.chapter-title', '.title', 'h2'];
+          function sanitizeChapterTitleText(raw) {
+            var s = cleanText(raw);
+            if (!s) return '';
+            s = s.replace(/\s+\d{1,5}$/, '').trim();
+            s = s.replace(/([\u4e00-\u9fff）)])\d{1,4}$/, function(m, prev) {
+              return /[第卷部篇集册回章节话年月日]/.test(prev) ? m : prev;
+            }).trim();
+            return s;
+          }
+
+          function readCleanTitleNode(node) {
+            if (!node) return '';
+            var c = node.cloneNode(true);
+            c.querySelectorAll('.review-count, .comment-count, [class*="review"], [class*="comment"], sup, i, small, button, a').forEach(function(n) { n.remove(); });
+            return sanitizeChapterTitleText(c.innerText || c.textContent || '');
+          }
+
+          var qidianBookId = '';
+          var qidianChapterId = '';
+          var qidianHost = host.indexOf('www.qidian.com') !== -1 ? 'https://www.qidian.com' : 'https://m.qidian.com';
+          if (isQidian) {
+            var qPathMatch = window.location.pathname.match(/\/chapter\/(\d+)\/(\d+)/);
+            if (qPathMatch) {
+              qidianBookId = qPathMatch[1];
+              qidianChapterId = qPathMatch[2];
+            } else {
+              var qBookMatch = window.location.pathname.match(/\/book\/(\d+)/);
+              if (qBookMatch) qidianBookId = qBookMatch[1];
+            }
+          }
+
+          // 3. Extract chapter title (Qidian chapter metadata -> dedicated chapter heading -> document.title -> generic heading)
           var chapterTitle = '';
-          for (var tIdx = 0; tIdx < titleSelectors.length; tIdx++) {
-            var node = document.querySelector(titleSelectors[tIdx]);
-            if (node) {
-              var txt = cleanText(node.innerText || node.textContent);
-              if (txt.length >= 2 && txt.length <= 90) {
-                chapterTitle = txt;
-                break;
+          if (isQidian) {
+            try {
+              if (window.g_data && window.g_data.chapter && window.g_data.chapter.cName) {
+                chapterTitle = sanitizeChapterTitleText(window.g_data.chapter.cName);
+              }
+            } catch (e) {}
+          }
+          var titleSelectors = isQidian
+            ? ['.j_chapterName', 'h1.title', '.chapter-title', 'h3.j_chapterName', '.read-section h3', '.read-section h1']
+            : ['h1', '.chapter-title', '.title', 'h2'];
+          if (!chapterTitle) {
+            for (var tIdx = 0; tIdx < titleSelectors.length; tIdx++) {
+              var node = document.querySelector(titleSelectors[tIdx]);
+              if (node) {
+                var txt = readCleanTitleNode(node);
+                if (txt.length >= 2 && txt.length <= 90) {
+                  chapterTitle = txt;
+                  break;
+                }
               }
             }
           }
           if (!chapterTitle) {
-            chapterTitle = cleanText((document.title || '').split(/[-_|]/)[0]);
+            chapterTitle = sanitizeChapterTitleText((document.title || '').split(/[-_|]/)[0]);
+          }
+          if (!chapterTitle) {
+            var fallbackH = document.querySelector('h1, h2');
+            if (fallbackH) {
+              var hTxt = readCleanTitleNode(fallbackH);
+              if (hTxt.length >= 2 && hTxt.length <= 90) chapterTitle = hTxt;
+            }
           }
 
-          // 4. Extract book / author subtitle when available
+          // 4. Extract book / author subtitle reliably (avoiding volume names & recommendation cards)
           var author = '';
           var authorEl = document.querySelector('.writer, .author, .book-author, a.writer, [class*="author-name"]');
           if (authorEl) {
@@ -407,16 +469,21 @@ object WebExtractorScript {
           }
 
           var bookTitle = '';
-          var bookEl = document.querySelector('.book-title, .info h1 a, #bookName, .chapter-book-name, [class*="bookName"], a.book-name, .crumb a[href*="/book/"]');
-          if (bookEl) {
-            bookTitle = cleanText(bookEl.innerText || bookEl.textContent).replace(/[《》]/g, '').slice(0, 60);
-          }
-          if (!bookTitle && isQidian) {
+          if (isQidian) {
             try {
               if (window.g_data && window.g_data.bookInfo && window.g_data.bookInfo.bookName) {
-                bookTitle = cleanText(window.g_data.bookInfo.bookName).slice(0, 60);
+                bookTitle = cleanText(window.g_data.bookInfo.bookName).replace(/[《》]/g, '').slice(0, 60);
               }
             } catch (e) {}
+            if (!bookTitle && qidianBookId) {
+              var qBookLink = document.querySelector('a[href*="/book/' + qidianBookId + '"]');
+              if (qBookLink) {
+                var qLinkTxt = cleanText(qBookLink.innerText || qBookLink.textContent).replace(/[《》]/g, '');
+                if (qLinkTxt.length >= 2 && qLinkTxt.length <= 40 && !/(目录|书页|详情|主页|简介)/.test(qLinkTxt)) {
+                  bookTitle = qLinkTxt;
+                }
+              }
+            }
           }
           if (!bookTitle) {
             var docTitle = document.title || '';
@@ -433,6 +500,13 @@ object WebExtractorScript {
               }
             }
           }
+          if (!bookTitle) {
+            var bookEl = document.querySelector('.book-title, .info h1 a, #bookName, .chapter-book-name, a.book-name, .crumb a[href*="/book/"]');
+            if (bookEl) {
+              var bTxt = cleanText(bookEl.innerText || bookEl.textContent).replace(/[《》]/g, '').slice(0, 60);
+              if (bTxt.length >= 2 && bTxt !== chapterTitle) bookTitle = bTxt;
+            }
+          }
 
           // 5. Find next / previous chapter links & cover URL — Qidian-first deep extraction + general fallback
           var nextUrl = '';
@@ -440,21 +514,10 @@ object WebExtractorScript {
           var catalogUrl = '';
           var coverUrl = '';
 
-          var qidianBookId = '';
-          var qidianChapterId = '';
-          var qidianHost = host.indexOf('www.qidian.com') !== -1 ? 'https://www.qidian.com' : 'https://m.qidian.com';
-          if (isQidian) {
-            var qPathMatch = window.location.pathname.match(/\/chapter\/(\d+)\/(\d+)/);
-            if (qPathMatch) {
-              qidianBookId = qPathMatch[1];
-              qidianChapterId = qPathMatch[2];
-            } else {
-              var qBookMatch = window.location.pathname.match(/\/book\/(\d+)/);
-              if (qBookMatch) qidianBookId = qBookMatch[1];
-            }
-            if (qidianBookId) {
-              catalogUrl = qidianHost + '/book/' + qidianBookId + (qidianHost.indexOf('m.qidian.com') !== -1 ? '/catalog/' : '/#Catalog');
-            }
+          if (isQidian && qidianBookId) {
+            catalogUrl = qidianHost + '/book/' + qidianBookId + (qidianHost.indexOf('m.qidian.com') !== -1 ? '/catalog/' : '/#Catalog');
+            // Deterministic official Qidian cover FIRST so SSR recommendation lists can never hijack coverUrl
+            coverUrl = 'https://bookcover.yuewen.com/qdbimg/349573/' + qidianBookId + '/180';
           }
 
           function qidianChapterUrl(rawId) {
@@ -465,6 +528,8 @@ object WebExtractorScript {
             return qidianHost + '/chapter/' + qidianBookId + '/' + idStr + '/';
           }
 
+          var skipJsonSubtreeRe = /(recommend|guess|related|rank|hotbook|banner|advert|authorbook|otherbook|similar|adlist|comment|review|volume)/i;
+
           function extractQidianJsonIds(obj, depth) {
             if (!obj || typeof obj !== 'object' || depth > 7) return;
             try {
@@ -472,7 +537,11 @@ object WebExtractorScript {
               for (var i = 0; i < keys.length; i++) {
                 var key = keys[i];
                 var lk = key.toLowerCase();
+                if (skipJsonSubtreeRe.test(lk)) continue;
                 var val = obj[key];
+                if (!chapterTitle && (lk === 'chaptername' || lk === 'cname') && typeof val === 'string' && val.trim().length >= 2 && val.trim().length <= 90) {
+                  chapterTitle = sanitizeChapterTitleText(val);
+                }
                 if (!nextUrl && (lk === 'nextchapterurl' || lk === 'nexturl' || lk === 'next_url') && typeof val === 'string' && val.length > 2) {
                   var nu = absUrl(val);
                   if (nu && nu !== window.location.href) nextUrl = nu;
@@ -494,13 +563,13 @@ object WebExtractorScript {
                   }
                 }
                 if (!bookTitle && (lk === 'bookname' || lk === 'booktitle' || lk === 'novelname') && typeof val === 'string' && val.trim().length >= 2 && val.trim().length <= 60) {
-                  bookTitle = cleanText(val);
+                  bookTitle = cleanText(val).replace(/[《》]/g, '');
                 }
                 if (!coverUrl && (lk === 'bookcover' || lk === 'coverurl' || lk === 'bookimg' || lk === 'coverimg') && typeof val === 'string' && val.trim().length > 6) {
                   var cu = absUrl(val.trim());
                   if (cu && /^https?:\/\//i.test(cu)) coverUrl = cu;
                 }
-                if (val && typeof val === 'object' && (!nextUrl || !prevUrl || !bookTitle || !coverUrl)) {
+                if (val && typeof val === 'object' && (!nextUrl || !prevUrl || !bookTitle || !coverUrl || !chapterTitle)) {
                   extractQidianJsonIds(val, depth + 1);
                 }
               }
@@ -510,12 +579,13 @@ object WebExtractorScript {
           // 5a. Qidian live JS state objects & SSR JSON script tags
           if (isQidian) {
             try { if (window.g_data && window.g_data.chapter) extractQidianJsonIds(window.g_data.chapter, 0); } catch (e) {}
+            try { if (window.g_data && window.g_data.bookInfo) extractQidianJsonIds(window.g_data.bookInfo, 0); } catch (e) {}
             try { if (window.__INITIAL_STATE__) extractQidianJsonIds(window.__INITIAL_STATE__, 0); } catch (e) {}
             try { if (window.__NEXT_DATA__) extractQidianJsonIds(window.__NEXT_DATA__, 0); } catch (e) {}
             try { if (window.__NUXT__) extractQidianJsonIds(window.__NUXT__, 0); } catch (e) {}
 
             var ssrIds = ['vite-plugin-ssr_pageContext', '__NEXT_DATA__', '__INITIAL_STATE__'];
-            for (var si = 0; si < ssrIds.length && (!nextUrl || !prevUrl); si++) {
+            for (var si = 0; si < ssrIds.length && (!nextUrl || !prevUrl || !bookTitle); si++) {
               var ssrEl = document.getElementById(ssrIds[si]);
               if (ssrEl && ssrEl.textContent) {
                 try {

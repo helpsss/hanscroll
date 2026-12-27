@@ -121,9 +121,56 @@ object ChapterGrouping {
         return "https://bookcover.yuewen.com/qdbimg/349573/$bookId/180"
     }
 
+    private val TRAILING_COMMENT_SPACE_RE = Regex("""\s+\d{1,5}$""")
+    private val TRAILING_COMMENT_CJK_RE = Regex("""([\u4e00-\u9fff）)])\d{1,4}$""")
+    private val PROMO_LINE_RE = Regex(
+        """(下载起点|打开\s*App|起点读书|顿悟.*仙法|百本好书|全订称号|限时领取|立即查看|扫码下载|客户端看书|本章完\s*$|求月票|求推荐票|求收藏|求订阅)""",
+        RegexOption.IGNORE_CASE
+    )
+
     /**
-     * Resolves the best available cover key (preferring a real remote cover URL, then
-     * a derived Qidian cover URL, then a bundled cover key fallback).
+     * Removes trailing Qidian/web-novel comment-count badges (e.g. "第一章 初入 42" -> "第一章 初入")
+     * while preserving genuine chapter numbers like "第12章".
+     */
+    fun cleanChapterTitle(raw: String): String {
+        var s = raw.replace(Regex("\\s+"), " ").trim()
+        if (s.isEmpty()) return ""
+        s = s.replace(TRAILING_COMMENT_SPACE_RE, "").trim()
+        val cjkMatch = TRAILING_COMMENT_CJK_RE.find(s)
+        if (cjkMatch != null) {
+            val prevChar = cjkMatch.groupValues[1].firstOrNull()
+            if (prevChar != null && prevChar !in setOf('第', '卷', '部', '篇', '集', '册', '回', '章', '节', '话', '年', '月', '日')) {
+                s = s.substring(0, cjkMatch.range.first + 1).trim()
+            }
+        }
+        return s
+    }
+
+    /**
+     * Normalizes extracted chapter bodies: strips Qidian promo banners and removes
+     * consecutive duplicate paragraphs caused by nested mobile DOM containers.
+     */
+    fun sanitizeExtractedBody(rawBody: String): String {
+        if (rawBody.isBlank()) return ""
+        val rawParas = rawBody.split(Regex("\n+"))
+        val out = ArrayList<String>(rawParas.size)
+        var lastNormalized = ""
+        for (rawLine in rawParas) {
+            val line = rawLine.replace(Regex("[\\u00A0\\u3000\\s]+"), " ").trim()
+            if (line.length < 2) continue
+            if (line.length <= 50 && PROMO_LINE_RE.containsMatchIn(line)) continue
+            val norm = line.replace(Regex("\\s+"), "")
+            if (norm.isEmpty() || norm == lastNormalized) continue
+            out.add(line)
+            lastNormalized = norm
+        }
+        return out.joinToString("\n\n")
+    }
+
+    /**
+     * Resolves the best available cover key.
+     * For Qidian book/chapter URLs, the deterministic book-ID cover URL ALWAYS takes
+     * precedence so scraped recommendation thumbnails can never corrupt the book cover.
      */
     fun resolveCoverKey(
         explicitCoverUrl: String = "",
@@ -131,12 +178,12 @@ object ChapterGrouping {
         existingCoverKey: String = "",
         fallbackKey: String = "scholar"
     ): String {
+        val qidianCover = deriveQidianCoverUrl(sourceUrl)
+        if (qidianCover.isNotBlank()) return qidianCover
         val cleanExplicit = explicitCoverUrl.trim()
         if (isRemoteCoverUrl(cleanExplicit)) return cleanExplicit
         val cleanExisting = existingCoverKey.trim()
         if (isRemoteCoverUrl(cleanExisting)) return cleanExisting
-        val qidianCover = deriveQidianCoverUrl(sourceUrl)
-        if (qidianCover.isNotBlank()) return qidianCover
         return cleanExisting.ifBlank { fallbackKey }
     }
 
@@ -454,10 +501,10 @@ object ChapterGrouping {
             ?: "article:${sortedArticles.first().id}"
 
         val resolvedCoverKey = listOfNotNull(
-            linkedSeries?.coverKey?.takeIf(::isRemoteCoverUrl),
-            sortedArticles.firstNotNullOfOrNull { it.coverKey.takeIf(::isRemoteCoverUrl) },
             linkedSeries?.sourceUrl?.let(::deriveQidianCoverUrl)?.ifBlank { null },
-            sortedArticles.firstNotNullOfOrNull { deriveQidianCoverUrl(it.sourceUrl).ifBlank { null } }
+            sortedArticles.firstNotNullOfOrNull { deriveQidianCoverUrl(it.sourceUrl).ifBlank { null } },
+            linkedSeries?.coverKey?.takeIf(::isRemoteCoverUrl),
+            sortedArticles.firstNotNullOfOrNull { it.coverKey.takeIf(::isRemoteCoverUrl) }
         ).firstOrNull() ?: linkedSeries?.coverKey ?: activeChapter.article.coverKey
 
         return OnlineBookGroup(

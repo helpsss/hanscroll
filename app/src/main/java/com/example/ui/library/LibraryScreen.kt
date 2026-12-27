@@ -287,6 +287,8 @@ fun LibraryScreen(
                                 ContinueReadingCard(
                                     article = hero,
                                     chapterLabel = uiState.continueChapterLabel,
+                                    bookTitleOverride = uiState.continueBookTitle,
+                                    coverKeyOverride = uiState.continueCoverKey,
                                     onClick = { onOpenArticle(hero.id) }
                                 )
                             }
@@ -891,6 +893,8 @@ private fun SeriesShelfCard(
 private fun ContinueReadingCard(
     article: ArticleEntity,
     chapterLabel: String = "",
+    bookTitleOverride: String = "",
+    coverKeyOverride: String = "",
     onClick: () -> Unit
 ) {
     val progressPct = (article.scrollProgress * 100).toInt().coerceIn(0, 100)
@@ -922,10 +926,12 @@ private fun ContinueReadingCard(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val heroCoverKey = ChapterGrouping.resolveCoverKey(
-                    sourceUrl = article.sourceUrl,
-                    existingCoverKey = article.coverKey
-                )
+                val heroCoverKey = coverKeyOverride.ifBlank {
+                    ChapterGrouping.resolveCoverKey(
+                        sourceUrl = article.sourceUrl,
+                        existingCoverKey = article.coverKey
+                    )
+                }
                 StoryCoverImage(
                     coverKey = heroCoverKey,
                     contentDescription = stringResource(R.string.cd_hero_cover),
@@ -988,9 +994,10 @@ private fun ContinueReadingCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    if (article.englishTitle.isNotBlank()) {
+                    val subtitleText = bookTitleOverride.ifBlank { article.englishTitle }
+                    if (subtitleText.isNotBlank() && subtitleText != article.title) {
                         Text(
-                            text = article.englishTitle,
+                            text = subtitleText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

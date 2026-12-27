@@ -20,8 +20,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,11 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.dictionary.ChineseDictionary
 import kotlinx.coroutines.launch
 import com.example.data.local.CardState
 import com.example.data.local.DeckIds
+import com.example.data.local.FlashcardAutoPlayMode
 import com.example.data.local.FlashcardDeckEntity
 import com.example.data.local.ReaderSettings
 import com.example.data.local.SavedWordEntity
@@ -61,8 +65,7 @@ fun DeckOptionsDialog(
         newPerDay: Int,
         maxReviews: Int,
         retention: Float,
-        autoPlayAudio: Boolean,
-        showExampleOnFront: Boolean
+        autoPlayMode: FlashcardAutoPlayMode
     ) -> Unit
 ) {
     val initialNew = currentDeck?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
@@ -72,8 +75,7 @@ fun DeckOptionsDialog(
     var newPerDayText by remember(activeDeckId, initialNew) { mutableStateOf(initialNew.toString()) }
     var maxReviewsText by remember(activeDeckId, initialMax) { mutableStateOf(initialMax.toString()) }
     var retention by remember(activeDeckId, initialRetention) { mutableFloatStateOf(initialRetention) }
-    var autoAudio by remember(settings.flashcardAutoPlayAudio) { mutableStateOf(settings.flashcardAutoPlayAudio) }
-    var exampleFront by remember(settings.flashcardShowExampleOnFront) { mutableStateOf(settings.flashcardShowExampleOnFront) }
+    var autoAudioMode by remember(settings.flashcardAutoPlayMode) { mutableStateOf(settings.flashcardAutoPlayMode) }
 
     val parsedNew = newPerDayText.toIntOrNull()
     val parsedMax = maxReviewsText.toIntOrNull()
@@ -151,22 +153,43 @@ fun DeckOptionsDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Auto-play audio", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = autoAudio, onCheckedChange = { autoAudio = it })
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Cloze example on front", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = exampleFront, onCheckedChange = { exampleFront = it })
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        FlashcardAutoPlayMode.entries.forEachIndexed { idx, mode ->
+                            val shortLabel = when (mode) {
+                                FlashcardAutoPlayMode.NEVER -> "Never"
+                                FlashcardAutoPlayMode.BEFORE_REVEAL -> "Before"
+                                FlashcardAutoPlayMode.AFTER_REVEAL -> "After"
+                            }
+                            SegmentedButton(
+                                selected = autoAudioMode == mode,
+                                onClick = { autoAudioMode = mode },
+                                icon = {},
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = idx,
+                                    count = FlashcardAutoPlayMode.entries.size
+                                ),
+                                modifier = Modifier.testTag("fsrs_audio_${mode.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = when (autoAudioMode) {
+                            FlashcardAutoPlayMode.NEVER -> "Play audio only when you tap the speaker."
+                            FlashcardAutoPlayMode.BEFORE_REVEAL -> "Plays automatically when the card appears."
+                            FlashcardAutoPlayMode.AFTER_REVEAL -> "Plays automatically after revealing the answer."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         },
@@ -180,8 +203,7 @@ fun DeckOptionsDialog(
                         finalNew,
                         finalMax,
                         retention,
-                        autoAudio,
-                        exampleFront
+                        autoAudioMode
                     )
                 },
                 modifier = Modifier.testTag("fsrs_options_save_button")

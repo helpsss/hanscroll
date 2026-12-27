@@ -79,6 +79,8 @@ data class LibraryUiState(
     val downloadProgress: SeriesDownloadProgress? = null,
     val continueArticle: ArticleEntity? = null,
     val continueChapterLabel: String = "",
+    val continueBookTitle: String = "",
+    val continueCoverKey: String = "",
     val selectedSection: LibrarySection = LibrarySection.LOCAL,
     val selectedFilter: LibraryFilter = LibraryFilter.ALL,
     val localCount: Int = 0,
@@ -220,14 +222,15 @@ class LibraryViewModel(
             .filter { it.lastReadAt > 0L || it.scrollProgress > 0f }
             .maxByOrNull { it.lastReadAt }
 
-        val continueChapterLabel = if (continueItem != null && isOnlineArticle(continueItem)) {
-            allOnlineGroups
-                .asSequence()
-                .flatMap { it.chapters.asSequence() }
-                .firstOrNull { it.article.id == continueItem.id }
-                ?.displayNumberLabel
-                .orEmpty()
-        } else ""
+        val continueGroup = if (continueItem != null && isOnlineArticle(continueItem)) {
+            allOnlineGroups.firstOrNull { g -> g.chapters.any { it.article.id == continueItem.id } }
+        } else null
+        val continueChapterLabel = continueGroup?.chapters
+            ?.firstOrNull { it.article.id == continueItem?.id }
+            ?.displayNumberLabel
+            .orEmpty()
+        val continueBookTitle = continueGroup?.bookTitle.orEmpty()
+        val continueCoverKey = continueGroup?.coverKey.orEmpty()
 
         val ungroupedSeriesCount = sb.series.count { s -> allOnlineGroups.none { it.seriesId == s.id } }
         val hasBookmarkedOnline = onlineList.any { it.isBookmarked } || sb.series.isNotEmpty()
@@ -248,6 +251,8 @@ class LibraryViewModel(
             downloadProgress = sb.downloadProgress,
             continueArticle = continueItem,
             continueChapterLabel = continueChapterLabel,
+            continueBookTitle = continueBookTitle,
+            continueCoverKey = continueCoverKey,
             selectedSection = qs.section,
             selectedFilter = qs.filter,
             localCount = localList.size,

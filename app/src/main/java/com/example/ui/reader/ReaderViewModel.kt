@@ -324,9 +324,7 @@ class ReaderViewModel(
             val saved = savedMap[current.hanzi]
             current.copy(
                 isSaved = saved != null,
-                personalNote = saved?.personalNote ?: current.personalNote,
-                definition = saved?.definition ?: current.definition,
-                pinyin = saved?.pinyin ?: current.pinyin
+                personalNote = saved?.personalNote ?: current.personalNote
             )
         }
 
@@ -765,15 +763,17 @@ class ReaderViewModel(
         _selectedSentence.value = null
         val state = uiState.value
         val contextSentence = resolveSentenceText(state, token.sentenceIndex, token.text)
-        val baseEntry: DictionaryEntry? = (ChineseDictionary.lookupBase(token.text) ?: token.entry)
-            ?.let { ChineseDictionary.resolveContextualReading(token.text, contextSentence, it) }
+        val baseEntry: DictionaryEntry? = token.entry
+            ?: ChineseDictionary.lookupBase(token.text)
+                ?.let { ChineseDictionary.resolveContextualReading(token.text, contextSentence, it) }
         val saved = state.savedWordsMap[token.text]
         val hasCustomSavedDef = saved != null &&
             !saved.deckId.startsWith("hsk_") &&
             saved.definition.isNotBlank() &&
             baseEntry != null &&
             saved.definition != baseEntry.primaryDefinition &&
-            saved.definition != baseEntry.definition
+            saved.definition != baseEntry.definition &&
+            !baseEntry.definition.contains(saved.definition, ignoreCase = true)
 
         val isAutoName = token.isDetectedName && saved == null && baseEntry == null
         val charBreakdown = if (saved == null && baseEntry == null && token.text.length >= 2) {

@@ -26,6 +26,12 @@ enum class AppDarkMode(val label: String) {
     DARK("Dark")
 }
 
+enum class FlashcardAutoPlayMode(val label: String) {
+    NEVER("Never"),
+    BEFORE_REVEAL("Before reveal"),
+    AFTER_REVEAL("After reveal")
+}
+
 /**
  * User-customizable pinyin color configuration.
  * A value of 0L means "use the default theme-aware color".
@@ -71,8 +77,7 @@ data class ReaderSettings(
     val ttsSystemVoiceName: String = "",
     val appDarkMode: AppDarkMode = AppDarkMode.SYSTEM,
     val fsrsDesiredRetention: Float = 0.90f,
-    val flashcardAutoPlayAudio: Boolean = false,
-    val flashcardShowExampleOnFront: Boolean = false,
+    val flashcardAutoPlayMode: FlashcardAutoPlayMode = FlashcardAutoPlayMode.NEVER,
     val flashcardNewCardsPerDay: Int = 20,
     val flashcardMaxReviewsPerDay: Int = 100
 ) {
@@ -126,7 +131,7 @@ class PreferencesRepository(private val context: Context) {
         val APP_DARK_MODE = stringPreferencesKey("app_dark_mode")
         val FSRS_RETENTION = floatPreferencesKey("fsrs_retention")
         val FC_AUTO_AUDIO = booleanPreferencesKey("fc_auto_audio")
-        val FC_EXAMPLE_FRONT = booleanPreferencesKey("fc_example_front")
+        val FC_AUTO_AUDIO_MODE = stringPreferencesKey("fc_auto_audio_mode")
         val FC_NEW_PER_DAY = intPreferencesKey("fc_new_per_day")
         val FC_MAX_REVIEWS = intPreferencesKey("fc_max_reviews")
         val PINYIN_SOLID_ARGB = longPreferencesKey("pinyin_solid_argb")
@@ -160,6 +165,14 @@ class PreferencesRepository(private val context: Context) {
             }
         } ?: ReaderSettings.DEFAULT_UNDERLINE_HSK_LEVELS
 
+        val autoPlayMode = prefs[Keys.FC_AUTO_AUDIO_MODE]?.let { raw ->
+            FlashcardAutoPlayMode.entries.firstOrNull { it.name == raw }
+        } ?: if (prefs[Keys.FC_AUTO_AUDIO] == true) {
+            FlashcardAutoPlayMode.BEFORE_REVEAL
+        } else {
+            FlashcardAutoPlayMode.NEVER
+        }
+
         ReaderSettings(
             readerThemeId = prefs[Keys.READER_THEME] ?: "FOLLOW_APP",
             fontSizeSp = (prefs[Keys.FONT_SIZE_SP] ?: 22f).coerceIn(16f, 34f),
@@ -183,8 +196,7 @@ class PreferencesRepository(private val context: Context) {
             ttsSystemVoiceName = prefs[Keys.TTS_SYSTEM_VOICE] ?: "",
             appDarkMode = darkMode,
             fsrsDesiredRetention = (prefs[Keys.FSRS_RETENTION] ?: 0.90f).coerceIn(0.75f, 0.97f),
-            flashcardAutoPlayAudio = prefs[Keys.FC_AUTO_AUDIO] ?: false,
-            flashcardShowExampleOnFront = prefs[Keys.FC_EXAMPLE_FRONT] ?: false,
+            flashcardAutoPlayMode = autoPlayMode,
             flashcardNewCardsPerDay = (prefs[Keys.FC_NEW_PER_DAY] ?: 20).coerceIn(0, 999),
             flashcardMaxReviewsPerDay = (prefs[Keys.FC_MAX_REVIEWS] ?: 100).coerceIn(0, 9999)
         )
@@ -255,12 +267,11 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.FSRS_RETENTION] = retention.coerceIn(0.75f, 0.97f) }
     }
 
-    suspend fun updateFlashcardAutoPlayAudio(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.FC_AUTO_AUDIO] = enabled }
-    }
-
-    suspend fun updateFlashcardShowExampleOnFront(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.FC_EXAMPLE_FRONT] = enabled }
+    suspend fun updateFlashcardAutoPlayMode(mode: FlashcardAutoPlayMode) {
+        context.dataStore.edit {
+            it[Keys.FC_AUTO_AUDIO_MODE] = mode.name
+            it.remove(Keys.FC_AUTO_AUDIO)
+        }
     }
 
     suspend fun updateFlashcardNewCardsPerDay(limit: Int) {

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.dictionary.ExampleSentenceProvider
+import com.example.data.local.FlashcardAutoPlayMode
 import com.example.data.local.SavedWordEntity
 import com.example.data.srs.FsrsRating
 import com.example.data.srs.FsrsSchedule
@@ -80,8 +81,7 @@ fun FlashcardReviewView(
     reviewedThisSession: Int,
     canUndo: Boolean,
     isGrading: Boolean = false,
-    autoPlayAudio: Boolean,
-    showExampleOnFront: Boolean,
+    autoPlayMode: FlashcardAutoPlayMode,
     useToneColors: Boolean = true,
     onSpeak: (String) -> Unit,
     onGrade: (SavedWordEntity, FsrsRating) -> Unit,
@@ -101,10 +101,17 @@ fun FlashcardReviewView(
     // Resets strictly when the atomic transition advances to the next card or review count
     var isRevealed by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
     var showHintPinyin by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
+    var showHintExample by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(currentCard?.hanzi, reviewedThisSession, autoPlayAudio) {
-        if (currentCard != null && autoPlayAudio) {
+    LaunchedEffect(currentCard?.hanzi, reviewedThisSession, autoPlayMode) {
+        if (currentCard != null && autoPlayMode == FlashcardAutoPlayMode.BEFORE_REVEAL) {
+            onSpeak(currentCard.hanzi)
+        }
+    }
+
+    LaunchedEffect(currentCard?.hanzi, reviewedThisSession, isRevealed, autoPlayMode) {
+        if (currentCard != null && isRevealed && autoPlayMode == FlashcardAutoPlayMode.AFTER_REVEAL) {
             onSpeak(currentCard.hanzi)
         }
     }
@@ -383,15 +390,55 @@ fun FlashcardReviewView(
                         }
 
                         if (!isRevealed) {
-                            if (showExampleOnFront && example != null) {
+                            if (example != null) {
                                 Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = ExampleSentenceProvider.maskWord(example.chinese, currentCard.hanzi),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                )
+                                if (!showHintExample) {
+                                    TextButton(
+                                        onClick = { showHintExample = true },
+                                        modifier = Modifier.testTag("flashcard_example_hint_button")
+                                    ) {
+                                        Text(
+                                            text = "Example hint",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = example.chinese,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { onSpeak(example.chinese) },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.VolumeUp,
+                                                    contentDescription = "Speak example sentence",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             Spacer(Modifier.height(8.dp))
