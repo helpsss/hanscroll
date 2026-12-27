@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,9 +44,9 @@ import kotlinx.coroutines.launch
 import com.example.data.local.CardState
 import com.example.data.local.DeckIds
 import com.example.data.local.FlashcardDeckEntity
-import com.example.data.local.FlashcardStudyMode
 import com.example.data.local.ReaderSettings
 import com.example.data.local.SavedWordEntity
+import com.example.ui.components.AppIcons
 import com.example.data.srs.FsrsScheduler
 import kotlin.math.roundToInt
 
@@ -305,7 +303,7 @@ fun CardEditorDialog(
                         if (isAutoFilling) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(AppIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(if (isAutoFilling) "Generating…" else "Auto-fill meaning & example")
@@ -486,7 +484,7 @@ fun AddCustomWordDialog(
                         if (isAutoFilling) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(AppIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(if (isAutoFilling) "Generating…" else "Auto-fill pinyin, English & example")

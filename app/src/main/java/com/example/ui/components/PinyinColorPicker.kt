@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -119,7 +118,7 @@ fun PinyinColorPickerSection(
                     modifier = Modifier.testTag("reset_pinyin_colors_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.RestartAlt,
+                        imageVector = AppIcons.RestartAlt,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )

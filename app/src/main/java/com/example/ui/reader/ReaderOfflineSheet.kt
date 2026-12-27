@@ -19,10 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Public
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,7 +84,7 @@ fun ReaderOfflineSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.CloudDone,
+                    imageVector = AppIcons.CloudDone,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
@@ -213,7 +211,7 @@ fun ReaderOfflineSheet(
                                     .testTag("download_ahead_${count}_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Download,
+                                    imageVector = AppIcons.Download,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -238,7 +236,7 @@ fun ReaderOfflineSheet(
                         .testTag("reader_offline_open_catalog")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Public,
+                        imageVector = AppIcons.Public,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )

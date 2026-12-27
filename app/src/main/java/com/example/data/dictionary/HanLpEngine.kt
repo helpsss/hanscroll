@@ -25,9 +25,6 @@ data class HanLpToken(
 
     val isOrgName: Boolean
         get() = nature.startsWith("nt")
-
-    val isNamedEntity: Boolean
-        get() = isPersonName || isPlaceName || isOrgName
 }
 
 /**
@@ -85,8 +82,8 @@ internal object HanLpEngine {
                     .enableNameRecognize(true)
                     .enableTranslatedNameRecognize(true)
                     .enableJapaneseNameRecognize(true)
-                    .enablePlaceRecognize(true)
-                    .enableOrganizationRecognize(true)
+                    .enablePlaceRecognize(false)
+                    .enableOrganizationRecognize(false)
                     .enableCustomDictionary(false)
                     .enableOffset(false)
                     .enablePartOfSpeechTagging(true)
@@ -176,24 +173,6 @@ internal object HanLpEngine {
             Log.w(TAG, "HanLP seg() failed", t)
             null
         }
-    }
-
-    /**
-     * Extracts person names (Chinese, translated foreign, Japanese) detected by HanLP's
-     * HMM role-tagging NER models across the full text.
-     */
-    fun detectPersonNames(fullText: String): Set<String> {
-        if (fullText.length < 4) return emptySet()
-        val tokens = segment(fullText) ?: return emptySet()
-        val names = LinkedHashSet<String>()
-        for (tok in tokens) {
-            if (tok.isPersonName && tok.word.length in 2..6 &&
-                tok.word.all { PinyinUtils.isCjkChar(it) }
-            ) {
-                names.add(tok.word)
-            }
-        }
-        return names
     }
 
     /**

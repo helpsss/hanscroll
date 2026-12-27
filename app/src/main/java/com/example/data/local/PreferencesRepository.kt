@@ -16,9 +16,7 @@ import kotlinx.coroutines.flow.map
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "hanscroll_prefs")
 
 enum class PinyinMode(val label: String) {
-    ALWAYS("Always"),
-    HSK3_PLUS("HSK 3+"),
-    SAVED_ONLY("Saved"),
+    ALWAYS("All"),
     OFF("Off")
 }
 
@@ -26,12 +24,6 @@ enum class AppDarkMode(val label: String) {
     SYSTEM("System"),
     LIGHT("Light"),
     DARK("Dark")
-}
-
-enum class FlashcardStudyMode(val label: String, val shortLabel: String) {
-    RECOGNITION("Hanzi → Meaning", "Read"),
-    RECALL("Meaning → Hanzi", "Recall"),
-    LISTENING("Audio → Meaning", "Listen")
 }
 
 /**
@@ -77,11 +69,9 @@ data class ReaderSettings(
     val ttsSpeechRate: Float = 0.95f,
     val ttsPitch: Float = 1.0f,
     val ttsSystemVoiceName: String = "",
-    val dailyGoalWords: Int = 10,
     val appDarkMode: AppDarkMode = AppDarkMode.SYSTEM,
     val fsrsDesiredRetention: Float = 0.90f,
     val flashcardAutoPlayAudio: Boolean = false,
-    val flashcardStudyMode: FlashcardStudyMode = FlashcardStudyMode.RECOGNITION,
     val flashcardShowExampleOnFront: Boolean = false,
     val flashcardNewCardsPerDay: Int = 20,
     val flashcardMaxReviewsPerDay: Int = 100
@@ -133,11 +123,9 @@ class PreferencesRepository(private val context: Context) {
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
         val TTS_SYSTEM_VOICE = stringPreferencesKey("tts_system_voice")
-        val DAILY_GOAL_WORDS = intPreferencesKey("daily_goal_words")
         val APP_DARK_MODE = stringPreferencesKey("app_dark_mode")
         val FSRS_RETENTION = floatPreferencesKey("fsrs_retention")
         val FC_AUTO_AUDIO = booleanPreferencesKey("fc_auto_audio")
-        val FC_STUDY_MODE = stringPreferencesKey("fc_study_mode")
         val FC_EXAMPLE_FRONT = booleanPreferencesKey("fc_example_front")
         val FC_NEW_PER_DAY = intPreferencesKey("fc_new_per_day")
         val FC_MAX_REVIEWS = intPreferencesKey("fc_max_reviews")
@@ -150,17 +138,15 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val settings: Flow<ReaderSettings> = context.dataStore.data.map { prefs ->
-        val pinyinMode = prefs[Keys.PINYIN_MODE]?.let { raw ->
-            PinyinMode.entries.firstOrNull { it.name == raw }
-        } ?: PinyinMode.ALWAYS
+        val pinyinMode = when (prefs[Keys.PINYIN_MODE]) {
+            PinyinMode.ALWAYS.name -> PinyinMode.ALWAYS
+            PinyinMode.OFF.name, "HSK3_PLUS", "SAVED_ONLY" -> PinyinMode.OFF
+            else -> PinyinMode.ALWAYS
+        }
 
         val darkMode = prefs[Keys.APP_DARK_MODE]?.let { raw ->
             AppDarkMode.entries.firstOrNull { it.name == raw }
         } ?: AppDarkMode.SYSTEM
-
-        val studyMode = prefs[Keys.FC_STUDY_MODE]?.let { raw ->
-            FlashcardStudyMode.entries.firstOrNull { it.name == raw }
-        } ?: FlashcardStudyMode.RECOGNITION
 
         // Smooth migration from legacy boolean spacedWords -> continuous wordSpacingDp
         val resolvedWordSpacing = prefs[Keys.WORD_SPACING_DP]
@@ -195,11 +181,9 @@ class PreferencesRepository(private val context: Context) {
             ttsSpeechRate = (prefs[Keys.TTS_SPEECH_RATE] ?: 0.95f).coerceIn(0.55f, 1.8f),
             ttsPitch = (prefs[Keys.TTS_PITCH] ?: 1.0f).coerceIn(0.7f, 1.3f),
             ttsSystemVoiceName = prefs[Keys.TTS_SYSTEM_VOICE] ?: "",
-            dailyGoalWords = (prefs[Keys.DAILY_GOAL_WORDS] ?: 10).coerceIn(5, 100),
             appDarkMode = darkMode,
             fsrsDesiredRetention = (prefs[Keys.FSRS_RETENTION] ?: 0.90f).coerceIn(0.75f, 0.97f),
             flashcardAutoPlayAudio = prefs[Keys.FC_AUTO_AUDIO] ?: false,
-            flashcardStudyMode = studyMode,
             flashcardShowExampleOnFront = prefs[Keys.FC_EXAMPLE_FRONT] ?: false,
             flashcardNewCardsPerDay = (prefs[Keys.FC_NEW_PER_DAY] ?: 20).coerceIn(0, 999),
             flashcardMaxReviewsPerDay = (prefs[Keys.FC_MAX_REVIEWS] ?: 100).coerceIn(0, 9999)
@@ -262,10 +246,6 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.TTS_SYSTEM_VOICE] = voiceName }
     }
 
-    suspend fun updateDailyGoalWords(goal: Int) {
-        context.dataStore.edit { it[Keys.DAILY_GOAL_WORDS] = goal.coerceIn(5, 100) }
-    }
-
     suspend fun updateAppDarkMode(mode: AppDarkMode) {
         syncPrefs.edit().putString("app_dark_mode", mode.name).apply()
         context.dataStore.edit { it[Keys.APP_DARK_MODE] = mode.name }
@@ -277,10 +257,6 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun updateFlashcardAutoPlayAudio(enabled: Boolean) {
         context.dataStore.edit { it[Keys.FC_AUTO_AUDIO] = enabled }
-    }
-
-    suspend fun updateFlashcardStudyMode(mode: FlashcardStudyMode) {
-        context.dataStore.edit { it[Keys.FC_STUDY_MODE] = mode.name }
     }
 
     suspend fun updateFlashcardShowExampleOnFront(enabled: Boolean) {

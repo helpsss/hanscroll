@@ -24,13 +24,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.outlined.BookmarkBorder
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,7 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.data.dictionary.DictionaryEntry
@@ -353,7 +349,7 @@ private fun DictionaryResultRow(
 
             IconButton(onClick = { onSpeak(entry.hanzi) }) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                    imageVector = AppIcons.VolumeUp,
                     contentDescription = stringResource(R.string.cd_speak_word),
                     tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(20.dp)
@@ -361,7 +357,7 @@ private fun DictionaryResultRow(
             }
             IconButton(onClick = { onToggleSave(entry) }) {
                 Icon(
-                    imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    imageVector = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                     contentDescription = if (isSaved) stringResource(R.string.cd_remove_word) else stringResource(R.string.cd_save_word),
                     tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
@@ -435,7 +431,7 @@ private fun WordDetailSheetContent(
                     Text("Pleco")
                     Spacer(Modifier.width(3.dp))
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        imageVector = AppIcons.OpenInNew,
                         contentDescription = "Open in Pleco",
                         modifier = Modifier.size(16.dp)
                     )
@@ -445,7 +441,7 @@ private fun WordDetailSheetContent(
                     modifier = Modifier.testTag("dict_detail_speak_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        imageVector = AppIcons.VolumeUp,
                         contentDescription = stringResource(R.string.cd_speak_word),
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(28.dp)
@@ -506,7 +502,7 @@ private fun WordDetailSheetContent(
                                         if (isTranslating) {
                                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                                         } else {
-                                            Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(AppIcons.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
                                             Text("Translate")
                                         }
@@ -514,7 +510,7 @@ private fun WordDetailSheetContent(
                                 }
                                 IconButton(onClick = { onSpeak(ex.chinese) }) {
                                     Icon(
-                                        Icons.AutoMirrored.Filled.VolumeUp,
+                                        AppIcons.VolumeUp,
                                         contentDescription = "Speak example sentence",
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(18.dp)

@@ -42,17 +42,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Public
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -276,7 +269,7 @@ private fun BrowserAddressBar(
                         modifier = Modifier.testTag("browser_top_home_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.GridView,
+                            imageVector = AppIcons.GridView,
                             contentDescription = stringResource(R.string.cd_browser_home),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -303,7 +296,7 @@ private fun BrowserAddressBar(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = if (isQidian) Icons.Outlined.Public else Icons.Filled.Search,
+                            imageVector = if (isQidian) AppIcons.Public else Icons.Filled.Search,
                             contentDescription = null,
                             tint = if (isQidian) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -359,7 +352,7 @@ private fun BrowserAddressBar(
                         modifier = Modifier.testTag("browser_desktop_toggle")
                     ) {
                         Icon(
-                            imageVector = if (isDesktopMode) Icons.Filled.Computer else Icons.Filled.PhoneAndroid,
+                            imageVector = if (isDesktopMode) AppIcons.Computer else AppIcons.PhoneAndroid,
                             contentDescription = if (isDesktopMode) "Switch to mobile site" else "Switch to desktop site",
                             tint = if (isDesktopMode) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant
@@ -554,7 +547,7 @@ private fun QuickSiteRow(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Language,
+                    imageVector = AppIcons.Language,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.size(20.dp)
@@ -654,7 +647,7 @@ private fun BrowserToolbar(
                         modifier = Modifier.testTag("browser_home_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.GridView,
+                            imageVector = AppIcons.GridView,
                             contentDescription = stringResource(R.string.cd_browser_home)
                         )
                     }
@@ -671,7 +664,7 @@ private fun BrowserToolbar(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Filled.BookmarkAdd,
+                                imageVector = AppIcons.BookmarkAdd,
                                 contentDescription = "Save series to Library",
                                 tint = MaterialTheme.colorScheme.secondary
                             )
@@ -700,7 +693,7 @@ private fun BrowserToolbar(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            imageVector = AppIcons.MenuBook,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )

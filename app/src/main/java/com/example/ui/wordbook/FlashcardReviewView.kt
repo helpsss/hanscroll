@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -19,11 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Tune
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -66,8 +65,8 @@ import com.example.ui.theme.Hsk6Color
 
 /**
  * Focused Anki-style Recognition flashcard reviewer.
- * Shows Hanzi on the front, identical-size tone-colored Hanzi + uniform-width Pinyin + meaning +
- * authentic Tatoeba/HSK example on the back, with Anki's 4 FSRS rating buttons.
+ * Anchors Hanzi at an identical fixed position and size on both front and back faces,
+ * revealing tone colors, uniform-width Pinyin, meaning, and authentic examples smoothly below.
  */
 @Composable
 fun FlashcardReviewView(
@@ -80,6 +79,7 @@ fun FlashcardReviewView(
     previews: Map<FsrsRating, FsrsSchedule>,
     reviewedThisSession: Int,
     canUndo: Boolean,
+    isGrading: Boolean = false,
     autoPlayAudio: Boolean,
     showExampleOnFront: Boolean,
     useToneColors: Boolean = true,
@@ -98,7 +98,7 @@ fun FlashcardReviewView(
 ) {
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
     val currentCard = dueWords.firstOrNull()
-    // Keyed to reviewedThisSession too so when the last learning card returns immediately after Again, it flips back to front
+    // Resets strictly when the atomic transition advances to the next card or review count
     var isRevealed by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
     var showHintPinyin by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -147,7 +147,7 @@ fun FlashcardReviewView(
                 modifier = Modifier.testTag("flashcard_undo_button")
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                    imageVector = AppIcons.Undo,
                     contentDescription = "Undo last review",
                     tint = if (canUndo) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
                     modifier = Modifier.size(20.dp)
@@ -158,7 +158,7 @@ fun FlashcardReviewView(
                 modifier = Modifier.testTag("flashcard_options_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Tune,
+                    imageVector = AppIcons.Tune,
                     contentDescription = "Deck options",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
@@ -280,6 +280,16 @@ fun FlashcardReviewView(
                 currentCard.hanzi.length <= 4 -> 50.sp
                 else -> 38.sp
             }
+            val hanziLineHeight = when {
+                currentCard.hanzi.length <= 2 -> 74.sp
+                currentCard.hanzi.length <= 4 -> 60.sp
+                else -> 48.sp
+            }
+            val hanziTextStyle = MaterialTheme.typography.displayLarge.copy(
+                fontSize = hanziFontSize,
+                lineHeight = hanziLineHeight,
+                fontWeight = FontWeight.Medium
+            )
             val example = remember(
                 currentCard.hanzi,
                 currentCard.contextSentence,
@@ -287,6 +297,10 @@ fun FlashcardReviewView(
                 currentCard.exampleTranslation
             ) {
                 ExampleSentenceProvider.exampleForCard(currentCard)
+            }
+            val cardScrollState = rememberScrollState()
+            LaunchedEffect(currentCard.hanzi, reviewedThisSession) {
+                cardScrollState.scrollTo(0)
             }
 
             Surface(
@@ -300,48 +314,62 @@ fun FlashcardReviewView(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                if (!isRevealed) {
-                    // FRONT FACE — Recognition prompt
-                    Box(
+                // Unified fixed-anchor layout: Hanzi stays in the EXACT same position on front and back
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(20.dp)
+                            .verticalScroll(cardScrollState)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        IconButton(
-                            onClick = { onSpeak(currentCard.hanzi) },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .testTag("flashcard_front_audio_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = stringResource(R.string.cd_speak_word),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Spacer(Modifier.height(34.dp))
 
-                        Column(
+                        // Stationary Hanzi anchor slot (identical height, fontSize, lineHeight, and padding)
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.Center)
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(horizontal = 36.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = currentCard.hanzi,
-                                fontSize = hanziFontSize,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center
-                            )
-                            if (showHintPinyin) {
-                                ToneColoredPinyinText(
+                            if (!isRevealed) {
+                                Text(
+                                    text = currentCard.hanzi,
+                                    style = hanziTextStyle,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
+                                )
+                            } else {
+                                ToneColoredHanziText(
+                                    hanzi = currentCard.hanzi,
                                     pinyin = currentCard.pinyin,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = hanziTextStyle,
                                     useToneColors = useToneColors,
                                     isDark = isDark,
-                                    fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    fallbackColor = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+
+                        // Fixed-height Pinyin slot directly beneath the Hanzi anchor
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .heightIn(min = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isRevealed || showHintPinyin) {
+                                ToneColoredPinyinText(
+                                    pinyin = currentCard.pinyin,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                                    useToneColors = useToneColors,
+                                    isDark = isDark,
+                                    fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2
                                 )
                             } else {
                                 TextButton(onClick = { showHintPinyin = true }) {
@@ -352,7 +380,11 @@ fun FlashcardReviewView(
                                     )
                                 }
                             }
+                        }
+
+                        if (!isRevealed) {
                             if (showExampleOnFront && example != null) {
+                                Spacer(Modifier.height(10.dp))
                                 Text(
                                     text = ExampleSentenceProvider.maskWord(example.chinese, currentCard.hanzi),
                                     style = MaterialTheme.typography.bodyMedium,
@@ -361,140 +393,103 @@ fun FlashcardReviewView(
                                     modifier = Modifier.padding(horizontal = 12.dp)
                                 )
                             }
-                        }
-                    }
-                } else {
-                    // BACK FACE — Identical Hanzi size + uniform-width tone-colored Pinyin + meaning + example
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(horizontal = 44.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                ToneColoredHanziText(
-                                    hanzi = currentCard.hanzi,
-                                    pinyin = currentCard.pinyin,
-                                    style = MaterialTheme.typography.displayLarge.copy(
-                                        fontSize = hanziFontSize,
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    useToneColors = useToneColors,
-                                    isDark = isDark,
-                                    fallbackColor = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2
-                                )
-                                ToneColoredPinyinText(
-                                    pinyin = currentCard.pinyin,
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
-                                    useToneColors = useToneColors,
-                                    isDark = isDark,
-                                    fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2
-                                )
-                            }
-                            IconButton(
-                                onClick = { onSpeak(currentCard.hanzi) },
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .testTag("flashcard_back_audio_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                    contentDescription = stringResource(R.string.cd_speak_word),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                        } else {
+                            Spacer(Modifier.height(8.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Spacer(Modifier.height(12.dp))
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Text(
+                                text = currentCard.definition,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
 
-                        Text(
-                            text = currentCard.definition,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        if (example != null) {
-                            Spacer(Modifier.height(2.dp))
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            if (example != null) {
+                                Spacer(Modifier.height(14.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            shape = RoundedCornerShape(14.dp)
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Text(
-                                        text = example.chinese,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = { onSpeak(example.chinese) },
-                                        modifier = Modifier.size(48.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                            contentDescription = "Speak example sentence",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
+                                        Text(
+                                            text = example.chinese,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { onSpeak(example.chinese) },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = AppIcons.VolumeUp,
+                                                contentDescription = "Speak example sentence",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    if (example.pinyin.isNotBlank()) {
+                                        ToneColoredPinyinText(
+                                            pinyin = example.pinyin,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            useToneColors = useToneColors,
+                                            isDark = isDark,
+                                            fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2
+                                        )
+                                    }
+                                    if (example.english.isNotBlank()) {
+                                        Text(
+                                            text = example.english,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                if (example.pinyin.isNotBlank()) {
-                                    ToneColoredPinyinText(
-                                        pinyin = example.pinyin,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        useToneColors = useToneColors,
-                                        isDark = isDark,
-                                        fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2
-                                    )
-                                }
-                                if (example.english.isNotBlank()) {
-                                    Text(
-                                        text = example.english,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                            }
+
+                            if (currentCard.personalNote.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = currentCard.personalNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
+                    }
 
-                        if (currentCard.personalNote.isNotBlank()) {
-                            Text(
-                                text = currentCard.personalNote,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
+                    // Pinned speaker button in top-right corner (never jumps between front and back)
+                    IconButton(
+                        onClick = { onSpeak(currentCard.hanzi) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .testTag(if (isRevealed) "flashcard_back_audio_button" else "flashcard_front_audio_button")
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.VolumeUp,
+                            contentDescription = stringResource(R.string.cd_speak_word),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -523,49 +518,41 @@ fun FlashcardReviewView(
                         label = "Again",
                         interval = previews[FsrsRating.AGAIN]?.label ?: "1m",
                         accent = Hsk6Color,
+                        enabled = !isGrading,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("flashcard_again_button"),
-                        onClick = {
-                            isRevealed = false
-                            onGrade(currentCard, FsrsRating.AGAIN)
-                        }
+                        onClick = { onGrade(currentCard, FsrsRating.AGAIN) }
                     )
                     FsrsRatingButton(
                         label = "Hard",
                         interval = previews[FsrsRating.HARD]?.label ?: "5m",
                         accent = Hsk4Color,
+                        enabled = !isGrading,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("flashcard_hard_button"),
-                        onClick = {
-                            isRevealed = false
-                            onGrade(currentCard, FsrsRating.HARD)
-                        }
+                        onClick = { onGrade(currentCard, FsrsRating.HARD) }
                     )
                     FsrsRatingButton(
                         label = "Good",
                         interval = previews[FsrsRating.GOOD]?.label ?: "10m",
                         accent = Hsk1Color,
+                        enabled = !isGrading,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("flashcard_good_button"),
-                        onClick = {
-                            isRevealed = false
-                            onGrade(currentCard, FsrsRating.GOOD)
-                        }
+                        onClick = { onGrade(currentCard, FsrsRating.GOOD) }
                     )
                     FsrsRatingButton(
                         label = "Easy",
                         interval = previews[FsrsRating.EASY]?.label ?: "4d",
                         accent = Hsk3Color,
+                        enabled = !isGrading,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("flashcard_easy_button"),
-                        onClick = {
-                            isRevealed = false
-                            onGrade(currentCard, FsrsRating.EASY)
-                        }
+                        onClick = { onGrade(currentCard, FsrsRating.EASY) }
                     )
                 }
             }
@@ -578,11 +565,13 @@ private fun FsrsRatingButton(
     label: String,
     interval: String,
     accent: Color,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp),
         colors = ButtonDefaults.buttonColors(

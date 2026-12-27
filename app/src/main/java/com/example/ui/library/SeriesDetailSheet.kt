@@ -18,12 +18,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -106,7 +102,7 @@ fun SeriesDetailSheet(
                     modifier = Modifier.testTag("series_delete_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
+                        imageVector = AppIcons.DeleteOutline,
                         contentDescription = "Remove series",
                         tint = MaterialTheme.colorScheme.error
                     )
@@ -125,7 +121,7 @@ fun SeriesDetailSheet(
                         .height(48.dp)
                         .testTag("series_download_unread_button")
                 ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Download Unread", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -135,7 +131,7 @@ fun SeriesDetailSheet(
                         .height(48.dp)
                         .testTag("series_open_catalog_button")
                 ) {
-                    Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Catalog", maxLines = 1)
                 }
@@ -209,9 +205,9 @@ fun SeriesDetailSheet(
                                 Icon(
                                     imageVector = when {
                                         chapter.isRead -> Icons.Filled.CheckCircle
-                                        chapter.isDownloaded -> Icons.Filled.CloudDone
+                                        chapter.isDownloaded -> AppIcons.CloudDone
                                         chapter.isVipLocked -> Icons.Filled.Lock
-                                        else -> Icons.Outlined.RadioButtonUnchecked
+                                        else -> AppIcons.RadioButtonUnchecked
                                     },
                                     contentDescription = when {
                                         chapter.isRead -> "Read"

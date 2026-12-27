@@ -22,10 +22,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -119,7 +118,7 @@ fun WordbookDecksView(
                                 modifier = Modifier.testTag("fsrs_options_button")
                             ) {
                                 Icon(
-                                    Icons.Filled.Tune,
+                                    AppIcons.Tune,
                                     contentDescription = "FSRS settings",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -415,7 +414,7 @@ private fun DeckCard(
 
                 IconButton(onClick = onOptions) {
                     Icon(
-                        Icons.Filled.Tune,
+                        AppIcons.Tune,
                         contentDescription = "Deck options",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -424,7 +423,7 @@ private fun DeckCard(
                 if (summary.deck.id != DeckIds.SAVED) {
                     IconButton(onClick = onDelete) {
                         Icon(
-                            Icons.Filled.DeleteOutline,
+                            AppIcons.DeleteOutline,
                             contentDescription = "Remove deck",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             modifier = Modifier.size(18.dp)

@@ -33,17 +33,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.Schedule
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -91,6 +84,10 @@ import com.example.data.remote.SeriesDownloadProgress
 import com.example.ui.components.HskBadge
 import com.example.ui.components.StoryCoverImage
 import com.example.ui.theme.NewsreaderFontFamily
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @Composable
@@ -108,36 +105,35 @@ fun LibraryScreen(
         initialPage = uiState.selectedSection.ordinal
     ) { LibrarySection.entries.size }
     val scope = rememberCoroutineScope()
-    val snappySpring = remember {
+    val smoothSpring = remember {
         spring<Float>(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 1800f
+            stiffness = 1100f
         )
     }
     val innerFlingBehavior = PagerDefaults.flingBehavior(
         state = sectionPagerState,
         pagerSnapDistance = PagerSnapDistance.atMost(1),
-        snapAnimationSpec = snappySpring,
-        snapPositionalThreshold = 0.22f
+        snapAnimationSpec = smoothSpring,
+        snapPositionalThreshold = 0.25f
     )
 
-    // Keep ViewModel synced when the user finishes swiping between Online and Local
-    LaunchedEffect(sectionPagerState.settledPage) {
-        val settledSection = LibrarySection.entries[sectionPagerState.settledPage]
-        if (uiState.selectedSection != settledSection) {
-            viewModel.selectSection(settledSection)
-        }
+    // Sync settled page to ViewModel without reading pager state during composition
+    LaunchedEffect(sectionPagerState) {
+        snapshotFlow { sectionPagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                viewModel.selectSection(LibrarySection.entries[settled])
+            }
     }
 
-    // Reflect initial or external ViewModel section changes without fighting an active drag
+    // Reflect external ViewModel section changes without fighting an active drag
     LaunchedEffect(uiState.selectedSection) {
         val target = uiState.selectedSection.ordinal
         if (sectionPagerState.currentPage != target && !sectionPagerState.isScrollInProgress) {
             sectionPagerState.scrollToPage(target)
         }
     }
-
-    val activeSection = LibrarySection.entries[sectionPagerState.currentPage]
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -234,64 +230,17 @@ fun LibraryScreen(
                     )
                 }
 
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("library_section_switcher")
-                ) {
-                    LibrarySection.entries.forEachIndexed { index, section ->
-                        val selected = activeSection == section
-                        val count = if (section == LibrarySection.LOCAL) uiState.localCount else uiState.onlineCount
-                        val label = "${section.label} ($count)"
-                        SegmentedButton(
-                            selected = selected,
-                            onClick = {
-                                viewModel.selectSection(section)
-                                scope.launch {
-                                    sectionPagerState.animateScrollToPage(index, animationSpec = snappySpring)
-                                }
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = LibrarySection.entries.size
-                            ),
-                            icon = {
-                                Icon(
-                                    imageVector = if (section == LibrarySection.LOCAL) {
-                                        Icons.Filled.FolderOpen
-                                    } else {
-                                        Icons.Filled.Public
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = if (section == LibrarySection.LOCAL) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                },
-                                activeContentColor = if (section == LibrarySection.LOCAL) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                },
-                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            ),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("library_section_${section.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                LibrarySectionSwitcher(
+                    sectionPagerState = sectionPagerState,
+                    localCount = uiState.localCount,
+                    onlineCount = uiState.onlineCount,
+                    onSelectSection = { index, section ->
+                        viewModel.selectSection(section)
+                        scope.launch {
+                            sectionPagerState.animateScrollToPage(index, animationSpec = smoothSpring)
                         }
                     }
-                }
+                )
 
                 val dl = uiState.downloadProgress
                 if (dl != null) {
@@ -461,7 +410,7 @@ fun LibraryScreen(
                                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Filled.Public,
+                                                    imageVector = AppIcons.Public,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(36.dp),
                                                     tint = MaterialTheme.colorScheme.secondary
@@ -485,7 +434,7 @@ fun LibraryScreen(
                                                             .testTag("empty_online_open_browser_button")
                                                     ) {
                                                         Icon(
-                                                            imageVector = Icons.Filled.Public,
+                                                            imageVector = AppIcons.Public,
                                                             contentDescription = null,
                                                             modifier = Modifier.size(18.dp)
                                                         )
@@ -555,7 +504,7 @@ fun LibraryScreen(
                                             verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                                imageVector = AppIcons.MenuBook,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(36.dp),
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -663,6 +612,72 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun LibrarySectionSwitcher(
+    sectionPagerState: PagerState,
+    localCount: Int,
+    onlineCount: Int,
+    onSelectSection: (Int, LibrarySection) -> Unit
+) {
+    val currentPage by remember(sectionPagerState) {
+        derivedStateOf { sectionPagerState.currentPage }
+    }
+    val activeSection = LibrarySection.entries[currentPage]
+    SingleChoiceSegmentedButtonRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("library_section_switcher")
+    ) {
+        LibrarySection.entries.forEachIndexed { index, section ->
+            val selected = activeSection == section
+            val count = if (section == LibrarySection.LOCAL) localCount else onlineCount
+            val label = "${section.label} ($count)"
+            SegmentedButton(
+                selected = selected,
+                onClick = { onSelectSection(index, section) },
+                shape = SegmentedButtonDefaults.itemShape(
+                    index = index,
+                    count = LibrarySection.entries.size
+                ),
+                icon = {
+                    Icon(
+                        imageVector = if (section == LibrarySection.LOCAL) {
+                            AppIcons.FolderOpen
+                        } else {
+                            AppIcons.Public
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = if (section == LibrarySection.LOCAL) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    activeContentColor = if (section == LibrarySection.LOCAL) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("library_section_${section.name.lowercase()}")
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SeriesDownloadBanner(
     progress: SeriesDownloadProgress,
     onCancel: () -> Unit,
@@ -688,7 +703,7 @@ private fun SeriesDownloadBanner(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Download,
+                    imageVector = AppIcons.Download,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.size(18.dp)
@@ -856,7 +871,7 @@ private fun SeriesShelfCard(
                     .testTag("download_series_unread_${series.id}")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Download,
+                    imageVector = AppIcons.Download,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
@@ -1013,7 +1028,7 @@ private fun ContinueReadingCard(
                         modifier = Modifier.testTag("resume_reading_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            imageVector = AppIcons.MenuBook,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1086,7 +1101,7 @@ private fun ArticleShelfCard(
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Icon(
-                                imageVector = if (isOnline) Icons.Filled.Public else Icons.Filled.FolderOpen,
+                                imageVector = if (isOnline) AppIcons.Public else AppIcons.FolderOpen,
                                 contentDescription = null,
                                 modifier = Modifier.size(11.dp),
                                 tint = if (isOnline) {
@@ -1145,7 +1160,7 @@ private fun ArticleShelfCard(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Outlined.Schedule,
+                            imageVector = AppIcons.Schedule,
                             contentDescription = null,
                             modifier = Modifier.size(13.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1187,7 +1202,7 @@ private fun ArticleShelfCard(
                             .testTag("download_ahead_article_${article.id}")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Download,
+                            imageVector = AppIcons.Download,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -1207,7 +1222,7 @@ private fun ArticleShelfCard(
                     modifier = Modifier.testTag("bookmark_button_${article.id}")
                 ) {
                     Icon(
-                        imageVector = if (article.isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        imageVector = if (article.isBookmarked) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                         contentDescription = stringResource(R.string.cd_bookmark),
                         tint = if (article.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1218,7 +1233,7 @@ private fun ArticleShelfCard(
                         modifier = Modifier.testTag("delete_article_${article.id}")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
+                            imageVector = AppIcons.DeleteOutline,
                             contentDescription = stringResource(R.string.cd_delete_item),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                             modifier = Modifier.size(20.dp)

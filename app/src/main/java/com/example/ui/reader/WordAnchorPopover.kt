@@ -26,12 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.outlined.BookmarkBorder
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -302,7 +298,7 @@ fun WordAnchorPopover(
                     modifier = Modifier.testTag("popover_speak_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        imageVector = AppIcons.VolumeUp,
                         contentDescription = stringResource(R.string.cd_speak_word),
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(20.dp)
@@ -313,7 +309,7 @@ fun WordAnchorPopover(
                     modifier = Modifier.testTag("popover_save_button")
                 ) {
                     Icon(
-                        imageVector = if (word.isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        imageVector = if (word.isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                         contentDescription = if (word.isSaved) stringResource(R.string.cd_remove_word) else stringResource(R.string.cd_save_word),
                         tint = if (word.isSaved) MaterialTheme.colorScheme.primary else palette.secondaryText,
                         modifier = Modifier.size(20.dp)
@@ -476,7 +472,7 @@ fun WordAnchorPopover(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        imageVector = AppIcons.OpenInNew,
                         contentDescription = "Open ${word.hanzi} in Pleco",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp)
@@ -545,7 +541,7 @@ fun SentenceAnchorPopover(
                     modifier = Modifier.testTag("sentence_speak_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        imageVector = AppIcons.VolumeUp,
                         contentDescription = "Speak translated text",
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(20.dp)
@@ -560,7 +556,7 @@ fun SentenceAnchorPopover(
                     modifier = Modifier.testTag("sentence_copy_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.ContentCopy,
+                        imageVector = AppIcons.ContentCopy,
                         contentDescription = "Copy translation",
                         tint = palette.secondaryText,
                         modifier = Modifier.size(18.dp)

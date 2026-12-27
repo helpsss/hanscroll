@@ -26,13 +26,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PauseCircleOutline
-import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilterChip
@@ -70,11 +66,16 @@ import com.example.data.local.CardState
 import com.example.data.local.DeckIds
 import com.example.data.local.SavedWordEntity
 import com.example.data.srs.FsrsScheduler
+import com.example.ui.components.AppIcons
 import com.example.ui.components.HskBadge
 import com.example.ui.components.ToneColoredPinyinText
 import com.example.ui.theme.Hsk1Color
 import com.example.ui.theme.Hsk3Color
 import com.example.ui.theme.Hsk6Color
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 @Composable
@@ -91,41 +92,42 @@ fun WordbookScreen(
         initialPage = uiState.activeTab.ordinal
     ) { WordbookTab.entries.size }
     val scope = rememberCoroutineScope()
-    val snappySpring = remember {
+    val smoothSpring = remember {
         spring<Float>(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 1800f
+            stiffness = 1100f
         )
     }
     val innerFlingBehavior = PagerDefaults.flingBehavior(
         state = tabPagerState,
         pagerSnapDistance = PagerSnapDistance.atMost(1),
-        snapAnimationSpec = snappySpring,
-        snapPositionalThreshold = 0.22f
+        snapAnimationSpec = smoothSpring,
+        snapPositionalThreshold = 0.25f
     )
 
-    val selectTab: (WordbookTab) -> Unit = { tab ->
-        viewModel.selectTab(tab)
-        scope.launch {
-            tabPagerState.animateScrollToPage(tab.ordinal, animationSpec = snappySpring)
+    val selectTab: (WordbookTab) -> Unit = remember(viewModel, scope, tabPagerState, smoothSpring) {
+        { tab ->
+            viewModel.selectTab(tab)
+            scope.launch {
+                tabPagerState.animateScrollToPage(tab.ordinal, animationSpec = smoothSpring)
+            }
         }
     }
 
-    LaunchedEffect(tabPagerState.settledPage) {
-        val settledTab = WordbookTab.entries[tabPagerState.settledPage]
-        if (uiState.activeTab != settledTab) {
-            viewModel.selectTab(settledTab)
-        }
+    LaunchedEffect(tabPagerState) {
+        snapshotFlow { tabPagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                viewModel.selectTab(WordbookTab.entries[settled])
+            }
     }
 
     LaunchedEffect(uiState.activeTab) {
         val target = uiState.activeTab.ordinal
         if (tabPagerState.currentPage != target && !tabPagerState.isScrollInProgress) {
-            tabPagerState.animateScrollToPage(target, animationSpec = snappySpring)
+            tabPagerState.animateScrollToPage(target, animationSpec = smoothSpring)
         }
     }
-
-    val currentTab = WordbookTab.entries[tabPagerState.currentPage]
 
     var showAddDialog by remember { mutableStateOf(false) }
     var showCreateDeckDialog by remember { mutableStateOf(false) }
@@ -137,16 +139,10 @@ fun WordbookScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            if (currentTab == WordbookTab.LIST) {
-                FloatingActionButton(
-                    onClick = { showAddDialog = true },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("add_word_fab")
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.cd_add_word))
-                }
-            }
+            WordbookAddCardFab(
+                tabPagerState = tabPagerState,
+                onClick = { showAddDialog = true }
+            )
         }
     ) { innerPadding ->
         Column(
@@ -231,28 +227,16 @@ fun WordbookScreen(
                     }
                 }
 
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    WordbookTab.entries.forEachIndexed { idx, tab ->
-                        SegmentedButton(
-                            selected = currentTab == tab,
-                            onClick = { selectTab(tab) },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = WordbookTab.entries.size),
-                            modifier = Modifier.testTag("wordbook_tab_${tab.name.lowercase()}")
-                        ) {
-                            val label = if (tab == WordbookTab.REVIEW && uiState.studyQueue.isNotEmpty()) {
-                                "${tab.label} (${uiState.studyQueue.size})"
-                            } else {
-                                tab.label
-                            }
-                            Text(label, maxLines = 1)
-                        }
-                    }
-                }
+                WordbookTabSwitcher(
+                    tabPagerState = tabPagerState,
+                    queuedCount = uiState.studyQueue.size,
+                    onSelectTab = selectTab
+                )
             }
 
             HorizontalPager(
                 state = tabPagerState,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = WordbookTab.entries.size - 1,
                 flingBehavior = innerFlingBehavior,
                 modifier = Modifier
                     .weight(1f)
@@ -268,7 +252,7 @@ fun WordbookScreen(
                                 scope.launch {
                                     tabPagerState.animateScrollToPage(
                                         WordbookTab.REVIEW.ordinal,
-                                        animationSpec = snappySpring
+                                        animationSpec = smoothSpring
                                     )
                                 }
                             },
@@ -293,6 +277,7 @@ fun WordbookScreen(
                             previews = uiState.currentCardPreviews,
                             reviewedThisSession = uiState.reviewedThisSession,
                             canUndo = uiState.canUndo,
+                            isGrading = uiState.isGrading,
                             autoPlayAudio = uiState.settings.flashcardAutoPlayAudio,
                             showExampleOnFront = uiState.settings.flashcardShowExampleOnFront,
                             useToneColors = uiState.settings.toneColorPinyin,
@@ -496,6 +481,56 @@ fun WordbookScreen(
 }
 
 @Composable
+private fun WordbookTabSwitcher(
+    tabPagerState: PagerState,
+    queuedCount: Int,
+    onSelectTab: (WordbookTab) -> Unit
+) {
+    val currentPage by remember(tabPagerState) {
+        derivedStateOf { tabPagerState.currentPage }
+    }
+    val currentTab = WordbookTab.entries[currentPage]
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        WordbookTab.entries.forEachIndexed { idx, tab ->
+            SegmentedButton(
+                selected = currentTab == tab,
+                onClick = { onSelectTab(tab) },
+                icon = {},
+                shape = SegmentedButtonDefaults.itemShape(index = idx, count = WordbookTab.entries.size),
+                modifier = Modifier.testTag("wordbook_tab_${tab.name.lowercase()}")
+            ) {
+                val label = if (tab == WordbookTab.REVIEW && queuedCount > 0) {
+                    "${tab.label} ($queuedCount)"
+                } else {
+                    tab.label
+                }
+                Text(label, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WordbookAddCardFab(
+    tabPagerState: PagerState,
+    onClick: () -> Unit
+) {
+    val showFab by remember(tabPagerState) {
+        derivedStateOf { tabPagerState.currentPage == WordbookTab.LIST.ordinal }
+    }
+    if (showFab) {
+        FloatingActionButton(
+            onClick = onClick,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.testTag("add_word_fab")
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.cd_add_word))
+        }
+    }
+}
+
+@Composable
 private fun SavedWordCard(
     word: SavedWordEntity,
     isDark: Boolean,
@@ -565,7 +600,7 @@ private fun SavedWordCard(
 
                 IconButton(onClick = onSpeak) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        imageVector = AppIcons.VolumeUp,
                         contentDescription = stringResource(R.string.cd_speak_word),
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(19.dp)
@@ -581,7 +616,7 @@ private fun SavedWordCard(
                 }
                 IconButton(onClick = onToggleSuspend) {
                     Icon(
-                        imageVector = if (word.suspended) Icons.Filled.PlayCircleOutline else Icons.Filled.PauseCircleOutline,
+                        imageVector = if (word.suspended) AppIcons.PlayCircleOutline else AppIcons.PauseCircleOutline,
                         contentDescription = if (word.suspended) "Unsuspend card" else "Suspend card",
                         tint = if (word.suspended) Hsk1Color else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.size(18.dp)
@@ -589,7 +624,7 @@ private fun SavedWordCard(
                 }
                 IconButton(onClick = onDelete) {
                     Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
+                        imageVector = AppIcons.DeleteOutline,
                         contentDescription = stringResource(R.string.cd_delete_item),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.size(18.dp)

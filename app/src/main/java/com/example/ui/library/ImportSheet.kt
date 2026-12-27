@@ -12,10 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Link
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -100,14 +97,14 @@ fun ImportArticleSheet(
                         onClearFetch()
                     },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    icon = { Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    icon = { Icon(AppIcons.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("import_mode_paste")
                 ) { Text("Paste Text") }
                 SegmentedButton(
                     selected = importMode == 1,
                     onClick = { importMode = 1 },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    icon = { Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    icon = { Icon(AppIcons.Link, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("import_mode_url")
                 ) { Text("From URL") }
             }
@@ -144,7 +141,7 @@ fun ImportArticleSheet(
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                         } else {
-                            Icon(Icons.Filled.CloudDownload, contentDescription = "Fetch URL")
+                            Icon(AppIcons.CloudDownload, contentDescription = "Fetch URL")
                         }
                     }
                 }

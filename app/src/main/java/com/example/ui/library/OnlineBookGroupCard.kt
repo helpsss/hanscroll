@@ -18,13 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.outlined.BookmarkBorder
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -118,7 +113,7 @@ fun OnlineBookGroupCard(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Public,
+                                    imageVector = AppIcons.Public,
                                     contentDescription = null,
                                     modifier = Modifier.size(11.dp),
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer
@@ -217,7 +212,7 @@ fun OnlineBookGroupCard(
                         modifier = Modifier.testTag("bookmark_group_${group.groupKey}")
                     ) {
                         Icon(
-                            imageVector = if (group.isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            imageVector = if (group.isBookmarked) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                             contentDescription = stringResource(R.string.cd_bookmark),
                             tint = if (group.isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -227,7 +222,7 @@ fun OnlineBookGroupCard(
                         modifier = Modifier.testTag("delete_group_${group.groupKey}")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
+                            imageVector = AppIcons.DeleteOutline,
                             contentDescription = stringResource(R.string.cd_delete_item),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                             modifier = Modifier.size(20.dp)
@@ -252,7 +247,7 @@ fun OnlineBookGroupCard(
                         .testTag("open_group_chapters_${group.groupKey}")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                        imageVector = AppIcons.FormatListBulleted,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -281,7 +276,7 @@ fun OnlineBookGroupCard(
                             .testTag("download_ahead_group_${group.groupKey}")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Download,
+                            imageVector = AppIcons.Download,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -351,7 +346,7 @@ fun OnlineBookChaptersSheet(
                         .height(48.dp)
                         .testTag("sheet_download_ahead_button")
                 ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isDownloading) "Downloading…" else "Download +10 after ${group.latestChapter.displayNumberLabel}",
@@ -453,7 +448,7 @@ fun OnlineBookChaptersSheet(
                                 modifier = Modifier.testTag("delete_group_chapter_${art.id}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
+                                    imageVector = AppIcons.DeleteOutline,
                                     contentDescription = "Delete chapter",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)

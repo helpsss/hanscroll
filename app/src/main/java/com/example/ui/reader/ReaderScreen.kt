@@ -34,16 +34,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.outlined.BookmarkBorder
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -527,7 +520,7 @@ fun ReaderScreen(
                                             .testTag("reader_end_download_ahead_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Filled.Download,
+                                            imageVector = AppIcons.Download,
                                             contentDescription = null,
                                             tint = palette.text,
                                             modifier = Modifier.size(18.dp)
@@ -590,9 +583,26 @@ fun ReaderScreen(
                                     color = palette.secondaryText
                                 )
                             }
-                            val isOnlineChapter = article.sourceUrl.isNotBlank() ||
+                            val webViewUrl = article.sourceUrl.ifBlank { uiState.catalogUrl }
+                            val isOnlineChapter = webViewUrl.isNotBlank() ||
                                 article.seriesId != null ||
                                 uiState.nextChapterUrl.isNotBlank()
+                            if (webViewUrl.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.flushPendingProgress()
+                                        viewModel.stopAudio()
+                                        onOpenChapterUrl(webViewUrl)
+                                    },
+                                    modifier = Modifier.testTag("reader_open_webview_button")
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Public,
+                                        contentDescription = "Open chapter in WebView",
+                                        tint = palette.text
+                                    )
+                                }
+                            }
                             if (isOnlineChapter) {
                                 val dlRunning = uiState.downloadProgress?.isFinished == false
                                 IconButton(
@@ -607,7 +617,7 @@ fun ReaderScreen(
                                         )
                                     } else {
                                         Icon(
-                                            imageVector = Icons.Filled.Download,
+                                            imageVector = AppIcons.Download,
                                             contentDescription = "Offline chapters and download ahead",
                                             tint = palette.text
                                         )
@@ -619,7 +629,7 @@ fun ReaderScreen(
                                 modifier = Modifier.testTag("reader_bookmark_button")
                             ) {
                                 Icon(
-                                    imageVector = if (article.isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                    imageVector = if (article.isBookmarked) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                                     contentDescription = stringResource(R.string.cd_bookmark),
                                     tint = if (article.isBookmarked) MaterialTheme.colorScheme.primary else palette.text
                                 )
@@ -629,7 +639,7 @@ fun ReaderScreen(
                                 modifier = Modifier.testTag("reader_audio_toggle")
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    imageVector = AppIcons.VolumeUp,
                                     contentDescription = stringResource(R.string.cd_toggle_audio),
                                     tint = if (showAudioBar || uiState.ttsState.isPlaying) MaterialTheme.colorScheme.primary else palette.text
                                 )
@@ -639,7 +649,7 @@ fun ReaderScreen(
                                 modifier = Modifier.testTag("reader_settings_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.TextFields,
+                                    imageVector = AppIcons.TextFields,
                                     contentDescription = stringResource(R.string.cd_reader_settings),
                                     tint = palette.text
                                 )
@@ -799,7 +809,7 @@ fun ReaderScreen(
                                     onClick = { viewModel.stepSentence(-1) },
                                     modifier = Modifier.testTag("tts_prev_button")
                                 ) {
-                                    Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(R.string.cd_prev_sentence), tint = palette.text)
+                                    Icon(AppIcons.SkipPrevious, contentDescription = stringResource(R.string.cd_prev_sentence), tint = palette.text)
                                 }
                                 IconButton(
                                     onClick = viewModel::togglePlayPause,
@@ -810,7 +820,7 @@ fun ReaderScreen(
                                         .testTag("tts_play_pause_button")
                                 ) {
                                     Icon(
-                                        imageVector = if (uiState.ttsState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                        imageVector = if (uiState.ttsState.isPlaying) AppIcons.Pause else Icons.Filled.PlayArrow,
                                         contentDescription = stringResource(R.string.cd_play_pause),
                                         tint = MaterialTheme.colorScheme.onPrimary
                                     )
@@ -819,7 +829,7 @@ fun ReaderScreen(
                                     onClick = { viewModel.stepSentence(1) },
                                     modifier = Modifier.testTag("tts_next_button")
                                 ) {
-                                    Icon(Icons.Filled.SkipNext, contentDescription = stringResource(R.string.cd_next_sentence), tint = palette.text)
+                                    Icon(AppIcons.SkipNext, contentDescription = stringResource(R.string.cd_next_sentence), tint = palette.text)
                                 }
                             }
 

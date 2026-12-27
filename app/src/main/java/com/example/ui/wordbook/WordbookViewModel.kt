@@ -106,11 +106,22 @@ data class WordbookUiState(
     val queueReviewCount: Int = 0,
     val currentCardPreviews: Map<FsrsRating, FsrsSchedule> = emptyMap(),
     val canUndo: Boolean = false,
+    val isGrading: Boolean = false,
     val reviewedThisSession: Int = 0,
     val stats: StudyStatsSummary = StudyStatsSummary(),
     val settings: ReaderSettings = ReaderSettings(),
     val isImportingHskLevel: Int? = null,
     val statusBanner: String? = null
+)
+
+private data class SessionReviewState(
+    val reviewedThisSession: Int = 0,
+    val canUndo: Boolean = false,
+    val isGrading: Boolean = false,
+    val lastReviewedHanzi: String? = null,
+    val tickNow: Long = System.currentTimeMillis(),
+    val pendingOverrides: Map<String, SavedWordEntity> = emptyMap(),
+    val pendingLogs: List<ReviewLogEntity> = emptyList()
 )
 
 private data class LocalWordbookState(
@@ -119,12 +130,9 @@ private data class LocalWordbookState(
     val browseDeckId: String,
     val filter: WordFilter,
     val searchQuery: String,
-    val reviewedThisSession: Int,
-    val canUndo: Boolean,
     val importingHsk: Int?,
     val banner: String?,
-    val tickNow: Long,
-    val lastReviewedHanzi: String? = null
+    val session: SessionReviewState
 )
 
 class WordbookViewModel(
@@ -139,49 +147,41 @@ class WordbookViewModel(
     private val _browseDeckId = MutableStateFlow(DeckIds.ALL)
     private val _filter = MutableStateFlow(WordFilter.ALL)
     private val _searchQuery = MutableStateFlow("")
-    private val _reviewedThisSession = MutableStateFlow(0)
-    private val _canUndo = MutableStateFlow(false)
     private val _importingHsk = MutableStateFlow<Int?>(null)
     private val _statusBanner = MutableStateFlow<String?>(null)
-    private val _tickNow = MutableStateFlow(System.currentTimeMillis())
-    private val _lastReviewedHanzi = MutableStateFlow<String?>(null)
+    private val _session = MutableStateFlow(SessionReviewState())
     private val undoStack = ArrayDeque<ReviewUndoSnapshot>()
 
     init {
-        // Tick every 20s so intraday learning-step cards stay aligned with wall-clock time
+        // Tick every 20s ONLY while actively on the Study tab so background tabs stay quiet during swipes
         viewModelScope.launch {
             while (true) {
                 delay(20_000L)
-                _tickNow.value = System.currentTimeMillis()
+                if (_activeTab.value == WordbookTab.REVIEW && !_session.value.isGrading) {
+                    val cur = _session.value
+                    _session.value = cur.copy(tickNow = System.currentTimeMillis())
+                }
             }
         }
     }
 
-    private val localPart1 = combine(
+    private val localNavPart = combine(
         _activeTab, _activeDeckId, _browseDeckId, _filter, _searchQuery
     ) { tab, activeDeck, browseDeck, filter, query ->
-        LocalWordbookState(tab, activeDeck, browseDeck, filter, query, 0, false, null, null, 0L)
-    }
-
-    private val localPart2 = combine(
-        _reviewedThisSession, _canUndo, _importingHsk, _statusBanner, _tickNow
-    ) { reviewed, undo, importing, banner, now ->
-        LocalWordbookState(WordbookTab.DECKS, DeckIds.ALL, DeckIds.ALL, WordFilter.ALL, "", reviewed, undo, importing, banner, now)
+        LocalWordbookState(tab, activeDeck, browseDeck, filter, query, null, null, SessionReviewState())
     }
 
     private val localState = combine(
-        localPart1,
-        localPart2,
-        _lastReviewedHanzi,
+        localNavPart,
+        _importingHsk,
+        _statusBanner,
+        _session,
         ChineseDictionary.readyVersion
-    ) { p1, p2, lastHanzi, _ ->
-        p1.copy(
-            reviewedThisSession = p2.reviewedThisSession,
-            canUndo = p2.canUndo,
-            importingHsk = p2.importingHsk,
-            banner = p2.banner,
-            tickNow = p2.tickNow,
-            lastReviewedHanzi = lastHanzi
+    ) { nav, importing, banner, session, _ ->
+        nav.copy(
+            importingHsk = importing,
+            banner = banner,
+            session = session
         )
     }
 
@@ -191,9 +191,28 @@ class WordbookViewModel(
         repository.recentReviewLogs,
         preferences.settings,
         localState
-    ) { words, decks, logs, settings, local ->
-        val now = local.tickNow.takeIf { it > 0L } ?: System.currentTimeMillis()
+    ) { dbWords, decks, dbLogs, settings, local ->
+        val session = local.session
+        val now = session.tickNow.takeIf { it > 0L } ?: System.currentTimeMillis()
         val startOfToday = startOfTodayMillis()
+
+        // Merge any in-flight optimistic FSRS grade atomically so the queue never flashes an intermediate card
+        val words = if (session.pendingOverrides.isEmpty()) {
+            dbWords
+        } else {
+            dbWords.map { w ->
+                val override = session.pendingOverrides[w.hanzi]
+                if (override != null && w.lastReviewedAt < override.lastReviewedAt) override else w
+            }
+        }
+        val logs = if (session.pendingLogs.isEmpty()) {
+            dbLogs
+        } else {
+            val missingPending = session.pendingLogs.filter { pl ->
+                dbLogs.none { dl -> dl.hanzi == pl.hanzi && dl.reviewedAt == pl.reviewedAt }
+            }
+            if (missingPending.isEmpty()) dbLogs else dbLogs + missingPending
+        }
 
         val logsToday = logs.filter { it.reviewedAt >= startOfToday }
         val newTodayByDeck = logsToday.filter { it.previousState == CardState.NEW }.groupingBy { it.deckId }.eachCount()
@@ -274,7 +293,7 @@ class WordbookViewModel(
             now = now,
             newRemaining = (newLimit - newDone).coerceAtLeast(0),
             reviewRemaining = (reviewLimit - reviewDone).coerceAtLeast(0),
-            lastReviewedHanzi = local.lastReviewedHanzi
+            lastReviewedHanzi = session.lastReviewedHanzi
         )
         val queue = queueResult.queue
         val waitMinutes = queueResult.nextWaitMinutes
@@ -327,8 +346,9 @@ class WordbookViewModel(
             queueLearnCount = queueResult.learnCount,
             queueReviewCount = queueResult.reviewCount,
             currentCardPreviews = previews,
-            canUndo = local.canUndo,
-            reviewedThisSession = local.reviewedThisSession,
+            canUndo = session.canUndo,
+            isGrading = session.isGrading,
+            reviewedThisSession = session.reviewedThisSession,
             stats = stats,
             settings = settings,
             isImportingHskLevel = local.importingHsk,
@@ -417,7 +437,7 @@ class WordbookViewModel(
     fun studyDeck(deckId: String) {
         _activeDeckId.value = deckId
         _activeTab.value = WordbookTab.REVIEW
-        _tickNow.value = System.currentTimeMillis()
+        _session.value = _session.value.copy(tickNow = System.currentTimeMillis())
     }
 
     fun selectBrowseDeck(deckId: String) {
@@ -438,10 +458,6 @@ class WordbookViewModel(
 
     fun speak(text: String) {
         ttsManager.speakWord(text)
-    }
-
-    fun speakSentence(sentence: String) {
-        ttsManager.speakWord(sentence)
     }
 
     fun addHskDeck(level: Int) {
@@ -505,32 +521,78 @@ class WordbookViewModel(
             } else {
                 repository.updateDeckOptions(deckId, safeNew, safeReviews, safeRetention)
             }
-            _tickNow.value = System.currentTimeMillis()
+            _session.value = _session.value.copy(tickNow = System.currentTimeMillis())
         }
     }
 
     fun gradeCardFsrs(word: SavedWordEntity, rating: FsrsRating) {
-        _lastReviewedHanzi.value = word.hanzi
+        val currentSession = _session.value
+        if (currentSession.isGrading) return
+
+        val now = System.currentTimeMillis()
+        val activeDeck = uiState.value.decks.firstOrNull { it.deck.id == word.deckId }?.deck
+        val retention = (activeDeck?.desiredRetention ?: uiState.value.settings.fsrsDesiredRetention).toDouble()
+        val schedule = FsrsScheduler.schedule(word, rating, retention, now)
+        val optimisticCard = FsrsScheduler.applySchedule(word, schedule, now)
+        val optimisticLog = ReviewLogEntity(
+            hanzi = word.hanzi,
+            deckId = word.deckId,
+            rating = rating.value,
+            previousState = word.cardState,
+            newState = schedule.newState,
+            elapsedDays = schedule.elapsedDays,
+            scheduledDays = schedule.scheduledDays,
+            stabilityAfter = schedule.stability,
+            difficultyAfter = schedule.difficulty,
+            reviewedAt = now
+        )
+
+        // Single atomic transition: updates card schedule + session counter + lastReviewedHanzi together
+        _session.value = currentSession.copy(
+            reviewedThisSession = currentSession.reviewedThisSession + 1,
+            lastReviewedHanzi = word.hanzi,
+            tickNow = now,
+            isGrading = true,
+            pendingOverrides = currentSession.pendingOverrides + (word.hanzi to optimisticCard),
+            pendingLogs = currentSession.pendingLogs + optimisticLog
+        )
+
         viewModelScope.launch {
-            val activeDeck = uiState.value.decks.firstOrNull { it.deck.id == word.deckId }?.deck
-            val retention = (activeDeck?.desiredRetention ?: uiState.value.settings.fsrsDesiredRetention).toDouble()
-            val snapshot = repository.gradeFlashcardFsrs(word, rating, retention)
-            undoStack.addLast(snapshot)
-            if (undoStack.size > 20) undoStack.removeFirst()
-            _canUndo.value = undoStack.isNotEmpty()
-            _reviewedThisSession.value += 1
-            _tickNow.value = System.currentTimeMillis()
+            try {
+                val snapshot = repository.gradeFlashcardFsrs(word, rating, retention, now)
+                undoStack.addLast(snapshot)
+                if (undoStack.size > 20) undoStack.removeFirst()
+            } finally {
+                val latest = _session.value
+                val remainingOverrides = if (latest.pendingOverrides[word.hanzi]?.lastReviewedAt == now) {
+                    latest.pendingOverrides - word.hanzi
+                } else {
+                    latest.pendingOverrides
+                }
+                val remainingLogs = latest.pendingLogs.filterNot { it.hanzi == word.hanzi && it.reviewedAt == now }
+                _session.value = latest.copy(
+                    canUndo = undoStack.isNotEmpty(),
+                    isGrading = false,
+                    pendingOverrides = remainingOverrides,
+                    pendingLogs = remainingLogs
+                )
+            }
         }
     }
 
     fun undoLastReview() {
         val last = undoStack.removeLastOrNull() ?: return
-        _canUndo.value = undoStack.isNotEmpty()
-        _lastReviewedHanzi.value = null
+        val cur = _session.value
+        _session.value = cur.copy(
+            canUndo = undoStack.isNotEmpty(),
+            lastReviewedHanzi = null,
+            reviewedThisSession = (cur.reviewedThisSession - 1).coerceAtLeast(0),
+            tickNow = System.currentTimeMillis(),
+            pendingOverrides = cur.pendingOverrides - last.previousCard.hanzi,
+            pendingLogs = cur.pendingLogs.filterNot { it.hanzi == last.previousCard.hanzi }
+        )
         viewModelScope.launch {
             repository.undoReview(last)
-            _reviewedThisSession.value = (_reviewedThisSession.value - 1).coerceAtLeast(0)
-            _tickNow.value = System.currentTimeMillis()
             _statusBanner.value = "Undid review for ${last.previousCard.hanzi}."
         }
     }
@@ -538,7 +600,11 @@ class WordbookViewModel(
     fun buryCard(hanzi: String) {
         viewModelScope.launch {
             repository.buryWordForToday(hanzi)
-            _tickNow.value = System.currentTimeMillis()
+            val cur = _session.value
+            _session.value = cur.copy(
+                tickNow = System.currentTimeMillis(),
+                pendingOverrides = cur.pendingOverrides - hanzi
+            )
             _statusBanner.value = "Buried \"$hanzi\" until tomorrow."
         }
     }
@@ -554,7 +620,11 @@ class WordbookViewModel(
     fun resetCard(hanzi: String) {
         viewModelScope.launch {
             repository.resetCardProgress(hanzi)
-            _tickNow.value = System.currentTimeMillis()
+            val cur = _session.value
+            _session.value = cur.copy(
+                tickNow = System.currentTimeMillis(),
+                pendingOverrides = cur.pendingOverrides - hanzi
+            )
             _statusBanner.value = "Reset progress for \"$hanzi\"."
         }
     }

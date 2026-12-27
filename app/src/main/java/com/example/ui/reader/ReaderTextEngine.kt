@@ -225,18 +225,13 @@ object ReaderTextEngine {
         for (i in 0 until n) {
             val pt = list[i]
             val tok = pt.token
-            val isSaved = tok.isCjk && (tok.isSaved || savedHanziSet.contains(tok.text))
             val hw = paints.measureHanzi(tok.text, isSaved = false)
             hanziW[i] = hw
 
             val hskLevel = tok.entry?.hskLevel ?: 0
             val freqTier = tok.entry?.frequencyTier ?: 0
-            val ruby = tok.isCjk && !forceHidePinyin && pt.syllables.isNotEmpty() && when (settings.pinyinMode) {
-                PinyinMode.ALWAYS -> true
-                PinyinMode.HSK3_PLUS -> hskLevel >= 3 || hskLevel == 0 || isSaved
-                PinyinMode.SAVED_ONLY -> isSaved
-                PinyinMode.OFF -> false
-            }
+            val ruby = tok.isCjk && !forceHidePinyin && pt.syllables.isNotEmpty() &&
+                settings.pinyinMode == PinyinMode.ALWAYS
             showRuby[i] = ruby
 
             var pw = 0f

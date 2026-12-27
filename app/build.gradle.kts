@@ -27,6 +27,20 @@ android {
     noCompress += listOf("dat")
   }
 
+  packaging {
+    resources {
+      // Exclude unused HanLP tables (custom dict, traditional conversion, synonyms, place/org NER)
+      // while keeping CoreDictionary, BiGram, Pinyin, and Person/Foreign/Japanese Name NER intact.
+      excludes += listOf(
+        "data/dictionary/custom/**",
+        "data/dictionary/tc/**",
+        "data/dictionary/synonym/**",
+        "data/dictionary/place/**",
+        "data/dictionary/organization/**"
+      )
+    }
+  }
+
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
@@ -97,7 +111,7 @@ dependencies {
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)

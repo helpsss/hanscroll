@@ -857,9 +857,9 @@ class HanScrollRepository(
     suspend fun gradeFlashcardFsrs(
         word: SavedWordEntity,
         rating: FsrsRating,
-        desiredRetention: Double = 0.90
+        desiredRetention: Double = 0.90,
+        now: Long = System.currentTimeMillis()
     ): ReviewUndoSnapshot {
-        val now = System.currentTimeMillis()
         val schedule = FsrsScheduler.schedule(word, rating, desiredRetention, now)
         val updated = FsrsScheduler.applySchedule(word, schedule, now)
         savedWordDao.upsert(updated)

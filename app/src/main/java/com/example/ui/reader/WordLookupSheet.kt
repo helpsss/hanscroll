@@ -12,11 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.outlined.BookmarkBorder
+import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -122,7 +119,7 @@ fun WordLookupSheet(
                         .testTag("lookup_speak_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        imageVector = AppIcons.VolumeUp,
                         contentDescription = stringResource(R.string.cd_speak_word),
                         tint = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -237,7 +234,7 @@ fun WordLookupSheet(
                     .height(48.dp)
                     .testTag("lookup_pleco_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(AppIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Open in Pleco Dictionary")
             }
@@ -273,7 +270,7 @@ fun WordLookupSheet(
                         .testTag("lookup_save_word_button")
                 ) {
                     Icon(
-                        imageVector = if (word.isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        imageVector = if (word.isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )

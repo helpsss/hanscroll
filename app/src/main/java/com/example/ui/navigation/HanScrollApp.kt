@@ -15,14 +15,8 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Bookmarks
-import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -59,6 +53,7 @@ import com.example.R
 import com.example.data.local.ReaderSettings
 import com.example.ui.browser.BrowserScreen
 import com.example.ui.browser.BrowserViewModel
+import com.example.ui.components.AppIcons
 import com.example.ui.components.LocalPinyinColors
 import com.example.ui.dictionary.DictionaryScreen
 import com.example.ui.dictionary.DictionaryViewModel
@@ -70,6 +65,12 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import com.example.ui.wordbook.WordbookScreen
 import com.example.ui.wordbook.WordbookViewModel
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 object HanScrollRoutes {
@@ -105,16 +106,16 @@ private val topDestinations = listOf(
         pageIndex = PAGE_LIBRARY,
         route = HanScrollRoutes.LIBRARY,
         labelRes = R.string.nav_library,
-        selectedIcon = Icons.AutoMirrored.Filled.MenuBook,
-        unselectedIcon = Icons.AutoMirrored.Outlined.MenuBook,
+        selectedIcon = AppIcons.MenuBook,
+        unselectedIcon = AppIcons.MenuBookOutlined,
         testTag = "nav_library"
     ),
     TopDestination(
         pageIndex = PAGE_BROWSER,
         route = HanScrollRoutes.BROWSER,
         labelRes = R.string.nav_browser,
-        selectedIcon = Icons.Filled.Language,
-        unselectedIcon = Icons.Outlined.Language,
+        selectedIcon = AppIcons.Language,
+        unselectedIcon = AppIcons.Language,
         testTag = "nav_browser"
     ),
     TopDestination(
@@ -129,8 +130,8 @@ private val topDestinations = listOf(
         pageIndex = PAGE_WORDBOOK,
         route = HanScrollRoutes.WORDBOOK,
         labelRes = R.string.nav_wordbook,
-        selectedIcon = Icons.Filled.Bookmarks,
-        unselectedIcon = Icons.Outlined.Bookmarks,
+        selectedIcon = AppIcons.Bookmarks,
+        unselectedIcon = AppIcons.BookmarksOutlined,
         testTag = "nav_wordbook"
     ),
     TopDestination(
@@ -160,28 +161,32 @@ fun HanScrollApp(container: AppContainer) {
 
     val pagerState = rememberPagerState(initialPage = PAGE_LIBRARY) { TOTAL_MAIN_PAGES }
     val scope = rememberCoroutineScope()
-    val snappySpring = remember {
+    val smoothSpring = remember {
         spring<Float>(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 1800f
+            stiffness = 1100f
         )
     }
 
-    val navigateToPage: (Int) -> Unit = { targetPage ->
-        if (currentRoute != HanScrollRoutes.MAIN_TABS) {
-            navController.popBackStack(HanScrollRoutes.MAIN_TABS, inclusive = false)
-        }
-        scope.launch {
-            pagerState.animateScrollToPage(
-                page = targetPage.coerceIn(0, TOTAL_MAIN_PAGES - 1),
-                animationSpec = snappySpring
-            )
+    val navigateToPage: (Int) -> Unit = remember(navController, scope, pagerState, smoothSpring) {
+        { targetPage ->
+            if (navController.currentDestination?.route != HanScrollRoutes.MAIN_TABS) {
+                navController.popBackStack(HanScrollRoutes.MAIN_TABS, inclusive = false)
+            }
+            scope.launch {
+                pagerState.animateScrollToPage(
+                    page = targetPage.coerceIn(0, TOTAL_MAIN_PAGES - 1),
+                    animationSpec = smoothSpring
+                )
+            }
         }
     }
 
-    val openUrlInBrowser: (String) -> Unit = { url ->
-        container.requestBrowserUrl(url)
-        navigateToPage(PAGE_BROWSER)
+    val openUrlInBrowser: (String) -> Unit = remember(container, navigateToPage) {
+        { url ->
+            container.requestBrowserUrl(url)
+            navigateToPage(PAGE_BROWSER)
+        }
     }
 
     CompositionLocalProvider(LocalPinyinColors provides appSettings.pinyinColors) {
@@ -194,31 +199,10 @@ fun HanScrollApp(container: AppContainer) {
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (showTopLevelNav && !useRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                        ) {
-                            topDestinations.forEach { dest ->
-                                val selected = pagerState.currentPage == dest.pageIndex
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToPage(dest.pageIndex) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes), maxLines = 1) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    ),
-                                    modifier = Modifier.testTag(dest.testTag)
-                                )
-                            }
-                        }
+                        MainBottomBar(
+                            pagerState = pagerState,
+                            onSelectPage = navigateToPage
+                        )
                     }
                 }
             ) { innerPadding ->
@@ -228,25 +212,10 @@ fun HanScrollApp(container: AppContainer) {
                         .padding(innerPadding)
                 ) {
                     if (showTopLevelNav && useRail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        ) {
-                            topDestinations.forEach { dest ->
-                                val selected = pagerState.currentPage == dest.pageIndex
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navigateToPage(dest.pageIndex) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(dest.labelRes)) },
-                                    modifier = Modifier.testTag(dest.testTag)
-                                )
-                            }
-                        }
+                        MainNavigationRail(
+                            pagerState = pagerState,
+                            onSelectPage = navigateToPage
+                        )
                     }
 
                     NavHost(
@@ -307,27 +276,41 @@ fun HanScrollApp(container: AppContainer) {
                                 }
                             )
 
+                            // Warm up sibling tabs shortly after first frame so subsequent swipes
+                            // are pure GPU translation without mid-gesture composition spikes.
+                            var tabsWarmedUp by remember { mutableStateOf(false) }
+                            LaunchedEffect(Unit) {
+                                delay(350)
+                                tabsWarmedUp = true
+                            }
+
                             val browserState by browserVm.uiState.collectAsStateWithLifecycle()
                             val isBrowserWebpageOpen = browserState.currentUrl.isNotBlank()
-
-                            BackHandler(enabled = pagerState.currentPage != PAGE_LIBRARY) {
-                                scope.launch {
-                                    pagerState.animateScrollToPage(PAGE_LIBRARY, animationSpec = snappySpring)
-                                }
+                            val canSwipeMainPager by remember(pagerState, isBrowserWebpageOpen) {
+                                derivedStateOf { !(pagerState.currentPage == PAGE_BROWSER && isBrowserWebpageOpen) }
                             }
+
+                            MainTabsBackHandler(
+                                pagerState = pagerState,
+                                onBackToLibrary = {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(PAGE_LIBRARY, animationSpec = smoothSpring)
+                                    }
+                                }
+                            )
 
                             val outerFlingBehavior = PagerDefaults.flingBehavior(
                                 state = pagerState,
                                 pagerSnapDistance = PagerSnapDistance.atMost(1),
-                                snapAnimationSpec = snappySpring,
-                                snapPositionalThreshold = 0.22f
+                                snapAnimationSpec = smoothSpring,
+                                snapPositionalThreshold = 0.25f
                             )
 
                             HorizontalPager(
                                 state = pagerState,
                                 // Pause horizontal swipe ONLY when an actual webpage is open inside Browser
-                                userScrollEnabled = !(pagerState.currentPage == PAGE_BROWSER && isBrowserWebpageOpen),
-                                beyondViewportPageCount = 1,
+                                userScrollEnabled = canSwipeMainPager,
+                                beyondViewportPageCount = if (tabsWarmedUp) TOTAL_MAIN_PAGES - 1 else 0,
                                 flingBehavior = outerFlingBehavior,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -392,4 +375,79 @@ fun HanScrollApp(container: AppContainer) {
             }
         }
     }
+}
+
+@Composable
+private fun MainBottomBar(
+    pagerState: PagerState,
+    onSelectPage: (Int) -> Unit
+) {
+    val currentPage by remember(pagerState) {
+        derivedStateOf { pagerState.currentPage }
+    }
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+    ) {
+        topDestinations.forEach { dest ->
+            val selected = currentPage == dest.pageIndex
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelectPage(dest.pageIndex) },
+                icon = {
+                    Icon(
+                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                        contentDescription = stringResource(dest.labelRes)
+                    )
+                },
+                label = { Text(stringResource(dest.labelRes), maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                ),
+                modifier = Modifier.testTag(dest.testTag)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainNavigationRail(
+    pagerState: PagerState,
+    onSelectPage: (Int) -> Unit
+) {
+    val currentPage by remember(pagerState) {
+        derivedStateOf { pagerState.currentPage }
+    }
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        topDestinations.forEach { dest ->
+            val selected = currentPage == dest.pageIndex
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onSelectPage(dest.pageIndex) },
+                icon = {
+                    Icon(
+                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                        contentDescription = stringResource(dest.labelRes)
+                    )
+                },
+                label = { Text(stringResource(dest.labelRes)) },
+                modifier = Modifier.testTag(dest.testTag)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainTabsBackHandler(
+    pagerState: PagerState,
+    onBackToLibrary: () -> Unit
+) {
+    val canGoBackToLibrary by remember(pagerState) {
+        derivedStateOf { pagerState.currentPage != PAGE_LIBRARY }
+    }
+    BackHandler(enabled = canGoBackToLibrary, onBack = onBackToLibrary)
 }

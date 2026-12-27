@@ -439,6 +439,17 @@ class DictionaryAndHanLpTest {
         assertTrue("修为 token must not have isDetectedName=true", !xiuweiToken.isDetectedName)
         assertEquals("xiū wéi", xiuweiToken.entry?.pinyin)
     }
+
+    @Test
+    fun pinyinModeHasOnlyAllAndOffOptions() {
+        assertEquals(
+            listOf(
+                com.example.data.local.PinyinMode.ALWAYS,
+                com.example.data.local.PinyinMode.OFF
+            ),
+            com.example.data.local.PinyinMode.entries
+        )
+    }
 }
 
 
