@@ -44,8 +44,8 @@ object ChineseDictionary {
         }
     }
 
-    /** Bump whenever segmentation rules change to auto-refresh persisted story caches. */
-    const val SEGMENTER_VERSION = 4
+    /** Bump whenever segmentation or polyphone disambiguation rules change to auto-refresh persisted story caches. */
+    const val SEGMENTER_VERSION = 5
 
     /**
      * Compact table of everyday primary readings for high-frequency polyphonic characters
@@ -194,7 +194,14 @@ object ChineseDictionary {
 
     private fun applyPolyphonicOverride(entry: DictionaryEntry): DictionaryEntry {
         val preferred = polyphonicPinyinOverrides[entry.hanzi] ?: return entry
-        return if (entry.pinyin != preferred) entry.copy(pinyin = preferred) else entry
+        val promoted = entry.withPreferredReading(preferred)
+        return if (promoted.pinyin == preferred) {
+            promoted
+        } else if (entry.pinyin != preferred) {
+            entry.copy(pinyin = preferred)
+        } else {
+            entry
+        }
     }
 
     /** Direct dictionary lookup ignoring saved flashcard overrides (preserves full `| Also:` readings). */
@@ -215,125 +222,226 @@ object ChineseDictionary {
         return CcCedictStore.lookup(hanzi)?.let { applyPolyphonicOverride(it) }
     }
 
-    private val quantifierPrefixChars = setOf(
-        '一', '二', '两', '三', '四', '五', '六', '七', '八', '九', '十',
-        '百', '千', '万', '几', '这', '那', '每', '半', '单', '多', '双', '数', '哪', '某', '另', '整', '零', '余', '来'
-    )
-    private val zhiBareClassifierNouns = setOf(
-        '猫', '狗', '鸟', '鸡', '鸭', '鹅', '兔', '鼠', '虎', '狼', '熊', '羊', '牛', '马', '猪', '猴', '鹿',
-        '鹤', '鹰', '鸦', '雀', '蝶', '蜂', '蚁', '虫', '蛙', '龟', '蟹', '虾', '狐', '猿', '雁', '鸽',
-        '手', '脚', '眼', '耳', '鞋', '袜', '碗', '杯', '船', '箱', '盒', '袋', '瓶'
-    )
-    private val weiVerbPrefixChars = setOf('成', '作', '化', '称', '视', '认', '以', '名', '号', '变', '转', '沦', '修')
-    private val diNounPrefixChars = setOf('大', '天', '土', '草', '山', '雪', '各', '本', '当', '外', '原', '实', '落', '倒', '跪', '坐', '在', '满', '遍')
-    private val huanVerbNextChars = setOf('给', '回', '钱', '债', '礼', '手', '击', '清', '款', '原')
-    private val chongNextChars = setOf('新', '复', '来', '现', '逢', '建', '生', '申', '演', '合', '叠', '聚', '回', '写')
-    private val zhangNextChars = setOf('大', '高', '成', '出', '着', '了', '得', '满', '老', '辈', '子', '女', '孙')
-    private val jiangGeneralPrefixChars = setOf('大', '老', '名', '猛', '主', '副', '上', '中', '少', '神', '天', '战', '武', '败', '降', '残')
-    private val deiNextChars = setOf('去', '做', '等', '看', '说', '找', '先', '把', '有', '给', '走', '来', '用', '靠', '花', '要')
-    private val deiPrevChars = setOf('你', '我', '他', '她', '就', '总', '也', '还', '只', '都', '才', '，', '。', '“', ' ')
-    private val daoFallPrevChars = setOf('吹', '摔', '跌', '晕', '病', '卧', '击', '打', '拉', '绝', '碰', '推', '撞', '压', '垮', '倾', '躺', '扑', '跪', '栽', '扳', '斩', '劈')
-    private val daoFallNextChars = setOf('下', '塌', '闭', '地', '在')
-
     /**
-     * Context-aware polyphonic disambiguation for Reader text and popovers.
-     * Uses exact token position ([charIndex]) and optional HanLP POS tag ([posTag])
-     * so sentences containing both readings (e.g. "我只有一只小猫。") resolve each occurrence accurately.
+     * Maps HanLP's ICTCLAS/PKU Part-of-Speech tags (produced by HanLP's Viterbi bigram HMM tagger)
+     * to the grammatically determined reading for function-word polyphones.
+     * Note: HanLP Portable 1.8.5 emits ICTCLAS tags (`uj` 的, `uv` 地, `ud` 得, `ul` 了, `uz` 着,
+     * `m`/`mq` numeral, `q` classifier, `r`/`rz` pronoun/demonstrative, `d` adverb, `p` prep,
+     * `v` verb, `n`/`s`/`f` noun/locative, `a` adjective).
+     * Returns null when POS alone does not disambiguate so HanLP's PinyinDictionary is used next.
      */
-    fun resolveContextualReadingAt(
+    private fun pinyinFromPosTag(
         hanzi: String,
-        text: String,
-        charIndex: Int,
-        baseEntry: DictionaryEntry,
-        posTag: String? = null
-    ): DictionaryEntry {
-        if (hanzi.length != 1 || text.isBlank() || charIndex !in text.indices) return baseEntry
-        val prev = if (charIndex > 0) text[charIndex - 1] else null
-        val prev2 = if (charIndex > 1) text[charIndex - 2] else null
-        val next = if (charIndex + 1 < text.length) text[charIndex + 1] else null
-
+        posTag: String?,
+        prevPosTag: String?,
+        nextPosTag: String?,
+        hanLpPinyin: String?
+    ): String? {
+        val tag = posTag.orEmpty()
+        val prev = prevPosTag.orEmpty()
+        val next = nextPosTag.orEmpty()
         return when (hanzi) {
-            "只" -> {
-                val isReduplicatedMw = prev == '只' && prev2 != null && (prev2 in quantifierPrefixChars || prev2.isDigit())
-                val isQuantifierPrev = prev != null && (prev in quantifierPrefixChars || prev.isDigit()) &&
-                    !(prev == '来' && (prev2 == null || (!prev2.isDigit() && prev2 !in quantifierPrefixChars))) &&
-                    !(prev == '余' && (prev2 == null || (!prev2.isDigit() && prev2 !in quantifierPrefixChars)))
-                // Colloquial omitted-"一" classifier (e.g. 养只猫, 买只鸡, 伸只手, 睁只眼)
-                val isBareClassifierNounNext = next != null && next in zhiBareClassifierNouns
-                val isMeasureWord = isQuantifierPrev || isReduplicatedMw || isBareClassifierNounNext
-                if (isMeasureWord) {
-                    baseEntry.copy(
-                        pinyin = "zhī",
-                        definition = "measure word for birds, animals, or one of a pair | Also: [zhǐ] only; merely; just; but"
-                    )
-                } else {
-                    baseEntry.copy(
-                        pinyin = "zhǐ",
-                        definition = "only; merely; just; but | Also: [zhī] measure word for birds, animals, or one of a pair"
-                    )
-                }
+            "只" -> when {
+                // Numeral / quantifier + 只 (e.g. 一只, 两只, 三只, 几只)
+                prev == "m" || prev == "mq" -> "zhī"
+                // Determiner/demonstrative + 只 + noun (e.g. 这只狗, 那只猫, 哪只鸟)
+                (prev == "r" || prev == "rz" || prev == "rzv" || prev == "ry") && next.startsWith("n") -> "zhī"
+                // Classifier phrase tagged q by HanLP (e.g. 养只猫)
+                tag.startsWith("q") && (prev == "r" || prev == "rz" || prev == "rzv" || next.startsWith("n")) -> "zhī"
+                // HanLP PinyinDictionary matched an explicit zhī compound/idiom (e.g. 只身, 只言片语)
+                hanLpPinyin == "zhī" -> "zhī"
+                // Otherwise adverbial 只 ("only", e.g. 他只看到, 我等可以只废去, 这只说明)
+                else -> "zhǐ"
             }
-            "为" -> if (posTag == "v" || (prev != null && prev in weiVerbPrefixChars)) {
-                baseEntry.copy(
-                    pinyin = "wéi",
-                    definition = "to become; to be; to act as; to do | Also: [wèi] for; for the sake of; because of"
-                )
-            } else baseEntry
-            "地" -> if (posTag == "n" || (prev != null && prev in diNounPrefixChars)) {
-                baseEntry.copy(
-                    pinyin = "dì",
-                    definition = "earth; ground; field; place | Also: [de] adverbial particle"
-                )
-            } else baseEntry
-            "还" -> if ((posTag == "v" && next != null && next != '是') || (next != null && next in huanVerbNextChars)) {
-                baseEntry.copy(
-                    pinyin = "huán",
-                    definition = "to return; to give back; to repay | Also: [hái] still; also; yet"
-                )
-            } else baseEntry
-            "重" -> if (next != null && next in chongNextChars) {
-                baseEntry.copy(
-                    pinyin = "chóng",
-                    definition = "again; anew; to repeat; layer | Also: [zhòng] heavy; serious; important"
-                )
-            } else baseEntry
-            "长" -> if (posTag == "v" || (next != null && next in zhangNextChars)) {
-                baseEntry.copy(
-                    pinyin = "zhǎng",
-                    definition = "to grow; elder; chief; head | Also: [cháng] long; lasting"
-                )
-            } else baseEntry
-            "将" -> if (posTag == "n" || (prev != null && prev in jiangGeneralPrefixChars)) {
-                baseEntry.copy(
-                    pinyin = "jiàng",
-                    definition = "general; military commander | Also: [jiāng] will; about to; disposal marker"
-                )
-            } else baseEntry
-            "得" -> if (next != null && next in deiNextChars && (prev == null || prev in deiPrevChars)) {
-                baseEntry.copy(
-                    pinyin = "děi",
-                    definition = "must; have to; need to | Also: [de] complement particle; [dé] to get; to obtain"
-                )
-            } else baseEntry
-            "倒" -> if ((prev != null && prev in daoFallPrevChars) || (next != null && next in daoFallNextChars)) {
-                baseEntry.copy(
-                    pinyin = "dǎo",
-                    definition = "to fall; to collapse; to topple | Also: [dào] to pour; inverted; on the contrary"
-                )
-            } else baseEntry
-            else -> baseEntry
+            "的" -> if (tag == "uj" || tag == "u" || tag == "ude1") "de" else null
+            "地" -> when {
+                tag == "uv" || tag == "u" || tag == "ude2" -> "de"
+                tag.startsWith("n") || tag == "s" || tag == "f" -> "dì"
+                else -> null
+            }
+            "得" -> when {
+                tag == "ud" || tag == "u" || tag == "ude3" -> {
+                    if ((prev.startsWith("r") || prev == "d" || prev.isEmpty()) && next.startsWith("v")) {
+                        "děi"
+                    } else {
+                        "de"
+                    }
+                }
+                else -> null
+            }
+            "了" -> when {
+                tag == "ul" || tag == "u" || tag == "ule" || tag == "y" -> "le"
+                tag.startsWith("v") -> "liǎo"
+                else -> null
+            }
+            "着" -> if (tag == "uz" || tag == "u" || tag == "uzhe") "zhe" else null
+            "为" -> when {
+                tag == "p" -> "wèi"
+                tag.startsWith("v") -> "wéi"
+                else -> null
+            }
+            "还" -> when {
+                tag == "d" -> "hái"
+                tag.startsWith("v") -> "huán"
+                else -> null
+            }
+            "长" -> when {
+                tag.startsWith("a") -> "cháng"
+                tag.startsWith("v") -> "zhǎng"
+                else -> null
+            }
+            "将" -> when {
+                tag == "d" || tag == "p" -> "jiāng"
+                tag.startsWith("n") -> "jiàng"
+                else -> null
+            }
+            "行" -> when {
+                tag.startsWith("v") || tag.startsWith("a") -> "xíng"
+                tag.startsWith("n") || tag.startsWith("q") -> "háng"
+                else -> null
+            }
+            "乐" -> when {
+                tag.startsWith("a") || tag.startsWith("v") -> "lè"
+                tag.startsWith("n") -> "yuè"
+                else -> null
+            }
+            "好" -> when {
+                tag.startsWith("a") || tag == "d" -> "hǎo"
+                tag.startsWith("v") -> "hào"
+                else -> null
+            }
+            "都" -> when {
+                tag == "d" -> "dōu"
+                tag.startsWith("n") -> "dū"
+                else -> null
+            }
+            "干" -> when {
+                tag.startsWith("v") -> "gàn"
+                tag.startsWith("a") -> "gān"
+                else -> null
+            }
+            "数" -> when {
+                tag.startsWith("n") || tag == "m" -> "shù"
+                tag.startsWith("v") -> "shǔ"
+                else -> null
+            }
+            "重" -> when {
+                tag.startsWith("a") -> "zhòng"
+                tag == "d" || tag.startsWith("q") -> "chóng"
+                else -> null
+            }
+            "空" -> when {
+                tag.startsWith("a") -> "kōng"
+                tag.startsWith("n") -> "kòng"
+                else -> null
+            }
+            "传" -> when {
+                tag.startsWith("v") -> "chuán"
+                tag.startsWith("n") -> "zhuàn"
+                else -> null
+            }
+            "藏" -> when {
+                tag.startsWith("v") -> "cáng"
+                tag.startsWith("n") -> "zàng"
+                else -> null
+            }
+            "量" -> when {
+                tag.startsWith("v") -> "liáng"
+                tag.startsWith("n") -> "liàng"
+                else -> null
+            }
+            "相" -> when {
+                tag == "d" -> "xiāng"
+                tag.startsWith("n") -> "xiàng"
+                else -> null
+            }
+            "称" -> when {
+                tag.startsWith("v") -> "chēng"
+                tag.startsWith("a") -> "chèn"
+                else -> null
+            }
+            "倒" -> if (tag == "d") "dào" else null
+            else -> null
         }
     }
 
+    /**
+     * Resolves the contextual reading for a polyphonic single character using the standard
+     * two-stage Chinese G2P pipeline:
+     *  1. HanLP's 30k-entry Aho-Corasick PinyinDictionary multi-character phrase match
+     *     (whenever [hanLpPinyin] differs from the character's context-free default, e.g.
+     *     还给 -> huán, 一只 -> zhī, 只身 -> zhī, 慢慢地 -> de),
+     *  2. HanLP's ICTCLAS Viterbi POS tags ([prevPosTag] / [posTag] / [nextPosTag]),
+     *  3. HanLP's default reading fallback,
+     * promoting the matching reading directly from the entry's CC-CEDICT readings.
+     */
+    internal fun resolvePolyphoneFromHanLp(
+        hanzi: String,
+        baseEntry: DictionaryEntry,
+        posTag: String?,
+        prevPosTag: String?,
+        nextPosTag: String?,
+        hanLpPinyin: String?
+    ): DictionaryEntry {
+        if (hanzi.length != 1 || !baseEntry.hasAlternateReadings) return baseEntry
+        if (!hanLpPinyin.isNullOrBlank()) {
+            val singleDefault = HanLpEngine.defaultSingleCharPinyin(hanzi)
+            if (singleDefault != null && !hanLpPinyin.equals(singleDefault, ignoreCase = true)) {
+                return baseEntry.withPreferredReading(hanLpPinyin)
+            }
+        }
+        val posTarget = pinyinFromPosTag(hanzi, posTag, prevPosTag, nextPosTag, hanLpPinyin)
+        if (posTarget != null) {
+            return baseEntry.withPreferredReading(posTarget)
+        }
+        if (!hanLpPinyin.isNullOrBlank()) {
+            return baseEntry.withPreferredReading(hanLpPinyin)
+        }
+        return baseEntry
+    }
+
+    /**
+     * Context-aware polyphonic disambiguation for a standalone sentence lookup
+     * (e.g., tapping a character inside a sentence outside cached token segmentation).
+     * Runs HanLP's POS tagger + PinyinDictionary over [contextSentence].
+     */
     fun resolveContextualReading(
         hanzi: String,
         contextSentence: String,
         baseEntry: DictionaryEntry
     ): DictionaryEntry {
-        if (hanzi.length != 1 || contextSentence.isBlank()) return baseEntry
+        if (hanzi.length != 1 || contextSentence.isBlank() || !baseEntry.hasAlternateReadings) {
+            return baseEntry
+        }
         val idx = contextSentence.indexOf(hanzi)
         if (idx < 0) return baseEntry
-        return resolveContextualReadingAt(hanzi, contextSentence, idx, baseEntry, posTag = null)
+        val hanLpTokens = HanLpEngine.segment(contextSentence)
+        val pinyinChars = HanLpEngine.pinyinPerChar(contextSentence)
+        var posTag: String? = null
+        var prevPosTag: String? = null
+        var nextPosTag: String? = null
+        if (hanLpTokens != null) {
+            var cursor = 0
+            for (i in hanLpTokens.indices) {
+                val tok = hanLpTokens[i]
+                val end = cursor + tok.word.length
+                if (idx in cursor until end) {
+                    posTag = tok.nature
+                    prevPosTag = hanLpTokens.getOrNull(i - 1)?.nature
+                    nextPosTag = hanLpTokens.getOrNull(i + 1)?.nature
+                    break
+                }
+                cursor = end
+            }
+        }
+        return resolvePolyphoneFromHanLp(
+            hanzi = hanzi,
+            baseEntry = baseEntry,
+            posTag = posTag,
+            prevPosTag = prevPosTag,
+            nextPosTag = nextPosTag,
+            hanLpPinyin = pinyinChars?.getOrNull(idx)
+        )
     }
 
     fun search(query: String, hskFilter: Int? = null): List<DictionaryEntry> {
@@ -347,8 +455,8 @@ object ChineseDictionary {
 
     /**
      * Segments a Chinese paragraph into clickable tokens using HanLP's bigram Viterbi
-     * shortest-path + HMM NER models (with CC-CEDICT compound merging), falling back
-     * cleanly to Bidirectional Maximum Matching if HanLP is unavailable.
+     * shortest-path + HMM NER + PKU POS + PinyinDictionary models (with CC-CEDICT compound merging),
+     * falling back cleanly to Bidirectional Maximum Matching if HanLP is unavailable.
      */
     fun segmentParagraph(
         paragraph: String,
@@ -386,6 +494,7 @@ object ChineseDictionary {
             val run = paragraph.substring(runStart, i)
 
             val hanLpTokens = HanLpEngine.segment(run)
+            val hanLpPinyinPerChar = if (hanLpTokens != null) HanLpEngine.pinyinPerChar(run) else null
             val resolved: List<SegmentedPiece> = if (hanLpTokens != null && hanLpTokens.isNotEmpty()) {
                 refineHanLpTokens(hanLpTokens, savedWords, detectedNames)
             } else {
@@ -396,15 +505,23 @@ object ChineseDictionary {
             }
 
             var offsetInRun = 0
-            for (seg in resolved) {
+            for (segIdx in resolved.indices) {
+                val seg = resolved[segIdx]
                 val piece = seg.word
-                val charIdxInParagraph = runStart + offsetInRun
+                val charIdxInRun = offsetInRun
                 offsetInRun += piece.length
                 val isSaved = savedWords.containsKey(piece)
                 val baseDict = lookupBase(piece)
                 val dictEntry = when {
-                    baseDict != null && piece.length == 1 ->
-                        resolveContextualReadingAt(piece, paragraph, charIdxInParagraph, baseDict, seg.posTag)
+                    baseDict != null && piece.length == 1 && baseDict.hasAlternateReadings ->
+                        resolvePolyphoneFromHanLp(
+                            hanzi = piece,
+                            baseEntry = baseDict,
+                            posTag = seg.posTag,
+                            prevPosTag = resolved.getOrNull(segIdx - 1)?.posTag,
+                            nextPosTag = resolved.getOrNull(segIdx + 1)?.posTag,
+                            hanLpPinyin = hanLpPinyinPerChar?.getOrNull(charIdxInRun)
+                        )
                     else -> lookup(piece, savedWords)
                 }
                 val isNameMatch = !isSaved && dictEntry == null &&
@@ -478,7 +595,13 @@ object ChineseDictionary {
                     hasEntry(combined)
 
                 if (isSaved || isGlobalName || isIdiomOrCompound) {
-                    result.add(SegmentedPiece(combined, isGlobalName && !hasEntry(combined), null))
+                    result.add(
+                        SegmentedPiece(
+                            word = combined,
+                            isNerName = isGlobalName && !hasEntry(combined),
+                            posTag = if (isGlobalName) "nr" else HanLpEngine.primaryNature(combined)
+                        )
+                    )
                     i += span
                     merged = true
                     break
@@ -508,7 +631,7 @@ object ChineseDictionary {
                     )
                     if (parts.size > 1) {
                         for (part in parts) {
-                            result.add(SegmentedPiece(part, false, null))
+                            result.add(SegmentedPiece(part, false, HanLpEngine.primaryNature(part)))
                         }
                     } else {
                         result.add(SegmentedPiece(word, curIsName, cur.nature))

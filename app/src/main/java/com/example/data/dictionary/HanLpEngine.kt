@@ -202,4 +202,67 @@ internal object HanLpEngine {
             null
         }
     }
+
+    /**
+     * Character-aligned contextual Pinyin array from HanLP's 30k-entry Aho-Corasick
+     * PinyinDictionary. Each index corresponds directly to the character index in [text]
+     * (empty string for non-CJK characters).
+     */
+    fun pinyinPerChar(text: String): List<String>? {
+        if (text.isEmpty() || !ensureInitialized()) return null
+        return try {
+            val list = HanLP.convertToPinyinList(text)
+            if (list.size != text.length) return null
+            List(list.size) { idx ->
+                val p = list[idx]
+                val mark = p.pinyinWithToneMark
+                if (mark.isNullOrBlank() || mark == "none") "" else mark
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private val singleCharPinyinCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * Returns HanLP PinyinDictionary's unigram (context-free) default reading for a single
+     * character. Comparing [pinyinPerChar] against this reveals when HanLP's 30k-entry
+     * Aho-Corasick phrase dictionary matched a multi-character word/idiom (e.g. 还给 -> huán,
+     * 一只 -> zhī, 重逢 -> chóng).
+     */
+    fun defaultSingleCharPinyin(hanzi: String): String? {
+        if (hanzi.length != 1 || !ensureInitialized()) return null
+        return singleCharPinyinCache.computeIfAbsent(hanzi) {
+            pinyinFor(it).orEmpty()
+        }.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Returns the highest-frequency ICTCLAS POS tag from HanLP's in-memory CoreDictionary
+     * for [word], used when a falsely merged compound (e.g. an HMM false-positive name like 那只)
+     * is split back into lexical pieces so downstream POS-based polyphone resolution still sees
+     * authentic HanLP POS tags.
+     */
+    fun primaryNature(word: String): String? {
+        if (word.isEmpty() || !ensureInitialized()) return null
+        return try {
+            val attr = com.hankcs.hanlp.dictionary.CoreDictionary.get(word) ?: return null
+            val natures = attr.nature ?: return null
+            val freqs = attr.frequency ?: return null
+            if (natures.isEmpty()) return null
+            var bestIdx = 0
+            var bestFreq = if (freqs.isNotEmpty()) freqs[0] else 0
+            for (i in 1 until minOf(natures.size, freqs.size)) {
+                if (freqs[i] > bestFreq) {
+                    bestFreq = freqs[i]
+                    bestIdx = i
+                }
+            }
+            natures[bestIdx]?.toString()
+        } catch (_: Throwable) {
+            null
+        }
+    }
 }
+

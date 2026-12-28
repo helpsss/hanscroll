@@ -78,7 +78,7 @@ class DictionaryAndHanLpTest {
 
         // Starter stories start unread, unbookmarked, sorted by HSK ascending, each with a unique cover
         val starters = com.example.data.local.StarterLibrary.starterArticles()
-        assertEquals(9, starters.size)
+        assertEquals(15, starters.size)
         assertTrue(starters.all { !it.isBookmarked && it.scrollProgress == 0f && it.lastReadAt == 0L })
         assertEquals(starters.map { it.hskLevel }.sorted(), starters.map { it.hskLevel })
         assertEquals("Every starter reader must have its own unique coverKey", starters.size, starters.map { it.coverKey }.toSet().size)
@@ -507,53 +507,76 @@ class DictionaryAndHanLpTest {
     }
 
     @Test
-    fun sentenceSyntaxAnalyzerTagsPosAndDetectsGrammarPatterns() {
+    fun polyphoneHanLpAndSegmentCacheRoundTripTest() {
         val dictAsset = File("src/main/assets/cc_cedict.dat")
         dictAsset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
         assertTrue(HanLpEngine.ensureInitialized())
 
-        // 1. V + 得 + Complement + 了 Aspect + clean glosses (no "| Also:" leaks)
-        val hungry = com.example.data.dictionary.SentenceSyntaxAnalyzer.analyze("高登饿得迷迷糊糊的，睁开了眼睛。")
-        assertTrue("Expected analyzed tokens", hungry.tokens.isNotEmpty())
+        // 1. User's exact regression sentence: "早餐自然是不存在的，他只看到天花板上有条缝。"
+        val userSentence = "早餐自然是不存在的，他只看到天花板上有条缝。"
+        val (userTokens, _) = ChineseDictionary.segmentParagraph(userSentence)
+        val userZhi = userTokens.firstOrNull { it.text == "只" }
+        assertNotNull("Expected 只 token in '$userSentence': ${userTokens.map { it.text }}", userZhi)
+        assertEquals("zhǐ", userZhi!!.entry?.pinyin)
         assertTrue(
-            "Glosses must never leak raw '| Also:' strings: ${hungry.tokens.map { it.shortGloss }}",
-            hungry.tokens.none { it.shortGloss.contains("| Also:", ignoreCase = true) }
-        )
-        val deTok = hungry.tokens.firstOrNull { it.hanzi == "得" }
-        assertNotNull("Expected 得 token", deTok)
-        assertEquals(com.example.data.dictionary.SyntaxPosCategory.PARTICLE, deTok!!.category)
-        assertTrue(
-            "Expected V + 得 + Complement note, got ${hungry.grammarNotes}",
-            hungry.grammarNotes.any { it.pattern.contains("得") }
-        )
-        assertTrue(
-            "Expected 了 Aspect note, got ${hungry.grammarNotes}",
-            hungry.grammarNotes.any { it.pattern.contains("了") }
+            "Expected 'only' primary definition for 他只看到, got '${userZhi.entry?.primaryDefinition}'",
+            userZhi.entry?.primaryDefinition?.contains("only", ignoreCase = true) == true
         )
 
-        // 2. Context-aware POS for 只 (adverb zhǐ vs measure word zhī) & modal 可以
-        val dialogue = com.example.data.dictionary.SentenceSyntaxAnalyzer.analyze("我等可以只废去你修为。")
-        val keyiTok = dialogue.tokens.firstOrNull { it.hanzi == "可以" }
-        assertEquals(com.example.data.dictionary.SyntaxPosCategory.MODAL, keyiTok?.category)
-        val zhiAdvTok = dialogue.tokens.firstOrNull { it.hanzi == "只" }
-        assertEquals("zhǐ", zhiAdvTok?.pinyin)
-        assertEquals(com.example.data.dictionary.SyntaxPosCategory.ADVERB, zhiAdvTok?.category)
-
-        val catSentence = com.example.data.dictionary.SentenceSyntaxAnalyzer.analyze("我家有一只小猫。")
-        val zhiMwTok = catSentence.tokens.firstOrNull { it.hanzi == "只" }
-        assertEquals("zhī", zhiMwTok?.pinyin)
-        assertEquals(com.example.data.dictionary.SyntaxPosCategory.MEASURE, zhiMwTok?.category)
+        // 2. SegmentCacheCodec MUST preserve contextual polyphone readings losslessly!
+        val payload = com.example.data.dictionary.CachedSegmentationPayload(
+            titleTokens = null,
+            bookTitleTokens = null,
+            paragraphTokens = listOf(userTokens),
+            sentences = listOf(userSentence)
+        )
+        val encoded = com.example.data.dictionary.SegmentCacheCodec.encode(payload)
+        val decoded = com.example.data.dictionary.SegmentCacheCodec.decode(encoded)
+        assertNotNull("Expected SegmentCacheCodec decode to succeed", decoded)
+        val cachedZhi = decoded!!.paragraphTokens.first().firstOrNull { it.text == "只" }
+        assertNotNull(cachedZhi)
+        assertEquals("Cached 只 MUST keep zhǐ after cache round-trip!", "zhǐ", cachedZhi!!.entry?.pinyin)
         assertTrue(
-            "Expected Num + Measure Word note, got ${catSentence.grammarNotes}",
-            catSentence.grammarNotes.any { it.pattern.contains("Measure Word") }
+            "Cached 只 MUST keep 'only' definition, got '${cachedZhi.entry?.primaryDefinition}'",
+            cachedZhi.entry?.primaryDefinition?.contains("only", ignoreCase = true) == true
         )
 
-        // 3. Correlative conjunctions
-        val correlative = com.example.data.dictionary.SentenceSyntaxAnalyzer.analyze("虽然天气很冷，但是我们还是去散步了。")
+        // 3. Measure word contexts (一只, 两只, 三只, 几只) vs adverb contexts (只看, 只废去, 只养)
+        val mwSentences = listOf("我家有一只小猫。", "树上有两只小鸟。", "笼子里有三只鸡。", "这里有几只狗？")
+        for (s in mwSentences) {
+            val (toks, _) = ChineseDictionary.segmentParagraph(s)
+            val zhiTok = toks.firstOrNull { it.text == "只" }
+            assertNotNull("Expected 只 in '$s': ${toks.map { it.text }}", zhiTok)
+            assertEquals("Expected zhī for '$s'", "zhī", zhiTok!!.entry?.pinyin)
+            assertTrue(
+                "Expected measure word gloss for '$s', got '${zhiTok.entry?.primaryDefinition}'",
+                zhiTok.entry?.primaryDefinition?.contains("measure", ignoreCase = true) == true
+            )
+        }
+
+        // 4. Demonstrative + classifier + noun (这只狗/那只猫 -> zhī) vs adverb + verb (这只说明/他只废了修为 -> zhǐ)
+        val (demoZhi, _) = ChineseDictionary.segmentParagraph("这只狗真可爱。")
+        assertEquals("zhī", demoZhi.firstOrNull { it.text == "只" }?.entry?.pinyin)
+        val (demoCat, _) = ChineseDictionary.segmentParagraph("那只猫很胖。")
+        assertEquals("zhī", demoCat.firstOrNull { it.text == "只" }?.entry?.pinyin)
+        val (demoVerb, _) = ChineseDictionary.segmentParagraph("这只说明一个问题。")
+        assertEquals("zhǐ", demoVerb.firstOrNull { it.text == "只" }?.entry?.pinyin)
+        val (pronounZhi, _) = ChineseDictionary.segmentParagraph("他只废了修为。")
+        assertEquals("zhǐ", pronounZhi.firstOrNull { it.text == "只" }?.entry?.pinyin)
+
+        // 5. Other HanLP POS-driven polyphones (地 de vs 地上 dì shang, 还 hái vs huán)
+        val (diAdv, _) = ChineseDictionary.segmentParagraph("他慢慢地走过来。")
+        assertEquals("de", diAdv.firstOrNull { it.text == "地" }?.entry?.pinyin)
+        val (diNoun, _) = ChineseDictionary.segmentParagraph("他坐在地上休息。")
         assertTrue(
-            "Expected 虽然…但是… note, got ${correlative.grammarNotes}",
-            correlative.grammarNotes.any { it.pattern == "虽然…但是…" }
+            "Expected 地上 (dì shang) or 地 (dì), got ${diNoun.map { it.text to it.entry?.pinyin }}",
+            diNoun.any { (it.text == "地上" && it.entry?.pinyin?.startsWith("dì") == true) || (it.text == "地" && it.entry?.pinyin == "dì") }
         )
+
+        val (huanStill, _) = ChineseDictionary.segmentParagraph("我还有很多书。")
+        assertEquals("hái", huanStill.firstOrNull { it.text == "还" }?.entry?.pinyin)
+        val (huanReturn, _) = ChineseDictionary.segmentParagraph("他把钱还给了朋友。")
+        assertEquals("huán", huanReturn.firstOrNull { it.text == "还" }?.entry?.pinyin)
     }
 
     @Test

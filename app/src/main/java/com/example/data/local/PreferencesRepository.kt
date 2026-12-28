@@ -105,6 +105,18 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    fun getAppliedSeedVersion(): Int = syncPrefs.getInt("applied_seed_version", 0)
+
+    fun setAppliedSeedVersion(version: Int) {
+        syncPrefs.edit().putInt("applied_seed_version", version).apply()
+    }
+
+    fun getAppliedHskRefreshVersion(): Int = syncPrefs.getInt("applied_hsk_refresh_version", 0)
+
+    fun setAppliedHskRefreshVersion(version: Int) {
+        syncPrefs.edit().putInt("applied_hsk_refresh_version", version).apply()
+    }
+
     fun getCachedPinyinColors(): PinyinColorConfig = PinyinColorConfig(
         solidColorArgb = syncPrefs.getLong("pinyin_solid_argb", 0L),
         tone1Argb = syncPrefs.getLong("pinyin_tone1_argb", 0L),
@@ -113,6 +125,73 @@ class PreferencesRepository(private val context: Context) {
         tone4Argb = syncPrefs.getLong("pinyin_tone4_argb", 0L),
         tone5Argb = syncPrefs.getLong("pinyin_tone5_argb", 0L)
     )
+
+    /**
+     * Synchronously returns the complete cached [ReaderSettings] on Frame 1 (<1 ms)
+     * so theme, typography, pinyin display, and flashcard options never flicker on cold start.
+     */
+    fun getCachedSettings(): ReaderSettings {
+        val pinyinMode = when (syncPrefs.getString("pinyin_mode", null)) {
+            PinyinMode.OFF.name -> PinyinMode.OFF
+            else -> PinyinMode.ALWAYS
+        }
+        val underlineLevels = syncPrefs.getString("underline_hsk_levels", null)?.let { raw ->
+            if (raw.isBlank()) emptySet()
+            else raw.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+        } ?: ReaderSettings.DEFAULT_UNDERLINE_HSK_LEVELS
+        val autoPlayMode = syncPrefs.getString("fc_auto_audio_mode", null)?.let { raw ->
+            FlashcardAutoPlayMode.entries.firstOrNull { it.name == raw }
+        } ?: FlashcardAutoPlayMode.NEVER
+
+        return ReaderSettings(
+            readerThemeId = syncPrefs.getString("reader_theme", "FOLLOW_APP") ?: "FOLLOW_APP",
+            fontSizeSp = syncPrefs.getFloat("font_size_sp", 22f).coerceIn(16f, 34f),
+            lineSpacingMultiplier = syncPrefs.getFloat("line_spacing", 1.65f).coerceIn(1.3f, 2.2f),
+            pinyinMode = pinyinMode,
+            showHskUnderlines = syncPrefs.getBoolean("show_hsk_underlines", true),
+            underlineHskLevels = underlineLevels,
+            showCommonFreqUnderlines = syncPrefs.getBoolean("show_common_freq_underlines", true),
+            toneColorPinyin = syncPrefs.getBoolean("tone_color_pinyin", true),
+            pinyinColors = getCachedPinyinColors(),
+            wordSpacingDp = syncPrefs.getFloat("word_spacing_dp", 2.5f).coerceIn(0f, 10f),
+            ttsSpeechRate = syncPrefs.getFloat("tts_speech_rate", 0.95f).coerceIn(0.55f, 1.8f),
+            ttsPitch = syncPrefs.getFloat("tts_pitch", 1.0f).coerceIn(0.7f, 1.3f),
+            ttsSystemVoiceName = syncPrefs.getString("tts_system_voice", "") ?: "",
+            appDarkMode = getCachedAppDarkMode(),
+            fsrsDesiredRetention = syncPrefs.getFloat("fsrs_retention", 0.90f).coerceIn(0.75f, 0.97f),
+            flashcardAutoPlayMode = autoPlayMode,
+            flashcardNewCardsPerDay = syncPrefs.getInt("fc_new_per_day", 20).coerceIn(0, 999),
+            flashcardMaxReviewsPerDay = syncPrefs.getInt("fc_max_reviews", 100).coerceIn(0, 9999)
+        )
+    }
+
+    fun mirrorSettingsToSyncCache(s: ReaderSettings) {
+        syncPrefs.edit()
+            .putString("reader_theme", s.readerThemeId)
+            .putFloat("font_size_sp", s.fontSizeSp)
+            .putFloat("line_spacing", s.lineSpacingMultiplier)
+            .putString("pinyin_mode", s.pinyinMode.name)
+            .putBoolean("show_hsk_underlines", s.showHskUnderlines)
+            .putString("underline_hsk_levels", s.underlineHskLevels.sorted().joinToString(","))
+            .putBoolean("show_common_freq_underlines", s.showCommonFreqUnderlines)
+            .putBoolean("tone_color_pinyin", s.toneColorPinyin)
+            .putFloat("word_spacing_dp", s.wordSpacingDp)
+            .putFloat("tts_speech_rate", s.ttsSpeechRate)
+            .putFloat("tts_pitch", s.ttsPitch)
+            .putString("tts_system_voice", s.ttsSystemVoiceName)
+            .putString("app_dark_mode", s.appDarkMode.name)
+            .putFloat("fsrs_retention", s.fsrsDesiredRetention)
+            .putString("fc_auto_audio_mode", s.flashcardAutoPlayMode.name)
+            .putInt("fc_new_per_day", s.flashcardNewCardsPerDay)
+            .putInt("fc_max_reviews", s.flashcardMaxReviewsPerDay)
+            .putLong("pinyin_solid_argb", s.pinyinColors.solidColorArgb)
+            .putLong("pinyin_tone1_argb", s.pinyinColors.tone1Argb)
+            .putLong("pinyin_tone2_argb", s.pinyinColors.tone2Argb)
+            .putLong("pinyin_tone3_argb", s.pinyinColors.tone3Argb)
+            .putLong("pinyin_tone4_argb", s.pinyinColors.tone4Argb)
+            .putLong("pinyin_tone5_argb", s.pinyinColors.tone5Argb)
+            .apply()
+    }
 
     private object Keys {
         val READER_THEME = stringPreferencesKey("reader_theme")

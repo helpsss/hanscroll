@@ -7,8 +7,9 @@ import java.io.DataOutputStream
 
 /**
  * Compact binary serialization for persisted story segmentation caches.
- * Stores token text, flags (isCjk / isDetectedName), and sentence index — while hydrating
- * live [DictionaryEntry] references from in-memory [CcCedictStore] on load (~1-3 ms per chapter).
+ * Stores token text, flags (isCjk / isDetectedName / contextualPinyin override), and sentence index,
+ * while hydrating live [DictionaryEntry] references from in-memory [CcCedictStore] on load (~1-3 ms per chapter).
+ * Preserves contextual polyphone readings losslessly across cache round-trips.
  */
 data class CachedSegmentationPayload(
     val titleTokens: List<TextToken>?,
@@ -20,7 +21,11 @@ data class CachedSegmentationPayload(
 object SegmentCacheCodec {
 
     private const val MAGIC = 0x43545343 // "CTSC"
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
+
+    private const val FLAG_IS_CJK = 1
+    private const val FLAG_IS_DETECTED_NAME = 2
+    private const val FLAG_HAS_CONTEXTUAL_PINYIN = 4
 
     fun encode(payload: CachedSegmentationPayload): ByteArray {
         val baos = ByteArrayOutputStream(8192)
@@ -94,11 +99,23 @@ object SegmentCacheCodec {
         out.writeInt(tokens.size)
         for (tok in tokens) {
             out.writeUTF(tok.text)
+            val basePinyin = if (tok.isCjk && !tok.isDetectedName && tok.entry != null) {
+                ChineseDictionary.lookupBase(tok.text)?.pinyin
+            } else {
+                null
+            }
+            val contextualPinyin = tok.entry?.pinyin?.takeIf {
+                basePinyin != null && it != basePinyin
+            }
             var flags = 0
-            if (tok.isCjk) flags = flags or 1
-            if (tok.isDetectedName) flags = flags or 2
+            if (tok.isCjk) flags = flags or FLAG_IS_CJK
+            if (tok.isDetectedName) flags = flags or FLAG_IS_DETECTED_NAME
+            if (contextualPinyin != null) flags = flags or FLAG_HAS_CONTEXTUAL_PINYIN
             out.writeByte(flags)
             out.writeInt(tok.sentenceIndex)
+            if (contextualPinyin != null) {
+                out.writeUTF(contextualPinyin)
+            }
         }
     }
 
@@ -120,9 +137,16 @@ object SegmentCacheCodec {
             val text = inp.readUTF()
             val flags = inp.readByte().toInt()
             val sentenceIndex = inp.readInt()
-            val isCjk = (flags and 1) != 0
-            val isDetectedName = (flags and 2) != 0
-            val entry = if (isCjk && !isDetectedName) ChineseDictionary.lookup(text) else null
+            val isCjk = (flags and FLAG_IS_CJK) != 0
+            val isDetectedName = (flags and FLAG_IS_DETECTED_NAME) != 0
+            val hasContextualPinyin = (flags and FLAG_HAS_CONTEXTUAL_PINYIN) != 0
+            val contextualPinyin = if (hasContextualPinyin) inp.readUTF() else null
+            val baseEntry = if (isCjk && !isDetectedName) ChineseDictionary.lookupBase(text) else null
+            val entry = if (baseEntry != null && contextualPinyin != null) {
+                baseEntry.withPreferredReading(contextualPinyin)
+            } else {
+                baseEntry
+            }
             list.add(
                 TextToken(
                     text = text,

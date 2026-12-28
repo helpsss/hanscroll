@@ -1,7 +1,6 @@
 package com.example.ui.reader
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,8 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,26 +52,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.dictionary.GrammarNoteItem
-import com.example.data.dictionary.SentenceSyntaxAnalysis
-import com.example.data.dictionary.SyntaxPosCategory
-import com.example.data.dictionary.SyntaxTokenItem
 import com.example.ui.components.AppIcons
-import com.example.ui.components.ToneColoredPinyinText
 import com.example.ui.theme.ReaderPalette
 import com.example.util.PlecoLauncher
 import kotlinx.coroutines.delay
 
 enum class SentencePopoverTab {
     TRANSLATE,
-    SYNTAX,
     REFERENCE
 }
 
 /**
- * Compact Readibu-inspired floating sentence callout bubble with a 5-slot bottom bar
- * (Translate, Syntax, Reference, Audio, Copy), clean translation-only default view,
- * instant offline POS + grammar analysis, and one-tap external learner references.
+ * Compact Readibu-inspired floating sentence callout bubble with a 4-slot bottom bar
+ * (Translate, Reference, Audio, Copy), clean translation-only default view,
+ * and one-tap external learner references.
  */
 @Composable
 fun SentenceAnchorPopover(
@@ -84,7 +75,7 @@ fun SentenceAnchorPopover(
     safeTopPx: Float,
     safeBottomPx: Float,
     palette: ReaderPalette,
-    useToneColors: Boolean,
+    @Suppress("UNUSED_PARAMETER") useToneColors: Boolean = true,
     onSpeakSentence: () -> Unit,
     onStepClause: (Int) -> Unit,
     onToggleExpandFull: () -> Unit,
@@ -92,7 +83,6 @@ fun SentenceAnchorPopover(
 ) {
     val context = LocalContext.current
     var activeTab by remember(sentence.sentenceIndex) { mutableStateOf(SentencePopoverTab.TRANSLATE) }
-    var selectedTokenIdx by remember(sentence.chineseText) { mutableStateOf<Int?>(null) }
     var justCopied by remember(sentence.chineseText) { mutableStateOf(false) }
     var audioActive by remember(sentence.chineseText) { mutableStateOf(false) }
 
@@ -118,8 +108,8 @@ fun SentenceAnchorPopover(
         safeTopPx = safeTopPx,
         safeBottomPx = safeBottomPx,
         palette = palette,
-        minWidth = 284.dp,
-        maxWidth = 348.dp,
+        minWidth = 276.dp,
+        maxWidth = 344.dp,
         bottomArrowFillColor = barBg,
         testTag = "sentence_anchor_popover"
     ) { _, borderColor ->
@@ -143,7 +133,7 @@ fun SentenceAnchorPopover(
             AnimatedContent(
                 targetState = activeTab,
                 transitionSpec = {
-                    fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                    fadeIn(tween(150)) togetherWith fadeOut(tween(110))
                 },
                 label = "sentence_popover_tab_content"
             ) { tab ->
@@ -151,22 +141,10 @@ fun SentenceAnchorPopover(
                     SentencePopoverTab.TRANSLATE -> TranslateTabBody(
                         sentence = sentence,
                         palette = palette,
-                        onOpenSyntax = { activeTab = SentencePopoverTab.SYNTAX }
-                    )
-
-                    SentencePopoverTab.SYNTAX -> SyntaxTabBody(
-                        analysis = sentence.syntaxAnalysis,
-                        selectedTokenIndex = selectedTokenIdx,
-                        onSelectToken = { idx ->
-                            selectedTokenIdx = if (selectedTokenIdx == idx) null else idx
-                        },
-                        palette = palette,
-                        borderColor = borderColor,
-                        useToneColors = useToneColors
+                        onOpenReference = { activeTab = SentencePopoverTab.REFERENCE }
                     )
 
                     SentencePopoverTab.REFERENCE -> ReferenceTabBody(
-                        chineseText = sentence.chineseText,
                         palette = palette,
                         borderColor = borderColor,
                         onOpenPleco = { PlecoLauncher.openSearch(context, sentence.chineseText) },
@@ -182,7 +160,7 @@ fun SentenceAnchorPopover(
                 color = borderColor.copy(alpha = 0.65f)
             )
 
-            // Readibu-style 5-slot bottom bar: Translate | Syntax | Reference | Audio | Copy
+            // Readibu-style 4-slot bottom bar: Translate | Reference | Audio | Copy
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -196,19 +174,7 @@ fun SentenceAnchorPopover(
                     palette = palette,
                     testTag = "sentence_tab_translate",
                     modifier = Modifier.weight(1f),
-                    onClick = {
-                        activeTab = SentencePopoverTab.TRANSLATE
-                        selectedTokenIdx = null
-                    }
-                )
-                SentenceBarSlot(
-                    label = "Syntax",
-                    icon = AppIcons.AccountTree,
-                    selected = activeTab == SentencePopoverTab.SYNTAX,
-                    palette = palette,
-                    testTag = "sentence_tab_syntax",
-                    modifier = Modifier.weight(1f),
-                    onClick = { activeTab = SentencePopoverTab.SYNTAX }
+                    onClick = { activeTab = SentencePopoverTab.TRANSLATE }
                 )
                 SentenceBarSlot(
                     label = "Reference",
@@ -217,10 +183,7 @@ fun SentenceAnchorPopover(
                     palette = palette,
                     testTag = "sentence_tab_reference",
                     modifier = Modifier.weight(1f),
-                    onClick = {
-                        activeTab = SentencePopoverTab.REFERENCE
-                        selectedTokenIdx = null
-                    }
+                    onClick = { activeTab = SentencePopoverTab.REFERENCE }
                 )
                 SentenceBarSlot(
                     label = "Audio",
@@ -350,7 +313,7 @@ private fun ClauseStepperStrip(
 private fun TranslateTabBody(
     sentence: SelectedSentenceDetail,
     palette: ReaderPalette,
-    onOpenSyntax: () -> Unit
+    onOpenReference: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -402,14 +365,14 @@ private fun TranslateTabBody(
                     color = palette.secondaryText
                 )
                 Text(
-                    text = "Inspect Syntax breakdown →",
+                    text = "Open in Reference apps →",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onOpenSyntax)
+                        .clickable(onClick = onOpenReference)
                         .padding(vertical = 4.dp)
                 )
             }
@@ -417,224 +380,8 @@ private fun TranslateTabBody(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SyntaxTabBody(
-    analysis: SentenceSyntaxAnalysis,
-    selectedTokenIndex: Int?,
-    onSelectToken: (Int) -> Unit,
-    palette: ReaderPalette,
-    borderColor: Color,
-    useToneColors: Boolean
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 248.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        if (analysis.tokens.isEmpty()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(vertical = 6.dp)
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "Analyzing syntax…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.secondaryText
-                )
-            }
-            return@Column
-        }
-
-        // Uniform, compact POS chips in natural reading order
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            analysis.tokens.forEachIndexed { idx, token ->
-                val isSelected = selectedTokenIndex == idx
-                val accent = posCategoryAccent(token.category, palette.isDark)
-                val chipBg = if (isSelected) {
-                    accent.copy(alpha = if (palette.isDark) 0.28f else 0.18f)
-                } else {
-                    accent.copy(alpha = if (palette.isDark) 0.13f else 0.08f)
-                }
-                val chipBorder = if (isSelected) {
-                    accent.copy(alpha = 0.9f)
-                } else {
-                    accent.copy(alpha = if (palette.isDark) 0.30f else 0.24f)
-                }
-
-                Surface(
-                    onClick = { onSelectToken(idx) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = chipBg,
-                    border = BorderStroke(if (isSelected) 1.25.dp else 0.75.dp, chipBorder),
-                    modifier = Modifier.testTag("syntax_token_$idx")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = token.hanzi,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.text,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = token.category.shortLabel,
-                            fontSize = 9.5.sp,
-                            lineHeight = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accent,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        // Crisp 1-card detail strip when user taps any syntax chip
-        val selectedToken: SyntaxTokenItem? = selectedTokenIndex?.let { analysis.tokens.getOrNull(it) }
-        AnimatedVisibility(visible = selectedToken != null) {
-            selectedToken?.let { tok ->
-                val accent = posCategoryAccent(tok.category, palette.isDark)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = palette.surface.copy(alpha = if (palette.isDark) 0.85f else 0.75f),
-                    border = BorderStroke(0.75.dp, borderColor.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("syntax_token_detail")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = tok.hanzi,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.text
-                            )
-                            if (tok.pinyin.isNotBlank()) {
-                                ToneColoredPinyinText(
-                                    pinyin = tok.pinyin,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    useToneColors = useToneColors,
-                                    isDark = palette.isDark,
-                                    fallbackColor = palette.secondaryText,
-                                    maxLines = 1
-                                )
-                            }
-                            Spacer(Modifier.weight(1f))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = accent.copy(alpha = if (palette.isDark) 0.22f else 0.13f)
-                            ) {
-                                Text(
-                                    text = tok.category.fullLabel,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = accent,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        if (tok.shortGloss.isNotBlank()) {
-                            Text(
-                                text = tok.shortGloss,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.text.copy(alpha = 0.88f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Detected Mandarin grammar patterns
-        if (analysis.grammarNotes.isNotEmpty()) {
-            HorizontalDivider(
-                thickness = 0.75.dp,
-                color = borderColor.copy(alpha = 0.5f)
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                analysis.grammarNotes.forEach { note ->
-                    GrammarNoteRow(note = note, palette = palette)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GrammarNoteRow(
-    note: GrammarNoteItem,
-    palette: ReaderPalette
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(5.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = if (palette.isDark) 0.20f else 0.12f)
-            ) {
-                Text(
-                    text = note.pattern,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    maxLines = 1
-                )
-            }
-            if (note.matchedText.isNotBlank()) {
-                Text(
-                    text = note.matchedText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        Text(
-            text = note.explanation,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            color = palette.secondaryText
-        )
-    }
-}
-
 @Composable
 private fun ReferenceTabBody(
-    chineseText: String,
     palette: ReaderPalette,
     borderColor: Color,
     onOpenPleco: () -> Unit,
@@ -799,29 +546,5 @@ private fun SentenceBarSlot(
                 overflow = TextOverflow.Clip
             )
         }
-    }
-}
-
-private fun posCategoryAccent(category: SyntaxPosCategory, isDark: Boolean): Color {
-    return when (category) {
-        SyntaxPosCategory.NOUN,
-        SyntaxPosCategory.NAME,
-        SyntaxPosCategory.PRONOUN,
-        SyntaxPosCategory.TIME -> if (isDark) Color(0xFF6CC7B0) else Color(0xFF237A67)
-
-        SyntaxPosCategory.VERB,
-        SyntaxPosCategory.MODAL -> if (isDark) Color(0xFFF0937E) else Color(0xFFB94A35)
-
-        SyntaxPosCategory.ADJECTIVE,
-        SyntaxPosCategory.ADVERB,
-        SyntaxPosCategory.IDIOM -> if (isDark) Color(0xFFA9A2EE) else Color(0xFF5D53B8)
-
-        SyntaxPosCategory.PARTICLE,
-        SyntaxPosCategory.PREPOSITION,
-        SyntaxPosCategory.CONJUNCTION,
-        SyntaxPosCategory.MEASURE,
-        SyntaxPosCategory.NUMBER -> if (isDark) Color(0xFFE0B46A) else Color(0xFF96681E)
-
-        SyntaxPosCategory.OTHER -> if (isDark) Color(0xFF9EA8A4) else Color(0xFF5D6763)
     }
 }

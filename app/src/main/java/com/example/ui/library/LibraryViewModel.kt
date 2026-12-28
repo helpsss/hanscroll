@@ -97,7 +97,8 @@ class LibraryViewModel(
     private val repository: HanScrollRepository,
     private val preferences: PreferencesRepository,
     private val articleFetcher: ArticleFetcher,
-    private val seriesDownloader: SeriesDownloader
+    private val seriesDownloader: SeriesDownloader,
+    private val startupCache: com.example.data.local.StartupSnapshotCache? = null
 ) : ViewModel() {
 
     private val initialSection = if (preferences.getCachedHasBookmarkedOnline()) {
@@ -152,13 +153,13 @@ class LibraryViewModel(
         QueryState(section, filter, query)
     }
 
-    val uiState: StateFlow<LibraryUiState> = combine(
-        repository.articles,
-        repository.savedWordCount,
-        _queryState,
-        combine(_isFetchingUrl, _fetchError, _fetchedPreview) { f, e, p -> Triple(f, e, p) },
-        _seriesBundle
-    ) { articles, savedCount, qs, fetchState, sb ->
+    private fun buildUiState(
+        articles: List<ArticleEntity>,
+        savedCount: Int,
+        qs: QueryState,
+        fetchState: Triple<Boolean, String?, FetchedArticle?>,
+        sb: SeriesBundle
+    ): LibraryUiState {
         val localList = articles
             .filter { !isOnlineArticle(it) }
             .sortedWith(
@@ -233,10 +234,8 @@ class LibraryViewModel(
         val continueCoverKey = continueGroup?.coverKey.orEmpty()
 
         val ungroupedSeriesCount = sb.series.count { s -> allOnlineGroups.none { it.seriesId == s.id } }
-        val hasBookmarkedOnline = onlineList.any { it.isBookmarked } || sb.series.isNotEmpty()
-        preferences.setCachedHasBookmarkedOnline(hasBookmarkedOnline)
 
-        LibraryUiState(
+        return LibraryUiState(
             articles = articles,
             localArticles = localList,
             onlineArticles = onlineList,
@@ -263,15 +262,42 @@ class LibraryViewModel(
             fetchError = fetchState.second,
             fetchedPreview = fetchState.third
         )
+    }
+
+    private val initialUiState: LibraryUiState = run {
+        val snap = startupCache?.loadLibrarySnapshot()
+        if (snap != null && (snap.articles.isNotEmpty() || snap.series.isNotEmpty())) {
+            buildUiState(
+                articles = snap.articles,
+                savedCount = snap.savedWordCount,
+                qs = QueryState(initialSection, LibraryFilter.ALL, ""),
+                fetchState = Triple(false, null, null),
+                sb = SeriesBundle(snap.series, null, emptyList(), null, null)
+            )
+        } else {
+            LibraryUiState(selectedSection = initialSection)
+        }
+    }
+
+    val uiState: StateFlow<LibraryUiState> = combine(
+        repository.articles,
+        repository.savedWordCount,
+        _queryState,
+        combine(_isFetchingUrl, _fetchError, _fetchedPreview) { f, e, p -> Triple(f, e, p) },
+        _seriesBundle
+    ) { articles, savedCount, qs, fetchState, sb ->
+        val hasBookmarkedOnline = articles.any { isOnlineArticle(it) && it.isBookmarked } || sb.series.isNotEmpty()
+        preferences.setCachedHasBookmarkedOnline(hasBookmarkedOnline)
+        startupCache?.saveLibrarySnapshot(articles, sb.series, savedCount)
+        buildUiState(articles, savedCount, qs, fetchState, sb)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = LibraryUiState(selectedSection = initialSection)
+        initialValue = initialUiState
     )
 
     init {
         viewModelScope.launch {
-            repository.ensureSeeded()
             val initialArticles = repository.articles.first()
             val initialSeries = repository.series.first()
             val hasBookmarkedOnline = initialArticles.any { isOnlineArticle(it) && it.isBookmarked } ||

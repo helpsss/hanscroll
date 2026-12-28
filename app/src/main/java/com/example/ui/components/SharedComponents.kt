@@ -50,12 +50,18 @@ import com.example.ui.theme.hskBadgeColor
 fun coverDrawableFor(coverKey: String): Int = when (coverKey) {
     "coffee" -> R.drawable.img_cover_coffee_1798162892138
     "rabbit" -> R.drawable.img_cover_rabbit_1798162893255
+    "raincat" -> R.drawable.img_cover_raincat
     "tea" -> R.drawable.img_cover_tea_1798126622309
     "fox" -> R.drawable.img_cover_fox_1798162892116
+    "snake" -> R.drawable.img_cover_snake
     "lantern" -> R.drawable.img_cover_lantern_1798126622386
     "horse" -> R.drawable.img_cover_horse_1798162894767
+    "mountains" -> R.drawable.img_cover_mountains
+    "springrain" -> R.drawable.img_cover_springrain
     "starlight" -> R.drawable.img_cover_starlight_1798126623128
+    "guqin" -> R.drawable.img_cover_guqin
     "bookshop" -> R.drawable.img_cover_bookshop_1798162895764
+    "stonebridge" -> R.drawable.img_cover_stonebridge
     else -> R.drawable.img_cover_scholar_1798126623838
 }
 

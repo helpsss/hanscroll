@@ -140,7 +140,8 @@ class WordbookViewModel(
     private val repository: HanScrollRepository,
     private val preferences: PreferencesRepository,
     private val ttsManager: ChineseTtsManager,
-    private val sentenceTranslator: SentenceTranslator? = null
+    private val sentenceTranslator: SentenceTranslator? = null,
+    private val startupCache: com.example.data.local.StartupSnapshotCache? = null
 ) : ViewModel() {
 
     private val _activeTab = MutableStateFlow(WordbookTab.DECKS)
@@ -329,6 +330,15 @@ class WordbookViewModel(
         }
 
         val stats = buildStudyStats(words, logs, logsToday.size, startOfToday)
+        startupCache?.saveWordbookSnapshot(
+            decks = deckSummaries,
+            hskPacks = hskPacks,
+            stats = stats,
+            studyQueue = queue,
+            queueNewCount = queueResult.newCount,
+            queueLearnCount = queueResult.learnCount,
+            queueReviewCount = queueResult.reviewCount
+        )
 
         WordbookUiState(
             activeTab = local.activeTab,
@@ -358,7 +368,24 @@ class WordbookViewModel(
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = WordbookUiState()
+        initialValue = run {
+            val cachedSettings = preferences.getCachedSettings()
+            val snap = startupCache?.loadWordbookSnapshot()
+            if (snap != null) {
+                WordbookUiState(
+                    decks = snap.decks,
+                    hskPacks = snap.hskPacks,
+                    studyQueue = snap.studyQueuePreview,
+                    queueNewCount = snap.queueNewCount,
+                    queueLearnCount = snap.queueLearnCount,
+                    queueReviewCount = snap.queueReviewCount,
+                    stats = snap.stats,
+                    settings = cachedSettings
+                )
+            } else {
+                WordbookUiState(settings = cachedSettings)
+            }
+        }
     )
 
     private fun isNewCard(word: SavedWordEntity): Boolean =

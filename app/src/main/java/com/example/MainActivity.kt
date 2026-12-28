@@ -13,7 +13,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppDarkMode
-import com.example.data.local.ReaderSettings
 import com.example.ui.navigation.HanScrollApp
 import com.example.ui.theme.HanScrollTheme
 
@@ -22,11 +21,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var appContainer: AppContainer
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        appContainer = AppContainer(applicationContext)
-        val initialMode = appContainer.preferences.getCachedAppDarkMode()
+        appContainer = AppContainer.getInstance(applicationContext)
+        val initialSettings = appContainer.preferences.getCachedSettings()
         val systemIsDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val initialDark = when (initialMode) {
+        val initialDark = when (initialSettings.appDarkMode) {
             AppDarkMode.LIGHT -> false
             AppDarkMode.DARK -> true
             AppDarkMode.SYSTEM -> systemIsDark
@@ -52,12 +51,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            val initialPinyinColors = appContainer.preferences.getCachedPinyinColors()
             val settings by appContainer.preferences.settings.collectAsStateWithLifecycle(
-                initialValue = ReaderSettings(
-                    appDarkMode = initialMode,
-                    pinyinColors = initialPinyinColors
-                )
+                initialValue = initialSettings
             )
             val darkTheme = when (settings.appDarkMode) {
                 AppDarkMode.LIGHT -> false
@@ -85,10 +80,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        if (::appContainer.isInitialized) {
-            appContainer.ttsManager.shutdown()
+    override fun onStop() {
+        super.onStop()
+        if (isFinishing && ::appContainer.isInitialized) {
+            appContainer.ttsManager.stop()
         }
     }
 }

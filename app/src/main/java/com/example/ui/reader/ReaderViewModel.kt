@@ -12,8 +12,6 @@ import com.example.data.dictionary.ClauseDiscourseSplitter
 import com.example.data.dictionary.DictionaryEntry
 import com.example.data.dictionary.DiscourseClause
 import com.example.data.dictionary.PinyinUtils
-import com.example.data.dictionary.SentenceSyntaxAnalysis
-import com.example.data.dictionary.SentenceSyntaxAnalyzer
 import com.example.data.dictionary.TextToken
 import com.example.data.local.ArticleEntity
 import com.example.data.local.ChapterGrouping
@@ -85,7 +83,6 @@ data class SelectedSentenceDetail(
     val translatedText: String? = null,
     val isTranslating: Boolean = false,
     val errorMessage: String? = null,
-    val syntaxAnalysis: SentenceSyntaxAnalysis = SentenceSyntaxAnalysis(),
     val anchorRect: Rect? = null
 ) {
     val isMultiClause: Boolean get() = clauses.size > 1
@@ -182,7 +179,6 @@ class ReaderViewModel(
     val notices: SharedFlow<ReaderNoticeEvent> = _notices.asSharedFlow()
 
     private var translateJob: Job? = null
-    private var syntaxJob: Job? = null
     private var wordLookupJob: Job? = null
     private var progressWriteJob: Job? = null
     private var touchReadJob: Job? = null
@@ -191,14 +187,6 @@ class ReaderViewModel(
     private var pendingProgress: Triple<Long, Float, Int>? = null
     private var maxParagraphLogged = -1
     private var lastPrefetchedSourceKey: String = ""
-
-    // Generous in-memory LRU cache (36 chapters) so moving backward or forward through saved chapters renders in 0ms
-    private val segmentCacheLock = Any()
-    private val segmentCache = object : LinkedHashMap<SegmentCacheKey, SegmentedChapterData>(48, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SegmentCacheKey, SegmentedChapterData>?): Boolean {
-            return size > 36
-        }
-    }
 
     private fun peekCachedSegment(article: ArticleEntity, dictVersion: Int): SegmentedChapterData? {
         val bodyHash = (article.title.hashCode() * 31) + (article.englishTitle.hashCode() * 17) + article.body.hashCode()
@@ -378,7 +366,7 @@ class ReaderViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = ReaderUiState()
+        initialValue = ReaderUiState(settings = preferences.getCachedSettings())
     )
 
     private suspend fun getOrSegmentArticle(
@@ -938,7 +926,6 @@ class ReaderViewModel(
         wordLookupJob?.cancel()
         _selectedWord.value = null
         translateJob?.cancel()
-        syntaxJob?.cancel()
         val state = uiState.value
         val fullSentence = resolveSentenceText(state, token.sentenceIndex, token.text)
         val splitResult = ClauseDiscourseSplitter.splitAndLocate(
@@ -955,11 +942,9 @@ class ReaderViewModel(
             translatedText = null,
             isTranslating = true,
             errorMessage = null,
-            syntaxAnalysis = SentenceSyntaxAnalysis(),
             anchorRect = anchorRect
         )
         _selectedSentence.value = initialDetail
-        analyzeActiveSelection(initialDetail, state.savedWordsMap)
         translateActiveSelection(initialDetail)
     }
 
@@ -973,11 +958,9 @@ class ReaderViewModel(
             isExpandedFullSentence = false,
             translatedText = null,
             isTranslating = true,
-            errorMessage = null,
-            syntaxAnalysis = SentenceSyntaxAnalysis()
+            errorMessage = null
         )
         _selectedSentence.value = updated
-        analyzeActiveSelection(updated, uiState.value.savedWordsMap)
         translateActiveSelection(updated)
     }
 
@@ -989,34 +972,10 @@ class ReaderViewModel(
             isExpandedFullSentence = nextExpanded,
             translatedText = null,
             isTranslating = true,
-            errorMessage = null,
-            syntaxAnalysis = SentenceSyntaxAnalysis()
+            errorMessage = null
         )
         _selectedSentence.value = updated
-        analyzeActiveSelection(updated, uiState.value.savedWordsMap)
         translateActiveSelection(updated)
-    }
-
-    private fun analyzeActiveSelection(
-        selection: SelectedSentenceDetail,
-        savedMap: Map<String, SavedWordEntity>
-    ) {
-        syntaxJob?.cancel()
-        val targetText = selection.chineseText
-        val sentIdx = selection.sentenceIndex
-        val clauseIdx = selection.activeClauseIndex
-        val expanded = selection.isExpandedFullSentence
-        syntaxJob = viewModelScope.launch {
-            val analysis = withContext(Dispatchers.Default) {
-                SentenceSyntaxAnalyzer.analyze(targetText, savedMap)
-            }
-            val current = _selectedSentence.value ?: return@launch
-            if (current.sentenceIndex != sentIdx ||
-                current.activeClauseIndex != clauseIdx ||
-                current.isExpandedFullSentence != expanded
-            ) return@launch
-            _selectedSentence.value = current.copy(syntaxAnalysis = analysis)
-        }
     }
 
     private fun translateActiveSelection(selection: SelectedSentenceDetail) {
@@ -1049,7 +1008,7 @@ class ReaderViewModel(
                 onFailure = { err ->
                     _selectedSentence.value = current.copy(
                         isTranslating = false,
-                        errorMessage = err.message ?: "Offline — check Syntax tab for breakdown."
+                        errorMessage = err.message ?: "Translation unavailable offline."
                     )
                 }
             )
@@ -1063,7 +1022,6 @@ class ReaderViewModel(
 
     fun dismissSentencePopup() {
         translateJob?.cancel()
-        syntaxJob?.cancel()
         _selectedSentence.value = null
     }
 
@@ -1071,7 +1029,6 @@ class ReaderViewModel(
         wordLookupJob?.cancel()
         _selectedWord.value = null
         translateJob?.cancel()
-        syntaxJob?.cancel()
         _selectedSentence.value = null
     }
 
@@ -1258,5 +1215,13 @@ class ReaderViewModel(
     companion object {
         const val TITLE_SENTENCE_INDEX = -100
         const val BOOK_TITLE_SENTENCE_INDEX = -200
+
+        // Process-wide LRU cache (36 chapters) so re-opening or switching between chapters renders in 0ms
+        private val segmentCacheLock = Any()
+        private val segmentCache = object : LinkedHashMap<SegmentCacheKey, SegmentedChapterData>(48, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SegmentCacheKey, SegmentedChapterData>?): Boolean {
+                return size > 36
+            }
+        }
     }
 }

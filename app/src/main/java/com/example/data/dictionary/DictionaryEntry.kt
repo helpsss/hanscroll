@@ -3,6 +3,12 @@ package com.example.data.dictionary
 import androidx.compose.runtime.Immutable
 
 @Immutable
+data class DictionaryReading(
+    val pinyin: String,
+    val definition: String
+)
+
+@Immutable
 data class DictionaryEntry(
     val hanzi: String,
     val pinyin: String,
@@ -22,6 +28,59 @@ data class DictionaryEntry(
     val primaryDefinition: String
         get() = definition.substringBefore(" | Also:").trim()
 
+    val hasAlternateReadings: Boolean
+        get() = definition.contains(" | Also:")
+
+    /**
+     * Parses the primary reading and all `[pinyin] gloss` alternate readings
+     * directly from the CC-CEDICT entry without hardcoding definitions.
+     */
+    fun allReadings(): List<DictionaryReading> {
+        val primaryDef = primaryDefinition
+        val result = ArrayList<DictionaryReading>(4)
+        result.add(DictionaryReading(pinyin = pinyin.trim(), definition = primaryDef))
+        val altPart = definition.substringAfter(" | Also:", "").trim()
+        if (altPart.isEmpty()) return result
+
+        for (match in ALT_READING_REGEX.findAll(altPart)) {
+            val altPy = match.groupValues[1].trim()
+            val altDef = match.groupValues[2].trim().trimEnd(';').trim()
+            if (altPy.isNotEmpty() && altDef.isNotEmpty()) {
+                result.add(DictionaryReading(pinyin = altPy, definition = altDef))
+            }
+        }
+        return result
+    }
+
+    /**
+     * Promotes the reading matching [targetPinyin] (exact tone match) from CC-CEDICT's
+     * alternate readings to the primary reading while preserving all other readings under `| Also:`.
+     */
+    fun withPreferredReading(targetPinyin: String): DictionaryEntry {
+        val normalizedTarget = normalizeTonePinyin(targetPinyin)
+        if (normalizedTarget.isEmpty()) return this
+        if (normalizeTonePinyin(pinyin) == normalizedTarget) return this
+
+        val readings = allReadings()
+        if (readings.size <= 1) return this
+        val matchIdx = readings.indexOfFirst { normalizeTonePinyin(it.pinyin) == normalizedTarget }
+        if (matchIdx <= 0) return this
+
+        val chosen = readings[matchIdx]
+        val remaining = buildList(readings.size - 1) {
+            for (i in readings.indices) {
+                if (i != matchIdx) add(readings[i])
+            }
+        }
+        val rebuiltDef = if (remaining.isEmpty()) {
+            chosen.definition
+        } else {
+            val also = remaining.joinToString("; ") { "[${it.pinyin}] ${it.definition}" }
+            "${chosen.definition} | Also: $also"
+        }
+        return copy(pinyin = chosen.pinyin, definition = rebuiltDef)
+    }
+
     val hskBadgeLabel: String
         get() = when {
             hskLevel in 1..6 -> "HSK $hskLevel"
@@ -36,6 +95,13 @@ data class DictionaryEntry(
             3 -> "Common+"
             else -> ""
         }
+
+    companion object {
+        private val ALT_READING_REGEX = Regex("""\[([^\]]+)]\s*([^\[]+)""")
+
+        internal fun normalizeTonePinyin(raw: String): String =
+            raw.trim().lowercase().replace("u:", "ü").replace('v', 'ü')
+    }
 }
 
 @Immutable

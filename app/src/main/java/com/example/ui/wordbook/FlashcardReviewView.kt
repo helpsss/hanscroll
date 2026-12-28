@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -310,19 +311,31 @@ fun FlashcardReviewView(
                 cardScrollState.scrollTo(0)
             }
 
+            val cardShape = RoundedCornerShape(22.dp)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
                     .weight(1f)
-                    .clickable { if (!isRevealed) isRevealed = true }
                     .testTag("flashcard_surface"),
-                shape = RoundedCornerShape(22.dp),
+                shape = cardShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                // Unified fixed-anchor layout: Hanzi stays in the EXACT same position on front and back
-                Box(modifier = Modifier.fillMaxSize()) {
+                // Unified fixed-anchor layout: Hanzi stays in the EXACT same position on front and back.
+                // Tap-to-reveal is clipped strictly to the card shape and completely disabled once revealed.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(cardShape)
+                        .then(
+                            if (!isRevealed) {
+                                Modifier.clickable { isRevealed = true }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()

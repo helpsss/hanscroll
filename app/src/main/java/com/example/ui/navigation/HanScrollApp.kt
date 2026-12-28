@@ -231,7 +231,8 @@ fun HanScrollApp(container: AppContainer) {
                                             container.repository,
                                             container.preferences,
                                             container.articleFetcher,
-                                            container.seriesDownloader
+                                            container.seriesDownloader,
+                                            container.startupCache
                                         )
                                     }
                                 }
@@ -259,7 +260,8 @@ fun HanScrollApp(container: AppContainer) {
                                             container.repository,
                                             container.preferences,
                                             container.ttsManager,
-                                            container.sentenceTranslator
+                                            container.sentenceTranslator,
+                                            container.startupCache
                                         )
                                     }
                                 }
