@@ -505,6 +505,56 @@ class DictionaryAndHanLpTest {
         )
         assertEquals("https://bookcover.yuewen.com/qdbimg/349573/1034922147/180", resolvedCover)
     }
+
+    @Test
+    fun sentenceSyntaxAnalyzerTagsPosAndDetectsGrammarPatterns() {
+        val dictAsset = File("src/main/assets/cc_cedict.dat")
+        dictAsset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
+        assertTrue(HanLpEngine.ensureInitialized())
+
+        // 1. V + 得 + Complement + 了 Aspect + clean glosses (no "| Also:" leaks)
+        val hungry = com.example.data.dictionary.SentenceSyntaxAnalyzer.analyze("高登饿得迷迷糊糊的，睁开了眼睛。")
+        assertTrue("Expected analyzed tokens", hungry.tokens.isNotEmpty())
+        assertTrue(
+            "Glosses must never leak raw '| Also:' strings: ${hungry.tokens.map { it.shortGloss }}",
+            hungry.tokens.none { it.shortGloss.contains("| Also:", ignoreCase = true) }
+        )
+        val deTok = hungry.tokens.firstOrNull { it.hanzi == "得" }
+        assertNotNull("Expected 得 token", deTok)
+        assertEquals(com.example.data.dictionary.SyntaxPosCategory.PARTICLE, deTok!!.category)
+        assertTrue(
+            "Expected V + 得 + Complement note, got ${hungry.grammarNotes}",
+            hungry.grammarNotes.any { it.pattern.contains("得") }
+        )
+        assertTrue(
+            "Expected 了 Aspect note, got ${hungry.grammarNotes}",
+            hungry.grammarNotes.any { it.pattern.contains("了") }
+        )
+
+        // 2. Context-aware POS for 只 (adverb zhǐ vs measure word zhī) & modal 可以
+        val dialogue = com.example.data.dictionary.SentenceSyntaxAnalyzer.analyze("我等可以只废去你修为。")
+        val keyiTok = dialogue.tokens.firstOrNull { it.hanzi == "可以" }
+        assertEquals(com.example.data.dictionary.SyntaxPosCategory.MODAL, keyiTok?.category)
+        val zhiAdvTok = dialogue.tokens.firstOrNull { it.hanzi == "只" }
+        assertEquals("zhǐ", zhiAdvTok?.pinyin)
+        assertEquals(com.example.data.dictionary.SyntaxPosCategory.ADVERB, zhiAdvTok?.category)
+
+        val catSentence = com.example.data.dictionary.SentenceSyntaxAnalyzer.analyze("我家有一只小猫。")
+        val zhiMwTok = catSentence.tokens.firstOrNull { it.hanzi == "只" }
+        assertEquals("zhī", zhiMwTok?.pinyin)
+        assertEquals(com.example.data.dictionary.SyntaxPosCategory.MEASURE, zhiMwTok?.category)
+        assertTrue(
+            "Expected Num + Measure Word note, got ${catSentence.grammarNotes}",
+            catSentence.grammarNotes.any { it.pattern.contains("Measure Word") }
+        )
+
+        // 3. Correlative conjunctions
+        val correlative = com.example.data.dictionary.SentenceSyntaxAnalyzer.analyze("虽然天气很冷，但是我们还是去散步了。")
+        assertTrue(
+            "Expected 虽然…但是… note, got ${correlative.grammarNotes}",
+            correlative.grammarNotes.any { it.pattern == "虽然…但是…" }
+        )
+    }
 }
 
 

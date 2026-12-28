@@ -42,6 +42,57 @@ object PlecoLauncher {
         return false
     }
 
+    fun openSearch(context: Context, chineseText: String): Boolean {
+        val clean = chineseText.trim()
+        if (clean.isEmpty()) return false
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        if (tryStartViewIntent(context, "plecoapi://x-callback-url/s?q=$encoded")) return true
+        if (tryStartViewIntent(context, "plecoapi://x-callback-url/df?hw=$encoded")) return true
+        Toast.makeText(
+            context,
+            "Pleco app is not installed on this device.",
+            Toast.LENGTH_SHORT
+        ).show()
+        return false
+    }
+
+    fun openGoogleTranslate(context: Context, chineseText: String): Boolean {
+        val clean = chineseText.trim()
+        if (clean.isEmpty()) return false
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        return openWebUrl(
+            context,
+            "https://translate.google.com/?sl=zh-CN&tl=en&text=$encoded&op=translate"
+        )
+    }
+
+    fun openDeepL(context: Context, chineseText: String): Boolean {
+        val clean = chineseText.trim()
+        if (clean.isEmpty()) return false
+        // DeepL fragment expects %20 for spaces rather than +
+        val encoded = URLEncoder.encode(clean, "UTF-8").replace("+", "%20")
+        return openWebUrl(
+            context,
+            "https://www.deepl.com/translator#zh/en/$encoded"
+        )
+    }
+
+    fun openMdbg(context: Context, chineseText: String): Boolean {
+        val clean = chineseText.trim()
+        if (clean.isEmpty()) return false
+        val encoded = URLEncoder.encode(clean, "UTF-8")
+        return openWebUrl(
+            context,
+            "https://www.mdbg.net/chinese/dictionary?page=worddict&wdrst=0&wdqb=$encoded"
+        )
+    }
+
+    private fun openWebUrl(context: Context, url: String): Boolean {
+        if (tryStartViewIntent(context, url)) return true
+        Toast.makeText(context, "No browser app found to open link.", Toast.LENGTH_SHORT).show()
+        return false
+    }
+
     private fun tryStartViewIntent(context: Context, uriString: String): Boolean {
         return try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {

@@ -9,23 +9,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Edit
 import com.example.ui.components.AppIcons
 import androidx.compose.material3.CircularProgressIndicator
@@ -82,6 +76,7 @@ fun AnchoredCalloutBubble(
     palette: ReaderPalette,
     minWidth: Dp = 216.dp,
     maxWidth: Dp = 324.dp,
+    bottomArrowFillColor: Color? = null,
     testTag: String,
     content: @Composable (cardBg: Color, borderColor: Color) -> Unit
 ) {
@@ -180,7 +175,7 @@ fun AnchoredCalloutBubble(
                 PointerArrow(
                     pointingUp = false,
                     centerX = arrowCenterX,
-                    fillColor = cardBg,
+                    fillColor = bottomArrowFillColor ?: cardBg,
                     borderColor = borderColor,
                     heightDp = arrowHeightDp,
                     halfWidthDp = arrowHalfWidthDp
@@ -477,268 +472,6 @@ fun WordAnchorPopover(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp)
                     )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Floating discourse-aware clause / sentence translation popover shown on double-tap,
- * attached directly above or below the tapped text with live translation + offline gloss.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun SentenceAnchorPopover(
-    sentence: SelectedSentenceDetail,
-    anchorRect: Rect,
-    containerSize: IntSize,
-    safeTopPx: Float,
-    safeBottomPx: Float,
-    palette: ReaderPalette,
-    useToneColors: Boolean,
-    onSpeakSentence: () -> Unit,
-    onStepClause: (Int) -> Unit,
-    onToggleExpandFull: () -> Unit,
-    onCopyTranslation: (String) -> Unit
-) {
-    AnchoredCalloutBubble(
-        anchorRect = anchorRect,
-        containerSize = containerSize,
-        safeTopPx = safeTopPx,
-        safeBottomPx = safeBottomPx,
-        palette = palette,
-        minWidth = 256.dp,
-        maxWidth = 344.dp,
-        testTag = "sentence_anchor_popover"
-    ) { _, borderColor ->
-        Column(
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val headerLabel = when {
-                    sentence.isMultiClause && !sentence.isExpandedFullSentence ->
-                        "CLAUSE ${sentence.activeClauseIndex + 1} OF ${sentence.clauses.size}"
-                    sentence.isMultiClause ->
-                        "FULL SENTENCE (${sentence.clauses.size} CLAUSES)"
-                    else -> "SENTENCE TRANSLATION"
-                }
-                Text(
-                    text = headerLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = onSpeakSentence,
-                    modifier = Modifier.testTag("sentence_speak_button")
-                ) {
-                    Icon(
-                        imageVector = AppIcons.VolumeUp,
-                        contentDescription = "Speak translated text",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = {
-                        val copyText = sentence.translatedText?.let { "${sentence.chineseText}\n$it" }
-                            ?: sentence.chineseText
-                        onCopyTranslation(copyText)
-                    },
-                    modifier = Modifier.testTag("sentence_copy_button")
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ContentCopy,
-                        contentDescription = "Copy translation",
-                        tint = palette.secondaryText,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // Discourse-clause stepper & Full/Clause toggle for long multi-comma sentences
-            if (sentence.isMultiClause) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    IconButton(
-                        onClick = { onStepClause(-1) },
-                        enabled = !sentence.isExpandedFullSentence && sentence.activeClauseIndex > 0,
-                        modifier = Modifier.testTag("clause_prev_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = "Previous clause",
-                            tint = if (!sentence.isExpandedFullSentence && sentence.activeClauseIndex > 0) {
-                                palette.text
-                            } else {
-                                palette.secondaryText.copy(alpha = 0.35f)
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { onStepClause(1) },
-                        enabled = !sentence.isExpandedFullSentence && sentence.activeClauseIndex < sentence.clauses.lastIndex,
-                        modifier = Modifier.testTag("clause_next_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Next clause",
-                            tint = if (!sentence.isExpandedFullSentence && sentence.activeClauseIndex < sentence.clauses.lastIndex) {
-                                palette.text
-                            } else {
-                                palette.secondaryText.copy(alpha = 0.35f)
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (sentence.isExpandedFullSentence) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            palette.surface
-                        },
-                        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onToggleExpandFull)
-                            .testTag("clause_expand_full_button")
-                    ) {
-                        Text(
-                            text = if (sentence.isExpandedFullSentence) "Back to Clause" else "Full Sentence",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (sentence.isExpandedFullSentence) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                palette.text
-                            },
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                // Subtle preview of the exact clause currently being translated
-                if (!sentence.isExpandedFullSentence) {
-                    Text(
-                        text = sentence.chineseText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.secondaryText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                }
-            }
-
-            // Live sentence/clause translation state
-            when {
-                sentence.isTranslating -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(vertical = 2.dp, horizontal = 2.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = if (sentence.isMultiClause && !sentence.isExpandedFullSentence) {
-                                "Translating clause…"
-                            } else {
-                                "Translating sentence…"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.secondaryText
-                        )
-                    }
-                }
-                sentence.translatedText != null -> {
-                    Text(
-                        text = sentence.translatedText,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.text,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                }
-                else -> {
-                    Text(
-                        text = sentence.errorMessage ?: "Offline — showing word-by-word gloss.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.secondaryText,
-                        modifier = Modifier.padding(end = 8.dp)
-                    )
-                }
-            }
-
-            // Compact word-by-word pinyin + gloss strip
-            if (sentence.glossItems.isNotEmpty()) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(end = 8.dp, top = 2.dp),
-                    color = borderColor.copy(alpha = 0.65f)
-                )
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    sentence.glossItems.forEach { item ->
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.surface.copy(alpha = if (palette.isDark) 0.9f else 0.7f))
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = item.hanzi,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.text
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                ToneColoredPinyinText(
-                                    pinyin = item.pinyin,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    useToneColors = useToneColors,
-                                    isDark = palette.isDark,
-                                    fallbackColor = palette.secondaryText,
-                                    maxLines = 1
-                                )
-                            }
-                            if (item.shortMeaning.isNotBlank()) {
-                                Text(
-                                    text = item.shortMeaning,
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    color = palette.secondaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }

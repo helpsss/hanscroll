@@ -12,6 +12,8 @@ import com.example.data.dictionary.ClauseDiscourseSplitter
 import com.example.data.dictionary.DictionaryEntry
 import com.example.data.dictionary.DiscourseClause
 import com.example.data.dictionary.PinyinUtils
+import com.example.data.dictionary.SentenceSyntaxAnalysis
+import com.example.data.dictionary.SentenceSyntaxAnalyzer
 import com.example.data.dictionary.TextToken
 import com.example.data.local.ArticleEntity
 import com.example.data.local.ChapterGrouping
@@ -74,12 +76,6 @@ data class SelectedWordDetail(
     val parentWord: SelectedWordDetail? = null
 )
 
-data class SentenceGlossItem(
-    val hanzi: String,
-    val pinyin: String,
-    val shortMeaning: String
-)
-
 data class SelectedSentenceDetail(
     val sentenceIndex: Int,
     val fullSentenceText: String,
@@ -89,7 +85,7 @@ data class SelectedSentenceDetail(
     val translatedText: String? = null,
     val isTranslating: Boolean = false,
     val errorMessage: String? = null,
-    val glossItems: List<SentenceGlossItem> = emptyList(),
+    val syntaxAnalysis: SentenceSyntaxAnalysis = SentenceSyntaxAnalysis(),
     val anchorRect: Rect? = null
 ) {
     val isMultiClause: Boolean get() = clauses.size > 1
@@ -186,6 +182,7 @@ class ReaderViewModel(
     val notices: SharedFlow<ReaderNoticeEvent> = _notices.asSharedFlow()
 
     private var translateJob: Job? = null
+    private var syntaxJob: Job? = null
     private var wordLookupJob: Job? = null
     private var progressWriteJob: Job? = null
     private var touchReadJob: Job? = null
@@ -941,6 +938,7 @@ class ReaderViewModel(
         wordLookupJob?.cancel()
         _selectedWord.value = null
         translateJob?.cancel()
+        syntaxJob?.cancel()
         val state = uiState.value
         val fullSentence = resolveSentenceText(state, token.sentenceIndex, token.text)
         val splitResult = ClauseDiscourseSplitter.splitAndLocate(
@@ -957,10 +955,11 @@ class ReaderViewModel(
             translatedText = null,
             isTranslating = true,
             errorMessage = null,
-            glossItems = buildGlossItems(splitResult.activeClause.text, state.savedWordsMap),
+            syntaxAnalysis = SentenceSyntaxAnalysis(),
             anchorRect = anchorRect
         )
         _selectedSentence.value = initialDetail
+        analyzeActiveSelection(initialDetail, state.savedWordsMap)
         translateActiveSelection(initialDetail)
     }
 
@@ -975,9 +974,10 @@ class ReaderViewModel(
             translatedText = null,
             isTranslating = true,
             errorMessage = null,
-            glossItems = buildGlossItems(current.clauses[nextIdx].text, uiState.value.savedWordsMap)
+            syntaxAnalysis = SentenceSyntaxAnalysis()
         )
         _selectedSentence.value = updated
+        analyzeActiveSelection(updated, uiState.value.savedWordsMap)
         translateActiveSelection(updated)
     }
 
@@ -985,37 +985,38 @@ class ReaderViewModel(
         val current = _selectedSentence.value ?: return
         if (!current.isMultiClause) return
         val nextExpanded = !current.isExpandedFullSentence
-        val targetText = if (nextExpanded) current.fullSentenceText else (current.activeClause?.text ?: current.fullSentenceText)
         val updated = current.copy(
             isExpandedFullSentence = nextExpanded,
             translatedText = null,
             isTranslating = true,
             errorMessage = null,
-            glossItems = buildGlossItems(targetText, uiState.value.savedWordsMap)
+            syntaxAnalysis = SentenceSyntaxAnalysis()
         )
         _selectedSentence.value = updated
+        analyzeActiveSelection(updated, uiState.value.savedWordsMap)
         translateActiveSelection(updated)
     }
 
-    private fun buildGlossItems(text: String, savedMap: Map<String, SavedWordEntity>): List<SentenceGlossItem> {
-        val (tokens, _) = ChineseDictionary.segmentParagraph(text, savedMap, 0)
-        return tokens
-            .filter { it.isCjk }
-            .distinctBy { it.text }
-            .take(8)
-            .map { tok ->
-                val e = tok.entry ?: ChineseDictionary.lookup(tok.text, savedMap)
-                val shortDef = e?.definition
-                    ?.substringBefore(';')
-                    ?.substringBefore(',')
-                    ?.trim()
-                    ?: ""
-                SentenceGlossItem(
-                    hanzi = tok.text,
-                    pinyin = e?.pinyin ?: ChineseDictionary.fallbackPinyin(tok.text),
-                    shortMeaning = shortDef
-                )
+    private fun analyzeActiveSelection(
+        selection: SelectedSentenceDetail,
+        savedMap: Map<String, SavedWordEntity>
+    ) {
+        syntaxJob?.cancel()
+        val targetText = selection.chineseText
+        val sentIdx = selection.sentenceIndex
+        val clauseIdx = selection.activeClauseIndex
+        val expanded = selection.isExpandedFullSentence
+        syntaxJob = viewModelScope.launch {
+            val analysis = withContext(Dispatchers.Default) {
+                SentenceSyntaxAnalyzer.analyze(targetText, savedMap)
             }
+            val current = _selectedSentence.value ?: return@launch
+            if (current.sentenceIndex != sentIdx ||
+                current.activeClauseIndex != clauseIdx ||
+                current.isExpandedFullSentence != expanded
+            ) return@launch
+            _selectedSentence.value = current.copy(syntaxAnalysis = analysis)
+        }
     }
 
     private fun translateActiveSelection(selection: SelectedSentenceDetail) {
@@ -1048,7 +1049,7 @@ class ReaderViewModel(
                 onFailure = { err ->
                     _selectedSentence.value = current.copy(
                         isTranslating = false,
-                        errorMessage = err.message ?: "Offline — showing word-by-word gloss."
+                        errorMessage = err.message ?: "Offline — check Syntax tab for breakdown."
                     )
                 }
             )
@@ -1062,6 +1063,7 @@ class ReaderViewModel(
 
     fun dismissSentencePopup() {
         translateJob?.cancel()
+        syntaxJob?.cancel()
         _selectedSentence.value = null
     }
 
@@ -1069,6 +1071,7 @@ class ReaderViewModel(
         wordLookupJob?.cancel()
         _selectedWord.value = null
         translateJob?.cancel()
+        syntaxJob?.cancel()
         _selectedSentence.value = null
     }
 

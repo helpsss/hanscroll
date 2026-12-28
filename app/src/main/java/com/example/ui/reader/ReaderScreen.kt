@@ -904,9 +904,6 @@ fun ReaderScreen(
                     onToggleExpandFull = viewModel::toggleExpandFullSentence,
                     onCopyTranslation = { text ->
                         clipboard.setText(AnnotatedString(text))
-                        scope.launch {
-                            snackbarHostState.showSnackbar("Copied translation")
-                        }
                     }
                 )
             }
