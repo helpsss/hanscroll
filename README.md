@@ -1,11 +1,11 @@
-# Cètīng (册汀)
+# 涵帙 (Hánzhì)
 
 An offline-first Android Chinese graded reader, web novel browser, and FSRS spaced-repetition flashcard app built with Kotlin and Jetpack Compose.
 
 [![Download Latest APK](https://img.shields.io/badge/Download-Android%20APK-C84B31?style=for-the-badge&logo=android&logoColor=white)](../../releases/latest)
-[![Latest CI Build](https://img.shields.io/badge/CI%20Build-Ceting--debug--apk-1E2E45?style=for-the-badge&logo=githubactions&logoColor=white)](../../actions/workflows/build-apk.yml)
+[![Latest CI Build](https://img.shields.io/badge/CI%20Build-Latest%20APK-223146?style=for-the-badge&logo=githubactions&logoColor=white)](../../actions/workflows/build-apk.yml)
 
-> **Download for Android:** Grab the latest APK from [**Releases**](../../releases/latest), or download the newest automated `Ceting-debug-apk` artifact from the [**Build Ceting APK workflow**](../../actions/workflows/build-apk.yml) (click the latest green run → **Artifacts**).
+> **Download for Android:** Grab the latest APK from [**Releases**](../../releases/latest), or download the newest automated APK artifact from [**GitHub Actions**](../../actions/workflows/build-apk.yml) (click the latest green run → **Artifacts**).
 
 ## Features
 

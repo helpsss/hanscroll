@@ -1,6 +1,6 @@
 {
-  "name": "Cètīng",
-  "description": "Cètīng (册汀) — Fast offline-first Chinese reading & FSRS flashcard app with 121k+ CC-CEDICT dictionary, HSK 3.0 (1–9) & SUBTLEX-CH underlines, smart clause translation, and on-device Mandarin voices.",
+  "name": "涵帙",
+  "description": "涵帙 (Hánzhì) — Fast offline-first Chinese reading & FSRS flashcard app with 121k+ CC-CEDICT dictionary, HSK 3.0 (1–9) & SUBTLEX-CH underlines, smart clause translation, and on-device Mandarin voices.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

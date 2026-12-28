@@ -142,7 +142,7 @@ class SettingsViewModel(
     fun testMandarinVoice() {
         val s = uiState.value.settings
         ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsSystemVoiceName)
-        ttsManager.speakWord("欢迎使用册汀阅读，春风拂面，读书正当时。")
+        ttsManager.speakWord("欢迎使用涵帙阅读，春风拂面，读书正当时。")
     }
 
     suspend fun exportVocabularyText(): String = withContext(Dispatchers.IO) {

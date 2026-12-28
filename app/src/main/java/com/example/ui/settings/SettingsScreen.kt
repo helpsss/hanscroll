@@ -402,7 +402,7 @@ fun SettingsScreen(
                                     val exportText = viewModel.exportVocabularyText()
                                     val intent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Cètīng Vocabulary Export")
+                                        putExtra(Intent.EXTRA_SUBJECT, "涵帙 Vocabulary Export")
                                         putExtra(Intent.EXTRA_TEXT, exportText)
                                     }
                                     context.startActivity(Intent.createChooser(intent, "Export vocabulary"))

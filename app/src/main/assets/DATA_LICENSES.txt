@@ -1,4 +1,4 @@
-Cètīng (册汀) Bundled Lexical Data Licenses & Citations
+涵帙 (Hánzhì) Bundled Lexical Data Licenses & Citations
 
 1. CC-CEDICT (cc_cedict.dat)
    Source: MDBG CC-CEDICT community Chinese-English dictionary
