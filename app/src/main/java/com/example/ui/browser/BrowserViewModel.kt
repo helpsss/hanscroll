@@ -14,10 +14,20 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.net.URLEncoder
 
+enum class SiteCategory {
+    FEATURED,
+    GRADED_READERS,
+    WEB_NOVELS,
+    NATIVE_READING
+}
+
 data class QuickSite(
     val id: String,
     val title: String,
     val subtitle: String,
+    val hskRange: String,
+    val hskTier: Int,
+    val category: SiteCategory,
     val badge: String,
     val url: String,
     val featured: Boolean = false
@@ -50,14 +60,92 @@ private val DEFAULT_QUICK_SITES = listOf(
         id = "qidian_mobile",
         title = "起点中文网 · Qidian",
         subtitle = "Chinese web novels",
+        hskRange = "HSK 5–6",
+        hskTier = 5,
+        category = SiteCategory.FEATURED,
         badge = "Primary",
         url = "https://m.qidian.com/",
         featured = true
+    ),
+    // Graded Readers & Learner Sites (HSK 1–6)
+    QuickSite(
+        id = "chinese_graded_reader",
+        title = "ChineseGradedReader",
+        subtitle = "Strict beginner vocabulary short stories",
+        hskRange = "HSK 1–3",
+        hskTier = 1,
+        category = SiteCategory.GRADED_READERS,
+        badge = "Graded",
+        url = "https://chinesegradedreader.com/"
+    ),
+    QuickSite(
+        id = "mandarin_bean",
+        title = "Mandarin Bean",
+        subtitle = "Free leveled short stories & reading lessons",
+        hskRange = "HSK 1–6",
+        hskTier = 2,
+        category = SiteCategory.GRADED_READERS,
+        badge = "Graded",
+        url = "https://mandarinbean.com/"
+    ),
+    QuickSite(
+        id = "studycli_readers",
+        title = "CLI Graded Readers",
+        subtitle = "Curated graded stories organized by HSK level",
+        hskRange = "HSK 1–6",
+        hskTier = 2,
+        category = SiteCategory.GRADED_READERS,
+        badge = "Graded",
+        url = "https://studycli.org/chinese-resources/graded-readers/"
+    ),
+    QuickSite(
+        id = "hsk_reading",
+        title = "HSK Reading",
+        subtitle = "Short passages & dialogues sorted by HSK tier",
+        hskRange = "HSK 1–6",
+        hskTier = 2,
+        category = SiteCategory.GRADED_READERS,
+        badge = "Graded",
+        url = "https://hskreading.com/"
+    ),
+    QuickSite(
+        id = "chinese_reading_practice",
+        title = "Chinese Reading Practice",
+        subtitle = "Short stories, fables, jokes & cultural essays",
+        hskRange = "HSK 2–5",
+        hskTier = 3,
+        category = SiteCategory.GRADED_READERS,
+        badge = "Stories",
+        url = "https://chinesereadingpractice.com/"
+    ),
+    QuickSite(
+        id = "gushi365",
+        title = "故事365 · Children's Stories",
+        subtitle = "Native fairy tales, fables & bedtime stories",
+        hskRange = "HSK 3–4",
+        hskTier = 3,
+        category = SiteCategory.GRADED_READERS,
+        badge = "Fables",
+        url = "https://www.gushi365.com/"
+    ),
+    // Web Novels & Qidian
+    QuickSite(
+        id = "jjwxc",
+        title = "晋江文学城 · JJWXC",
+        subtitle = "Modern romance, slice-of-life & light web fiction",
+        hskRange = "HSK 4–6",
+        hskTier = 4,
+        category = SiteCategory.WEB_NOVELS,
+        badge = "Novels",
+        url = "https://m.jjwxc.net/"
     ),
     QuickSite(
         id = "qidian_rank",
         title = "Qidian Rankings",
         subtitle = "Top trending & monthly ticket charts",
+        hskRange = "HSK 5–6",
+        hskTier = 5,
+        category = SiteCategory.WEB_NOVELS,
         badge = "Qidian",
         url = "https://m.qidian.com/rank/"
     ),
@@ -65,6 +153,9 @@ private val DEFAULT_QUICK_SITES = listOf(
         id = "qidian_search",
         title = "Qidian Search",
         subtitle = "Find books by title or author",
+        hskRange = "HSK 5–6",
+        hskTier = 5,
+        category = SiteCategory.WEB_NOVELS,
         badge = "Qidian",
         url = "https://m.qidian.com/soushu/"
     ),
@@ -72,6 +163,9 @@ private val DEFAULT_QUICK_SITES = listOf(
         id = "qidian_free",
         title = "Qidian Free Books",
         subtitle = "Free & limited-time readable chapters",
+        hskRange = "HSK 5–6",
+        hskTier = 5,
+        category = SiteCategory.WEB_NOVELS,
         badge = "Qidian",
         url = "https://m.qidian.com/free/"
     ),
@@ -79,27 +173,40 @@ private val DEFAULT_QUICK_SITES = listOf(
         id = "qidian_desktop",
         title = "Qidian Desktop",
         subtitle = "Full web catalog (www.qidian.com)",
+        hskRange = "HSK 5–6",
+        hskTier = 5,
+        category = SiteCategory.WEB_NOVELS,
         badge = "Desktop",
         url = "https://www.qidian.com/"
+    ),
+    // News, Literature & Classics
+    QuickSite(
+        id = "chinanews",
+        title = "中国新闻网",
+        subtitle = "Daily Chinese news articles",
+        hskRange = "HSK 5–6",
+        hskTier = 5,
+        category = SiteCategory.NATIVE_READING,
+        badge = "News",
+        url = "https://m.chinanews.com/"
     ),
     QuickSite(
         id = "gushiwen",
         title = "古诗文网",
         subtitle = "Classical poetry & essays",
+        hskRange = "HSK 6+",
+        hskTier = 6,
+        category = SiteCategory.NATIVE_READING,
         badge = "Classics",
         url = "https://m.gushiwen.cn/"
-    ),
-    QuickSite(
-        id = "chinanews",
-        title = "中国新闻网",
-        subtitle = "Daily Chinese news articles",
-        badge = "News",
-        url = "https://m.chinanews.com/"
     ),
     QuickSite(
         id = "wikisource",
         title = "维基文库",
         subtitle = "Public domain Chinese literature",
+        hskRange = "HSK 6+",
+        hskTier = 6,
+        category = SiteCategory.NATIVE_READING,
         badge = "Library",
         url = "https://zh.wikisource.org/"
     )

@@ -119,6 +119,35 @@ fun HskBadge(
     }
 }
 
+@Composable
+fun HskRangeBadge(
+    label: String,
+    level: Int,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val baseColor = hskBadgeColor(level.coerceIn(1, 7))
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(baseColor.copy(alpha = 0.14f))
+            .border(0.75.dp, baseColor.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+            .padding(
+                horizontal = if (compact) 6.dp else 8.dp,
+                vertical = if (compact) 2.dp else 3.dp
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = baseColor,
+            maxLines = 1
+        )
+    }
+}
+
 private val HSK_UNDERLINE_LEVELS = listOf(1, 2, 3, 4, 5, 6, 7)
 
 @Composable

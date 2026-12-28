@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import com.example.ui.components.AppIcons
+import com.example.ui.components.HskRangeBadge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -395,8 +396,9 @@ private fun QuickSitesHub(
     onSelectSite: (QuickSite) -> Unit
 ) {
     val featured = sites.firstOrNull { it.featured }
-    val qidianExtras = sites.filter { !it.featured && it.badge in listOf("Qidian", "Desktop") }
-    val otherSites = sites.filter { !it.featured && it.badge !in listOf("Qidian", "Desktop") }
+    val gradedReaders = sites.filter { !it.featured && it.category == SiteCategory.GRADED_READERS }
+    val webNovels = sites.filter { !it.featured && it.category == SiteCategory.WEB_NOVELS }
+    val nativeSites = sites.filter { !it.featured && it.category == SiteCategory.NATIVE_READING }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -466,6 +468,10 @@ private fun QuickSitesHub(
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                                HskRangeBadge(
+                                    label = featured.hskRange,
+                                    level = featured.hskTier
+                                )
                             }
                             Text(
                                 text = featured.subtitle,
@@ -490,30 +496,49 @@ private fun QuickSitesHub(
                 }
             }
 
-            item(key = "qidian_section_label") {
-                Text(
-                    text = "Qidian Shortcuts",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+            if (gradedReaders.isNotEmpty()) {
+                item(key = "graded_section_label") {
+                    Text(
+                        text = "Graded Readers & Learner Sites",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+
+                items(gradedReaders, key = { it.id }) { site ->
+                    QuickSiteRow(site = site, onClick = { onSelectSite(site) })
+                }
             }
 
-            items(qidianExtras, key = { it.id }) { site ->
-                QuickSiteRow(site = site, onClick = { onSelectSite(site) })
+            if (webNovels.isNotEmpty()) {
+                item(key = "qidian_section_label") {
+                    Text(
+                        text = "Web Novels & Qidian",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+
+                items(webNovels, key = { it.id }) { site ->
+                    QuickSiteRow(site = site, onClick = { onSelectSite(site) })
+                }
             }
 
-            item(key = "other_section_label") {
-                Text(
-                    text = "More Chinese Reading Sites",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-            }
+            if (nativeSites.isNotEmpty()) {
+                item(key = "other_section_label") {
+                    Text(
+                        text = "News, Literature & Classics",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
 
-            items(otherSites, key = { it.id }) { site ->
-                QuickSiteRow(site = site, onClick = { onSelectSite(site) })
+                items(nativeSites, key = { it.id }) { site ->
+                    QuickSiteRow(site = site, onClick = { onSelectSite(site) })
+                }
             }
         }
     }
@@ -569,18 +594,10 @@ private fun QuickSiteRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest
-            ) {
-                Text(
-                    text = site.badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
+            HskRangeBadge(
+                label = site.hskRange,
+                level = site.hskTier
+            )
         }
     }
 }

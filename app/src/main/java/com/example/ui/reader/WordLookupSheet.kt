@@ -80,35 +80,46 @@ fun WordLookupSheet(
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            val lookupFontSize = when {
+                word.hanzi.length <= 4 -> 36.sp
+                word.hanzi.length <= 7 -> 28.sp
+                else -> 24.sp
+            }
+            val lookupLineHeight = when {
+                word.hanzi.length <= 4 -> 46.sp
+                word.hanzi.length <= 7 -> 38.sp
+                else -> 34.sp
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = word.hanzi,
-                            fontSize = 36.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        if (word.hskLevel in 1..7) {
-                            HskBadge(level = word.hskLevel)
-                        } else if (word.frequencyTier in 1..3) {
-                            FrequencyBadge(tier = word.frequencyTier)
-                        }
-                    }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = word.hanzi,
+                        fontSize = lookupFontSize,
+                        lineHeight = lookupLineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
                     ToneColoredPinyinText(
                         pinyin = word.pinyin,
                         style = MaterialTheme.typography.titleLarge,
                         useToneColors = useToneColors,
                         isDark = isDark,
-                        fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4
                     )
+                    if (word.hskLevel in 1..7) {
+                        HskBadge(level = word.hskLevel)
+                    } else if (word.frequencyTier in 1..3) {
+                        FrequencyBadge(tier = word.frequencyTier)
+                    }
                 }
 
                 IconButton(

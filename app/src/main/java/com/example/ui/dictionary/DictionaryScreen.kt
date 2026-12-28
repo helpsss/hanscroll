@@ -29,8 +29,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import com.example.ui.components.AppIcons
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -305,29 +307,46 @@ private fun DictionaryResultRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
+                val isLongHeadword = entry.hanzi.length > 4
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = entry.hanzi,
-                        fontSize = 22.sp,
+                        fontSize = if (isLongHeadword) 19.sp else 22.sp,
+                        lineHeight = if (isLongHeadword) 26.sp else 28.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (isLongHeadword) Modifier.weight(1f, fill = false) else Modifier
                     )
-                    ToneColoredPinyinText(
-                        pinyin = entry.pinyin,
-                        style = MaterialTheme.typography.titleSmall,
-                        useToneColors = true,
-                        isDark = isDark,
-                        fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                    if (!isLongHeadword) {
+                        ToneColoredPinyinText(
+                            pinyin = entry.pinyin,
+                            style = MaterialTheme.typography.titleSmall,
+                            useToneColors = true,
+                            isDark = isDark,
+                            fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                     if (entry.hskLevel in 1..7) {
                         HskBadge(level = entry.hskLevel, compact = true)
                     } else if (entry.frequencyTier in 1..3) {
                         FrequencyBadge(tier = entry.frequencyTier, compact = true)
                     }
+                }
+                if (isLongHeadword) {
+                    ToneColoredPinyinText(
+                        pinyin = entry.pinyin,
+                        style = MaterialTheme.typography.labelLarge,
+                        useToneColors = true,
+                        isDark = isDark,
+                        fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
                 }
                 Text(
                     text = entry.definition,
@@ -393,59 +412,80 @@ private fun WordDetailSheetContent(
             .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
+        val headwordFontSize = when {
+            entry.hanzi.length <= 4 -> 38.sp
+            entry.hanzi.length <= 7 -> 30.sp
+            else -> 26.sp
+        }
+        val headwordLineHeight = when {
+            entry.hanzi.length <= 4 -> 48.sp
+            entry.hanzi.length <= 7 -> 40.sp
+            else -> 36.sp
+        }
+
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Text(
+                text = entry.hanzi,
+                fontSize = headwordFontSize,
+                lineHeight = headwordLineHeight,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth()
+            )
+            ToneColoredPinyinText(
+                pinyin = entry.pinyin,
+                style = MaterialTheme.typography.titleLarge,
+                useToneColors = true,
+                isDark = isDark,
+                fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 4
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { onSpeak(entry.hanzi) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.testTag("dict_detail_speak_button")
                 ) {
-                    Text(
-                        text = entry.hanzi,
-                        fontSize = 40.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                    Icon(
+                        imageVector = AppIcons.VolumeUp,
+                        contentDescription = stringResource(R.string.cd_speak_word),
+                        modifier = Modifier.size(18.dp)
                     )
-                    if (entry.hskLevel in 1..7) {
-                        HskBadge(level = entry.hskLevel)
-                    } else if (entry.frequencyTier in 1..3) {
-                        FrequencyBadge(tier = entry.frequencyTier)
-                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text("Listen", maxLines = 1)
                 }
-                ToneColoredPinyinText(
-                    pinyin = entry.pinyin,
-                    style = MaterialTheme.typography.titleLarge,
-                    useToneColors = true,
-                    isDark = isDark,
-                    fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
+                OutlinedButton(
                     onClick = { PlecoLauncher.openDefinition(context, entry.hanzi, entry.pinyin) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
                     modifier = Modifier.testTag("dict_detail_pleco_button")
                 ) {
-                    Text("Pleco")
-                    Spacer(Modifier.width(3.dp))
+                    Text("Pleco", maxLines = 1)
+                    Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = AppIcons.OpenInNew,
                         contentDescription = "Open in Pleco",
                         modifier = Modifier.size(16.dp)
                     )
                 }
-                IconButton(
-                    onClick = { onSpeak(entry.hanzi) },
-                    modifier = Modifier.testTag("dict_detail_speak_button")
-                ) {
-                    Icon(
-                        imageVector = AppIcons.VolumeUp,
-                        contentDescription = stringResource(R.string.cd_speak_word),
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(28.dp)
-                    )
+                Spacer(Modifier.weight(1f))
+                if (entry.hskLevel in 1..7) {
+                    HskBadge(level = entry.hskLevel)
+                } else if (entry.frequencyTier in 1..3) {
+                    FrequencyBadge(tier = entry.frequencyTier)
                 }
             }
         }
