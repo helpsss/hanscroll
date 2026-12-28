@@ -555,6 +555,32 @@ class DictionaryAndHanLpTest {
             correlative.grammarNotes.any { it.pattern == "虽然…但是…" }
         )
     }
+
+    @Test
+    fun hanLpInitializesWithoutCustomDictionaryErrors() {
+        val severeMessages = mutableListOf<String>()
+        val handler = object : java.util.logging.Handler() {
+            override fun publish(record: java.util.logging.LogRecord?) {
+                if (record != null && record.level.intValue() >= java.util.logging.Level.SEVERE.intValue()) {
+                    severeMessages.add(record.message.orEmpty())
+                }
+            }
+            override fun flush() {}
+            override fun close() {}
+        }
+        val logger = com.hankcs.hanlp.utility.Predefine.logger
+        logger.addHandler(handler)
+        try {
+            assertTrue(HanLpEngine.ensureInitialized())
+            // Explicitly trigger CustomDictionary static initialization as well as segment + pinyin
+            com.hankcs.hanlp.dictionary.CustomDictionary.get("测试")
+            assertNotNull(HanLpEngine.segment("陆江仙看着天空。"))
+            assertNotNull(HanLpEngine.pinyinFor("玄鉴仙族"))
+        } finally {
+            logger.removeHandler(handler)
+        }
+        assertTrue("Expected zero HanLP SEVERE logs, got: $severeMessages", severeMessages.isEmpty())
+    }
 }
 
 

@@ -62,7 +62,10 @@ internal object HanLpEngine {
         synchronized(lock) {
             if (initialized) return available
             try {
-                // Ensure Android/JVM classpath resource reads work without touching disk
+                // Ensure Android/JVM classpath resource reads work without touching disk.
+                // HanLP Portable omits CustomDictionary.txt from its JAR, so return an empty
+                // stream for unbundled custom .txt files and a no-op OutputStream for .bin cache
+                // writes to prevent harmless-but-noisy E/HanLP IOException logs on Android.
                 val defaultLoader = HanLpEngine::class.java.classLoader
                 HanLP.Config.IOAdapter = object : IIOAdapter {
                     override fun open(path: String): InputStream {
@@ -70,11 +73,18 @@ internal object HanLpEngine {
                         val stream = defaultLoader?.getResourceAsStream(normalized)
                             ?: HanLpEngine::class.java.getResourceAsStream("/$normalized")
                             ?: Thread.currentThread().contextClassLoader?.getResourceAsStream(normalized)
-                        return stream ?: throw IOException("HanLP resource not found: $path")
+                        if (stream != null) return stream
+                        if (normalized.startsWith("data/dictionary/custom/") && normalized.endsWith(".txt")) {
+                            return java.io.ByteArrayInputStream(ByteArray(0))
+                        }
+                        throw IOException("HanLP resource not found: $path")
                     }
 
                     override fun create(path: String): OutputStream {
-                        throw IOException("HanLP read-only mode on Android; cannot write $path")
+                        return object : OutputStream() {
+                            override fun write(b: Int) {}
+                            override fun write(b: ByteArray, off: Int, len: Int) {}
+                        }
                     }
                 }
 
