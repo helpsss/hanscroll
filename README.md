@@ -32,7 +32,7 @@ An offline-first Android Chinese graded reader, web novel browser, and FSRS spac
 
 - **Language & UI:** Kotlin, Jetpack Compose, Material Design 3
 - **Architecture:** MVVM with `StateFlow`, manual `AppContainer` dependency graph, Navigation Compose
-- **Persistence & Caching:** Room (SQLite + KSP), Jetpack DataStore, synchronous startup snapshot cache, binary chapter segment cache
+- **Persistence & Caching:** Room v1 (SQLite + KSP with indexed projections), synchronous reactive `SettingsStore`, startup snapshot cache, binary chapter segment cache (`HZSC`)
 - **Chinese NLP & Data:** HanLP Portable 1.8.5, CC-CEDICT, HSK 3.0, SUBTLEX-CH, Tatoeba example sentences
 - **Networking & Media:** OkHttp, Coil, Android `TextToSpeech`
 
@@ -42,25 +42,26 @@ An offline-first Android Chinese graded reader, web novel browser, and FSRS spac
 app/src/main/
 ├── assets/
 │   ├── cc_cedict.dat          # Gzipped unified CC-CEDICT + HSK 3.0 + SUBTLEX-CH store
-│   └── tatoeba_examples.dat   # Gzipped curated Mandarin-English example sentences
-└── java/com/example/
+│   └── tatoeba_zh.dat         # Gzipped curated Mandarin-English example sentences
+└── java/com/hanzhi/
     ├── audio/                 # Android Mandarin TTS manager & offline voice filtering
     ├── data/
     │   ├── dictionary/        # CcCedictStore, HanLpEngine, ChineseSegmenter, SegmentCacheCodec
-    │   ├── local/             # Room DB, DAOs, PreferencesRepository, StartupSnapshotCache, StarterLibrary
+    │   ├── local/             # HanzhiDatabase (v1), DAOs, SettingsStore, StartupSnapshotCache, StarterLibrary
     │   ├── remote/            # Web article fetcher, series chapter downloader, sentence translator
-    │   ├── repository/        # App repository & data coordination
-    │   └── srs/               # FSRS scheduler & Anki-style study queue builder
-    └── ui/
-        ├── browser/           # WebView novel browser & chapter extractor
-        ├── components/        # Shared cards, tone-colored text, custom vector icons
-        ├── dictionary/        # Offline dictionary search & detail sheets
-        ├── library/           # Local & Online library, book groups, import flows
-        ├── navigation/        # Pager tabs & Navigation Compose host
-        ├── reader/            # Ruby text renderer, word & sentence popovers, audio bar
-        ├── settings/          # Appearance, Pinyin colors, TTS, and study settings
-        ├── theme/             # Material 3 color schemes & typography
-        └── wordbook/          # Decks, FSRS flashcard review, card browser, stats
+    │   ├── repository/        # LibraryRepository, SeriesRepository, WordbookRepository, DailyStatsTracker
+    │   └── srs/               # Pure FSRS-5 scheduler & Anki-style study queue builder
+    ├── ui/
+    │   ├── browser/           # WebView novel browser, HSK 1–6+ catalog & chapter extractor
+    │   ├── components/        # Shared cards, tone-colored text, custom vector icons
+    │   ├── dictionary/        # Offline dictionary search & detail sheets
+    │   ├── library/           # Local & Online library, book groups, import flows
+    │   ├── navigation/        # HanzhiApp pager tabs & Navigation Compose host
+    │   ├── reader/            # Ruby text renderer, word & sentence popovers, audio bar
+    │   ├── settings/          # Appearance, Pinyin colors, TTS, and study settings
+    │   ├── theme/             # Material 3 color schemes & typography
+    │   └── wordbook/          # Decks, FSRS flashcard review, card browser, stats
+    └── util/                  # Pleco launcher and utility helpers
 ```
 
 ## Building & Testing
