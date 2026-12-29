@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -73,33 +76,101 @@ import com.hanzhi.ui.components.HskBadge
 import com.hanzhi.ui.components.ToneColoredPinyinText
 import com.hanzhi.util.PlecoLauncher
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DictionaryScreen(
     viewModel: DictionaryViewModel,
+    modifier: Modifier = Modifier
+) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        DictionaryContent(
+            viewModel = viewModel,
+            showHeader = true,
+            inSheetMode = false,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DictionaryContent(
+    viewModel: DictionaryViewModel,
+    showHeader: Boolean = true,
+    inSheetMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val queryText by viewModel.query.collectAsStateWithLifecycle()
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background
-    ) { innerPadding ->
-        Box(
+    if (inSheetMode && uiState.selectedEntry != null) {
+        val entry = uiState.selectedEntry!!
+        Column(modifier = modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = viewModel::closeEntryDetail,
+                    modifier = Modifier.testTag("in_reader_dict_detail_back")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back)
+                    )
+                }
+                Text(
+                    text = "Back to search",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            WordDetailSheetContent(
+                entry = entry,
+                examples = uiState.selectedExamples,
+                breakdown = uiState.selectedBreakdown,
+                decks = uiState.decks,
+                isSaved = uiState.savedHanziSet.contains(entry.hanzi),
+                isDark = isDark,
+                translatingSentence = uiState.translatingSentence,
+                translatedSentences = uiState.translatedSentences,
+                onSpeak = viewModel::speak,
+                onTranslate = viewModel::translateExample,
+                onAddToDeck = { deckId, ex ->
+                    viewModel.addEntryToDeck(entry, deckId, ex)
+                },
+                onRemove = {
+                    viewModel.toggleSave(entry)
+                }
+            )
+        }
+        return
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+                .widthIn(max = 760.dp),
+            contentPadding = PaddingValues(
+                top = if (showHeader) 12.dp else 4.dp,
+                bottom = 32.dp,
+                start = 16.dp,
+                end = 16.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 760.dp),
-                contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp, start = 16.dp, end = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            if (showHeader) {
                 item(key = "dict_header") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -119,6 +190,7 @@ fun DictionaryScreen(
                         )
                     }
                 }
+            }
 
                 item(key = "dict_feedback") {
                     AnimatedVisibility(visible = uiState.feedbackBanner != null) {
@@ -245,44 +317,46 @@ fun DictionaryScreen(
                 }
             }
         }
-    }
 
-    uiState.selectedEntry?.let { entry ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = viewModel::closeEntryDetail,
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            WordDetailSheetContent(
-                entry = entry,
-                examples = uiState.selectedExamples,
-                breakdown = uiState.selectedBreakdown,
-                decks = uiState.decks,
-                isSaved = uiState.savedHanziSet.contains(entry.hanzi),
-                isDark = isDark,
-                translatingSentence = uiState.translatingSentence,
-                translatedSentences = uiState.translatedSentences,
-                onSpeak = viewModel::speak,
-                onTranslate = viewModel::translateExample,
-                onAddToDeck = { deckId, ex ->
-                    viewModel.addEntryToDeck(entry, deckId, ex)
-                },
-                onRemove = {
-                    viewModel.toggleSave(entry)
-                }
-            )
+    if (!inSheetMode) {
+        uiState.selectedEntry?.let { entry ->
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = viewModel::closeEntryDetail,
+                sheetState = sheetState,
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
+                WordDetailSheetContent(
+                    entry = entry,
+                    examples = uiState.selectedExamples,
+                    breakdown = uiState.selectedBreakdown,
+                    decks = uiState.decks,
+                    isSaved = uiState.savedHanziSet.contains(entry.hanzi),
+                    isDark = isDark,
+                    translatingSentence = uiState.translatingSentence,
+                    translatedSentences = uiState.translatedSentences,
+                    onSpeak = viewModel::speak,
+                    onTranslate = viewModel::translateExample,
+                    onAddToDeck = { deckId, ex ->
+                        viewModel.addEntryToDeck(entry, deckId, ex)
+                    },
+                    onRemove = {
+                        viewModel.toggleSave(entry)
+                    }
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DictionaryResultRow(
     entry: DictionaryEntry,
     isSaved: Boolean,
     isDark: Boolean,
     onTap: (DictionaryEntry) -> Unit,
-    onSpeak: (String) -> Unit,
+    onSpeak: (String, String?) -> Unit,
     onToggleSave: (DictionaryEntry) -> Unit
 ) {
     val snippet = remember(entry.hanzi) {
@@ -305,12 +379,14 @@ private fun DictionaryResultRow(
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 val isLongHeadword = entry.hanzi.length > 4
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = entry.hanzi,
@@ -319,34 +395,21 @@ private fun DictionaryResultRow(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (isLongHeadword) Modifier.weight(1f, fill = false) else Modifier
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (!isLongHeadword) {
-                        ToneColoredPinyinText(
-                            pinyin = entry.pinyin,
-                            style = MaterialTheme.typography.titleSmall,
-                            useToneColors = true,
-                            isDark = isDark,
-                            fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                    if (entry.hskLevel in 1..7) {
-                        HskBadge(level = entry.hskLevel, compact = true)
-                    } else if (entry.frequencyTier in 1..3) {
-                        FrequencyBadge(tier = entry.frequencyTier, compact = true)
-                    }
-                }
-                if (isLongHeadword) {
                     ToneColoredPinyinText(
                         pinyin = entry.pinyin,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = if (isLongHeadword) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
                         useToneColors = true,
                         isDark = isDark,
                         fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2
                     )
+                    if (entry.hskLevel in 1..7) {
+                        HskBadge(level = entry.hskLevel, compact = true)
+                    } else if (entry.frequencyTier in 1..3) {
+                        FrequencyBadge(tier = entry.frequencyTier, compact = true)
+                    }
                 }
                 Text(
                     text = entry.definition,
@@ -366,7 +429,7 @@ private fun DictionaryResultRow(
                 }
             }
 
-            IconButton(onClick = { onSpeak(entry.hanzi) }) {
+            IconButton(onClick = { onSpeak(entry.hanzi, entry.pinyin) }) {
                 Icon(
                     imageVector = AppIcons.VolumeUp,
                     contentDescription = stringResource(R.string.cd_speak_word),
@@ -396,7 +459,7 @@ private fun WordDetailSheetContent(
     isDark: Boolean,
     translatingSentence: String?,
     translatedSentences: Map<String, String>,
-    onSpeak: (String) -> Unit,
+    onSpeak: (String, String?) -> Unit,
     onTranslate: (String) -> Unit,
     onAddToDeck: (String, ExampleSentence?) -> Unit,
     onRemove: () -> Unit
@@ -451,7 +514,7 @@ private fun WordDetailSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilledTonalButton(
-                    onClick = { onSpeak(entry.hanzi) },
+                    onClick = { onSpeak(entry.hanzi, entry.pinyin) },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier
@@ -552,7 +615,7 @@ private fun WordDetailSheetContent(
                                         }
                                     }
                                 }
-                                IconButton(onClick = { onSpeak(ex.chinese) }) {
+                                IconButton(onClick = { onSpeak(ex.chinese, null) }) {
                                     Icon(
                                         AppIcons.VolumeUp,
                                         contentDescription = "Speak example sentence",

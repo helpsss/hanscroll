@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.hanzhi.audio.ChineseTtsManager
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.dictionary.ExampleSentenceProvider
+import com.hanzhi.data.dictionary.KangxiRadicals
 import com.hanzhi.data.local.CardState
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardAutoPlayMode
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.Normalizer
 import java.util.Calendar
 
 private data class SessionReviewState(
@@ -49,6 +51,7 @@ private data class LocalWordbookState(
     val filter: WordFilter,
     val searchQuery: String,
     val importingHsk: Int?,
+    val importingRadicals: Boolean,
     val banner: String?,
     val session: SessionReviewState
 )
@@ -68,6 +71,7 @@ class WordbookViewModel(
     private val _filter = MutableStateFlow(WordFilter.ALL)
     private val _searchQuery = MutableStateFlow("")
     private val _importingHsk = MutableStateFlow<Int?>(null)
+    private val _importingRadicals = MutableStateFlow(false)
     private val _statusBanner = MutableStateFlow<String?>(null)
     private val _session = MutableStateFlow(SessionReviewState())
     private val undoStack = ArrayDeque<ReviewUndoSnapshot>()
@@ -95,18 +99,21 @@ class WordbookViewModel(
     private val localNavPart = combine(
         _activeTab, _activeDeckId, _browseDeckId, _filter, _searchQuery
     ) { tab, activeDeck, browseDeck, filter, query ->
-        LocalWordbookState(tab, activeDeck, browseDeck, filter, query, null, null, SessionReviewState())
+        LocalWordbookState(tab, activeDeck, browseDeck, filter, query, null, false, null, SessionReviewState())
     }
+
+    private val importingFlow = combine(_importingHsk, _importingRadicals) { hsk, rad -> hsk to rad }
 
     private val localState = combine(
         localNavPart,
-        _importingHsk,
+        importingFlow,
         _statusBanner,
         _session,
         ChineseDictionary.readyVersion
     ) { nav, importing, banner, session, _ ->
         nav.copy(
-            importingHsk = importing,
+            importingHsk = importing.first,
+            importingRadicals = importing.second,
             banner = banner,
             session = session
         )
@@ -196,6 +203,17 @@ class WordbookViewModel(
                 masteredCount = dWords.count { it.isMature }
             )
         }
+        val radicalWords = wordsByDeck[DeckIds.RADICALS].orEmpty()
+        val radicalsPack = RadicalsPackStatus(
+            availableCount = KangxiRadicals.all.size,
+            isInstalled = deckIdSet.contains(DeckIds.RADICALS),
+            addedCount = radicalWords.size,
+            dueCount = radicalWords.count {
+                !it.suspended && it.buriedUntil <= now &&
+                    (it.nextReviewAt <= now || (AnkiQueueBuilder.isLearning(it) && it.nextReviewAt <= learnAheadCutoff))
+            },
+            masteredCount = radicalWords.count { it.isMature }
+        )
 
         // Build Anki-faithful Recognition study queue with 20-minute Learn-Ahead rotation
         val scopedWords = if (local.activeDeckId == DeckIds.ALL) {
@@ -271,10 +289,12 @@ class WordbookViewModel(
             }
             val matchesQuery = trimmed.isEmpty() ||
                 word.hanzi.contains(trimmed) ||
+                Normalizer.normalize(word.hanzi, Normalizer.Form.NFKC).contains(trimmed) ||
                 word.pinyin.lowercase().contains(trimmed) ||
                 word.pinyinPlain.contains(trimmed) ||
                 word.definition.lowercase().contains(trimmed) ||
-                word.contextSentence.contains(trimmed)
+                word.contextSentence.contains(trimmed) ||
+                word.personalNote.lowercase().contains(trimmed)
             matchesDeck && matchesFilter && matchesQuery
         }
 
@@ -282,6 +302,7 @@ class WordbookViewModel(
         startupCache?.saveWordbookSnapshot(
             decks = deckSummaries,
             hskPacks = hskPacks,
+            radicalsPack = radicalsPack,
             stats = stats,
             studyQueue = queue,
             queueNewCount = queueResult.newCount,
@@ -298,6 +319,7 @@ class WordbookViewModel(
             searchQuery = local.searchQuery,
             decks = deckSummaries,
             hskPacks = hskPacks,
+            radicalsPack = radicalsPack,
             allWords = words,
             filteredWords = filtered,
             studyQueue = queue,
@@ -312,6 +334,7 @@ class WordbookViewModel(
             stats = stats,
             settings = settings,
             isImportingHskLevel = local.importingHsk,
+            isImportingRadicals = local.importingRadicals,
             statusBanner = local.banner
         )
     }.flowOn(Dispatchers.Default).stateIn(
@@ -324,6 +347,7 @@ class WordbookViewModel(
                 WordbookUiState(
                     decks = snap.decks,
                     hskPacks = snap.hskPacks,
+                    radicalsPack = snap.radicalsPack,
                     studyQueue = snap.studyQueuePreview,
                     queueNewCount = snap.queueNewCount,
                     queueLearnCount = snap.queueLearnCount,
@@ -442,12 +466,12 @@ class WordbookViewModel(
         _statusBanner.value = null
     }
 
-    fun speak(text: String) {
-        ttsManager.speakWord(text)
+    fun speak(text: String, pinyin: String? = null) {
+        ttsManager.speakWord(text, pinyin)
     }
 
     fun addHskDeck(level: Int) {
-        if (_importingHsk.value != null) return
+        if (_importingHsk.value != null || _importingRadicals.value) return
         viewModelScope.launch {
             _importingHsk.value = level
             try {
@@ -468,6 +492,29 @@ class WordbookViewModel(
             }
             val label = if (level == 7) "HSK 7–9" else "HSK $level"
             _statusBanner.value = "Removed $label deck."
+        }
+    }
+
+    fun addRadicalsDeck() {
+        if (_importingRadicals.value || _importingHsk.value != null) return
+        viewModelScope.launch {
+            _importingRadicals.value = true
+            try {
+                val count = wordbookRepository.addRadicalsDeck(settingsStore.current.flashcardNewCardsPerDay)
+                _statusBanner.value = "Added Kangxi Radicals deck ($count radicals)."
+            } finally {
+                _importingRadicals.value = false
+            }
+        }
+    }
+
+    fun removeRadicalsDeck(deleteAllCards: Boolean = false) {
+        viewModelScope.launch {
+            wordbookRepository.removeRadicalsDeck(deleteAllCards)
+            if (_activeDeckId.value == DeckIds.RADICALS) {
+                _activeDeckId.value = DeckIds.ALL
+            }
+            _statusBanner.value = "Removed Kangxi Radicals deck."
         }
     }
 

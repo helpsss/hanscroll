@@ -36,6 +36,7 @@ data class SelectedWordDetail(
     val isLookingUpDefinition: Boolean = false,
     val isLiveTranslation: Boolean = false,
     val isDetectedName: Boolean = false,
+    val isCustomName: Boolean = false,
     val characterBreakdown: List<CharacterBreakdownItem> = emptyList(),
     val parentWord: SelectedWordDetail? = null
 )
@@ -102,5 +103,10 @@ data class ReaderUiState(
     val downloadProgress: SeriesDownloadProgress? = null,
     val seriesChapters: List<SeriesChapterEntity> = emptyList(),
     val offlineBookChapters: List<GroupedChapterItem> = emptyList(),
+    val seriesNameKey: String = "",
+    val seriesDisplayName: String = "",
+    val autoDetectedNames: List<String> = emptyList(),
+    val customSeriesNames: List<String> = emptyList(),
+    val excludedSeriesNames: List<String> = emptyList(),
     val isLoading: Boolean = true
 )

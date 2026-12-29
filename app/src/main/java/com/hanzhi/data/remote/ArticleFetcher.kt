@@ -14,6 +14,7 @@ data class FetchedArticle(
     val body: String,
     val sourceUrl: String,
     val bookTitle: String = "",
+    val author: String = "",
     val coverUrl: String = "",
     val nextChapterUrl: String = "",
     val prevChapterUrl: String = "",
@@ -132,6 +133,21 @@ class ArticleFetcher {
         }
     }
 
+    private fun extractMetaContent(html: String, vararg names: String): String {
+        val joined = names.joinToString("|") { Regex.escape(it) }
+        val patterns = listOf(
+            """<meta[^>]+(?:property|name)\s*=\s*["'](?:$joined)["'][^>]+content\s*=\s*["']([^"']+)["']""",
+            """<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]+(?:property|name)\s*=\s*["'](?:$joined)["']"""
+        )
+        for (pat in patterns) {
+            val found = Regex(pat, RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+            if (!found.isNullOrBlank()) {
+                return decodeEntities(found).trim()
+            }
+        }
+        return ""
+    }
+
     private fun extractReadableArticle(html: String, url: String): FetchedArticle {
         val titleMatch = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             .find(html)
@@ -140,39 +156,68 @@ class ArticleFetcher {
             ?.let(::decodeEntities)
             ?.trim()
             .orEmpty()
-        val rawTitle = ChapterGrouping.cleanChapterTitle(
-            fullDocTitle
-                .substringBefore(" - ")
-                .substringBefore(" | ")
-                .substringBefore("_")
-                .trim()
-        ).ifBlank { "Imported Web Article" }
 
-        // Prefer <title> book name (e.g. "第一章 初入_玄鉴仙族_起点中文网" or "《玄鉴仙族》") and explicit bookInfo.bookName
-        // BEFORE broad JSON scanning, without splitting hyphenated English words like "High-Speed Rail Travel".
-        var bookTitle = ""
-        val guillemet = Regex("""《([^《》]{1,40})》""").find(fullDocTitle)?.groupValues?.get(1)?.trim()
-        if (!guillemet.isNullOrBlank()) {
-            bookTitle = guillemet
-        } else {
-            val parts = fullDocTitle.split(Regex("""[|_]|\s+[-–—]\s+"""))
-                .map { it.trim() }
-                .filter { p ->
-                    p.length >= 2 && !Regex("(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录)").containsMatchIn(p)
-                }
-            if (parts.size >= 2) {
-                val alt = if (parts[0] == rawTitle) parts[1] else parts[0]
-                if (alt != rawTitle && alt.length <= 45) bookTitle = alt
-            }
+        // 1. Prefer structured OpenGraph novel metadata & embedded SSR JSON (Qidian / web-novel sites)
+        var bookTitle = extractMetaContent(html, "og:novel:book_name", "og:novel:title")
+        var author = extractMetaContent(html, "og:novel:author", "author")
+        var chapterTitle = extractMetaContent(html, "og:novel:chapter_name")
+
+        if (chapterTitle.isBlank()) {
+            chapterTitle = Regex("""["']chapterInfo["']\s*:\s*\{[^\}]{0,600}["'](?:chapterName|cName|title)["']\s*:\s*["']([^"']{1,80})["']""")
+                .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
+        }
+        if (chapterTitle.isBlank()) {
+            chapterTitle = Regex("""["'](?:chapterName|cName)["']\s*:\s*["']([^"']{1,80})["']""")
+                .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
         }
         if (bookTitle.isBlank()) {
-            bookTitle = Regex("""["']bookInfo["']\s*:\s*\{[^\}]{0,400}["'](?:bookName|bookTitle|novelName)["']\s*:\s*["']([^"']{1,60})["']""")
+            bookTitle = Regex("""["']bookInfo["']\s*:\s*\{[^\}]{0,500}["'](?:bookName|bookTitle|novelName)["']\s*:\s*["']([^"']{1,60})["']""")
                 .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
         }
         if (bookTitle.isBlank()) {
             bookTitle = Regex("""["'](?:bookName|bookTitle|novelName)["']\s*:\s*["']([^"']{1,60})["']""")
                 .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
         }
+        if (author.isBlank()) {
+            author = Regex("""["'](?:authorName|author)["']\s*:\s*["']([^"']{1,40})["']""")
+                .find(html)?.groupValues?.get(1)?.let(::decodeEntities)?.trim().orEmpty()
+        }
+
+        // 2. Clean heading <h1> inside body when structured chapterName isn't present
+        if (chapterTitle.isBlank()) {
+            val h1 = Regex("""<h1[^>]*>(.*?)</h1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(html)?.groupValues?.get(1)
+                ?.let(::stripHtmlTags)
+                ?.let(::decodeEntities)
+                ?.replace(Regex("\\s+"), " ")
+                ?.trim()
+                .orEmpty()
+            if (h1.length in 2..80 && !ChapterGrouping.isSeoBoilerplateTitle(h1)) {
+                chapterTitle = h1
+            }
+        }
+
+        // 3. Fallback to <title> (without breaking hyphenated English titles like "High-Speed Rail Travel")
+        val fallbackDocTitle = fullDocTitle
+            .substringBefore(" - ")
+            .substringBefore(" | ")
+            .substringBefore("_")
+            .trim()
+        if (bookTitle.isBlank()) {
+            val guillemet = Regex("""《([^《》]{1,40})》""").find(fullDocTitle)?.groupValues?.get(1)?.trim()
+            if (!guillemet.isNullOrBlank()) {
+                bookTitle = guillemet
+            } else if (!ChapterGrouping.isSeoBoilerplateTitle(fullDocTitle)) {
+                val parts = fullDocTitle.split(Regex("""[|_]|\s+[-–—]\s+"""))
+                    .map { it.trim() }
+                    .filter { p -> p.length >= 2 && !ChapterGrouping.isSeoBoilerplateTitle(p) }
+                if (parts.size >= 2) {
+                    val alt = if (parts[0] == fallbackDocTitle) parts[1] else parts[0]
+                    if (alt != fallbackDocTitle && alt.length <= 45) bookTitle = alt
+                }
+            }
+        }
+        val rawTitleCandidate = chapterTitle.ifBlank { fullDocTitle.ifBlank { fallbackDocTitle } }
 
         // Extract next / previous chapter links BEFORE stripping <nav>/<footer>
         var nextUrl = ""
@@ -243,18 +288,19 @@ class ArticleFetcher {
             .replace(Regex("<(script|style|noscript|svg|nav|header|footer|aside|form)[^>]*>.*?</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), "\n")
             .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
 
-        // Prefer novel chapter containers (Qidian + common Chinese web-novel sites)
+        // Prefer non-nested semantic containers first; avoid truncating nested <div> containers on short stories
         val containerPatterns = listOf(
-            """<div[^>]*class=["'][^"']*read-content[^"']*["'][^>]*>(.*?)</div>""",
             """<main[^>]*class=["'][^"']*content[^"']*["'][^>]*>(.*?)</main>""",
-            """<div[^>]*id=["']?(?:chaptercontent|content|nr1)["']?[^>]*>(.*?)</div>""",
             """<article[^>]*>(.*?)</article>""",
-            """<main[^>]*>(.*?)</main>"""
+            """<main[^>]*>(.*?)</main>""",
+            """<div[^>]*class=["'][^"']*read-content[^"']*["'][^>]*>(.*?)</div>""",
+            """<div[^>]*id=["']?(?:chaptercontent|content|nr1)["']?[^>]*>(.*?)</div>"""
         )
         for (pat in containerPatterns) {
             val found = Regex(pat, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
                 .find(cleaned)?.groupValues?.get(1)
-            if (found != null && found.length > 180) {
+            val cjkLen = found?.count { it in '\u4E00'..'\u9FFF' } ?: 0
+            if (found != null && cjkLen >= 15) {
                 cleaned = found
                 break
             }
@@ -265,8 +311,9 @@ class ArticleFetcher {
             .map { decodeEntities(stripHtmlTags(it.groupValues[2])).replace(Regex("\\s+"), " ").trim() }
             .filter { it.length >= 4 && !it.contains("下载起点") && !it.contains("打开App") }
             .toList()
+        val paragraphCjkCount = paragraphs.sumOf { p -> p.count { it in '\u4E00'..'\u9FFF' } }
 
-        val rawBody = if (paragraphs.size >= 2) {
+        val rawBody = if (paragraphs.size >= 2 || (paragraphs.isNotEmpty() && paragraphCjkCount >= 15)) {
             paragraphs.joinToString("\n\n")
         } else {
             val withBreaks = cleaned.replace(Regex("<(br|p|div|/p|/div|/li|/h[1-6])[^>]*>", RegexOption.IGNORE_CASE), "\n")
@@ -277,7 +324,19 @@ class ArticleFetcher {
                 .filter { it.length >= 6 && !it.contains("下载起点") }
                 .joinToString("\n\n")
         }
-        val body = ChapterGrouping.sanitizeExtractedBody(rawBody)
+        var body = ChapterGrouping.sanitizeExtractedBody(rawBody)
+        val bodyLines = body.split("\n\n").filter { it.isNotBlank() }
+        val cleanedMeta = ChapterGrouping.cleanWebTitleMetadata(
+            rawTitle = rawTitleCandidate,
+            rawBookTitle = bookTitle,
+            rawAuthor = author,
+            bodyFirstLine = bodyLines.firstOrNull().orEmpty()
+        )
+        if (bodyLines.size >= 2 &&
+            ChapterGrouping.cleanChapterTitle(bodyLines.first()) == cleanedMeta.chapterTitle
+        ) {
+            body = bodyLines.drop(1).joinToString("\n\n")
+        }
 
         val isVipLocked = isQidian && body.length < 350 &&
             (html.contains("订阅本章") || html.contains("VIP章节") || html.contains("开通会员"))
@@ -287,10 +346,11 @@ class ArticleFetcher {
         val extractedCoverUrl = extractCoverUrl(html, url)
 
         return FetchedArticle(
-            title = rawTitle.take(80),
+            title = cleanedMeta.chapterTitle.ifBlank { "Imported Web Article" }.take(80),
             body = body.take(60_000),
             sourceUrl = url,
-            bookTitle = bookTitle.take(60),
+            bookTitle = cleanedMeta.bookTitle.take(60),
+            author = cleanedMeta.author.take(40),
             coverUrl = extractedCoverUrl,
             nextChapterUrl = validatedNext,
             prevChapterUrl = validatedPrev,

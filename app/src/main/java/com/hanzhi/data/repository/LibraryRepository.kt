@@ -12,6 +12,8 @@ import com.hanzhi.data.local.ChapterGrouping
 import com.hanzhi.data.local.SeriesChapterDao
 import com.hanzhi.data.local.SeriesChapterEntity
 import com.hanzhi.data.local.SeriesDao
+import com.hanzhi.data.local.SeriesNameDao
+import com.hanzhi.data.local.SeriesNameEntity
 import com.hanzhi.data.local.StarterLibrary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -22,12 +24,51 @@ class LibraryRepository(
     private val seriesDao: SeriesDao,
     private val seriesChapterDao: SeriesChapterDao,
     private val articleSegmentCacheDao: ArticleSegmentCacheDao,
+    private val seriesNameDao: SeriesNameDao,
     private val statsTracker: DailyStatsTracker,
     private val seriesRepository: SeriesRepository
 ) {
     val articleSummaries: Flow<List<ArticleSummary>> = articleDao.observeSummaries()
     val articleCount: Flow<Int> = articleDao.observeCount()
     val recentStats = statsTracker.recentStats
+
+    fun observeSeriesNames(seriesKey: String): Flow<List<SeriesNameEntity>> =
+        seriesNameDao.observeForSeries(seriesKey)
+
+    suspend fun getSeriesNames(seriesKey: String): List<SeriesNameEntity> =
+        withContext(Dispatchers.IO) { seriesNameDao.getForSeries(seriesKey) }
+
+    suspend fun addCustomSeriesName(seriesKey: String, name: String) = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (seriesKey.isBlank() || clean.length !in 2..6) return@withContext
+        seriesNameDao.upsert(
+            SeriesNameEntity(
+                seriesKey = seriesKey,
+                name = clean,
+                isExcluded = false,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun excludeSeriesName(seriesKey: String, name: String) = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (seriesKey.isBlank() || clean.length !in 2..6) return@withContext
+        seriesNameDao.upsert(
+            SeriesNameEntity(
+                seriesKey = seriesKey,
+                name = clean,
+                isExcluded = true,
+                createdAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun removeSeriesNameOverride(seriesKey: String, name: String) = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (seriesKey.isBlank() || clean.isEmpty()) return@withContext
+        seriesNameDao.delete(seriesKey, clean)
+    }
 
     fun observeArticle(id: Long): Flow<ArticleEntity?> = articleDao.observeById(id)
 
@@ -161,7 +202,8 @@ class LibraryRepository(
         seriesId: Long? = null,
         chapterIndex: Int = -1,
         coverUrl: String = "",
-        markAsReadNow: Boolean = true
+        markAsReadNow: Boolean = true,
+        isBookmarked: Boolean = false
     ): Long {
         val cleanUrl = sourceUrl.trim()
         val cleanNext = if (ChapterGrouping.isValidChapterUrl(nextChapterUrl, cleanUrl)) nextChapterUrl.trim() else ""
@@ -189,7 +231,12 @@ class LibraryRepository(
                     !incomingTitleIsGeneric -> incomingTitle
                     else -> existingCleanTitle.ifBlank { incomingTitle.ifBlank { existing.title } }
                 }
-                val finalBookTitle = existing.englishTitle.trim().ifBlank { incomingBookTitle }
+                val existingBook = existing.englishTitle.trim()
+                val finalBookTitle = if (existingBook.isBlank() || ChapterGrouping.isSeoBoilerplateTitle(existingBook)) {
+                    incomingBookTitle.ifBlank { existingBook }
+                } else {
+                    existingBook
+                }
                 val finalAuthor = existing.author.trim().ifBlank { author.trim() }
                 val existingCleanBody = ChapterGrouping.sanitizeExtractedBody(existing.body)
                 val finalBody = when {
@@ -206,6 +253,7 @@ class LibraryRepository(
                     body = finalBody,
                     characterCount = finalChars,
                     estimatedMinutes = PinyinUtils.estimateReadingMinutes(finalChars),
+                    isBookmarked = existing.isBookmarked || isBookmarked,
                     nextChapterUrl = cleanNext.ifBlank { existing.nextChapterUrl },
                     prevChapterUrl = cleanPrev.ifBlank { existing.prevChapterUrl },
                     seriesId = seriesId ?: existing.seriesId,
@@ -243,7 +291,7 @@ class LibraryRepository(
             estimatedMinutes = PinyinUtils.estimateReadingMinutes(cjkCount),
             scrollProgress = 0f,
             currentParagraphIndex = 0,
-            isBookmarked = false,
+            isBookmarked = isBookmarked,
             isImported = true,
             nextChapterUrl = cleanNext,
             prevChapterUrl = cleanPrev,
@@ -341,5 +389,6 @@ class LibraryRepository(
         title.isBlank() ||
             title.equals("Web Chapter", ignoreCase = true) ||
             title.equals("Imported Web Article", ignoreCase = true) ||
-            title.equals("Untitled", ignoreCase = true)
+            title.equals("Untitled", ignoreCase = true) ||
+            ChapterGrouping.isSeoBoilerplateTitle(title)
 }

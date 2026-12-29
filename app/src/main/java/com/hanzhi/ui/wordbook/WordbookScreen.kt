@@ -240,6 +240,8 @@ fun WordbookScreen(
                                 },
                                 onAddHskDeck = viewModel::addHskDeck,
                                 onRemoveHskDeck = { level -> viewModel.removeHskDeck(level, deleteAllCards = false) },
+                                onAddRadicalsDeck = viewModel::addRadicalsDeck,
+                                onRemoveRadicalsDeck = { viewModel.removeRadicalsDeck(deleteAllCards = false) },
                                 onDeleteCustomDeck = viewModel::deleteCustomDeck,
                                 onCreateDeckClick = { showCreateDeckDialog = true },
                                 onOpenDeckOptions = { deckId -> optionsDeckId = deckId ?: DeckIds.ALL },
@@ -386,7 +388,7 @@ fun WordbookScreen(
                                                 onTap = { statsCard = word },
                                                 onEdit = { editingCard = word },
                                                 onToggleSuspend = { viewModel.toggleSuspendCard(word) },
-                                                onSpeak = { viewModel.speak(word.hanzi) },
+                                                onSpeak = { viewModel.speak(word.hanzi, word.pinyin) },
                                                 onDelete = { viewModel.deleteWord(word.hanzi) }
                                             )
                                         }

@@ -23,10 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -37,7 +41,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,11 +69,15 @@ internal fun ReaderTopChrome(
     showAudioBar: Boolean,
     onBack: () -> Unit,
     onOpenWebView: (String) -> Unit,
+    onShowDictionarySheet: () -> Unit,
+    onShowSeriesNamesSheet: () -> Unit,
     onShowOfflineSheet: () -> Unit,
     onToggleBookmark: () -> Unit,
     onToggleAudioBar: () -> Unit,
     onShowSettingsSheet: () -> Unit
 ) {
+    var showOverflowMenu by remember { mutableStateOf(false) }
+
     Surface(
         color = palette.surface.copy(alpha = 0.96f),
         shadowElevation = 2.dp,
@@ -109,38 +119,15 @@ internal fun ReaderTopChrome(
                 val isOnlineChapter = webViewUrl.isNotBlank() ||
                     article.seriesId != null ||
                     uiState.nextChapterUrl.isNotBlank()
-                if (webViewUrl.isNotBlank()) {
-                    IconButton(
-                        onClick = { onOpenWebView(webViewUrl) },
-                        modifier = Modifier.testTag("reader_open_webview_button")
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Public,
-                            contentDescription = "Open chapter in WebView",
-                            tint = palette.text
-                        )
-                    }
-                }
-                if (isOnlineChapter) {
-                    val dlRunning = uiState.downloadProgress?.isFinished == false
-                    IconButton(
-                        onClick = onShowOfflineSheet,
-                        modifier = Modifier.testTag("reader_download_button")
-                    ) {
-                        if (dlRunning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = AppIcons.Download,
-                                contentDescription = "Offline chapters and download ahead",
-                                tint = palette.text
-                            )
-                        }
-                    }
+                IconButton(
+                    onClick = onShowDictionarySheet,
+                    modifier = Modifier.testTag("reader_dictionary_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "Open Dictionary",
+                        tint = palette.text
+                    )
                 }
                 IconButton(
                     onClick = onToggleBookmark,
@@ -171,6 +158,74 @@ internal fun ReaderTopChrome(
                         contentDescription = stringResource(R.string.cd_reader_settings),
                         tint = palette.text
                     )
+                }
+                Box {
+                    val dlRunning = uiState.downloadProgress?.isFinished == false
+                    IconButton(
+                        onClick = { showOverflowMenu = true },
+                        modifier = Modifier.testTag("reader_more_menu_button")
+                    ) {
+                        if (dlRunning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "More reader tools",
+                                tint = palette.text
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Character Names") },
+                            onClick = {
+                                showOverflowMenu = false
+                                onShowSeriesNamesSheet()
+                            },
+                            modifier = Modifier.testTag("reader_menu_character_names")
+                        )
+                        if (isOnlineChapter) {
+                            DropdownMenuItem(
+                                text = { Text(if (dlRunning) "Downloading chapters…" else "Offline Chapters") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = AppIcons.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onShowOfflineSheet()
+                                },
+                                modifier = Modifier.testTag("reader_download_button")
+                            )
+                        }
+                        if (webViewUrl.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("Open in Browser") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = AppIcons.Public,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenWebView(webViewUrl)
+                                },
+                                modifier = Modifier.testTag("reader_open_webview_button")
+                            )
+                        }
+                    }
                 }
             }
             ScrollProgressBar(

@@ -62,6 +62,15 @@ data class HskPackStatus(
 )
 
 @Immutable
+data class RadicalsPackStatus(
+    val availableCount: Int = 214,
+    val isInstalled: Boolean = false,
+    val addedCount: Int = 0,
+    val dueCount: Int = 0,
+    val masteredCount: Int = 0
+)
+
+@Immutable
 data class StudyStatsSummary(
     val reviewedToday: Int = 0,
     val retentionPercent: Int = 0,
@@ -80,6 +89,7 @@ data class WordbookUiState(
     val searchQuery: String = "",
     val decks: List<DeckSummary> = emptyList(),
     val hskPacks: List<HskPackStatus> = emptyList(),
+    val radicalsPack: RadicalsPackStatus = RadicalsPackStatus(),
     val allWords: List<SavedWordEntity> = emptyList(),
     val filteredWords: List<SavedWordEntity> = emptyList(),
     val studyQueue: List<SavedWordEntity> = emptyList(),
@@ -94,5 +104,6 @@ data class WordbookUiState(
     val stats: StudyStatsSummary = StudyStatsSummary(),
     val settings: ReaderSettings = ReaderSettings(),
     val isImportingHskLevel: Int? = null,
+    val isImportingRadicals: Boolean = false,
     val statusBanner: String? = null
 )

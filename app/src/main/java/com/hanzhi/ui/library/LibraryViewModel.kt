@@ -178,6 +178,8 @@ class LibraryViewModel(
             )
         val onlineList = articles.filter { isOnlineArticle(it) }
         val allOnlineGroups = ChapterGrouping.groupOnlineArticles(onlineList, sb.series)
+        val savedOnlineGroups = allOnlineGroups.filter { it.isBookmarked || it.seriesId != null }
+        val savedOnlineArticleIds = savedOnlineGroups.flatMap { it.articleIds }.toHashSet()
         val trimmed = qs.query.trim().lowercase()
 
         val filteredLocal = localList.filter { article ->
@@ -197,7 +199,7 @@ class LibraryViewModel(
             matchesFilter && matchesQuery
         }
 
-        val filteredGroups = allOnlineGroups.filter { group ->
+        val filteredGroups = savedOnlineGroups.filter { group ->
             val matchesFilter = when (qs.filter) {
                 LibraryFilter.ALL -> true
                 LibraryFilter.HSK_1_2 -> group.hskLevel in 1..2
@@ -229,11 +231,11 @@ class LibraryViewModel(
         }
 
         val continueItem = articles
-            .filter { it.lastReadAt > 0L || it.scrollProgress > 0f }
+            .filter { (!isOnlineArticle(it) || it.id in savedOnlineArticleIds) && (it.lastReadAt > 0L || it.scrollProgress > 0f) }
             .maxByOrNull { it.lastReadAt }
 
         val continueGroup = if (continueItem != null && isOnlineArticle(continueItem)) {
-            allOnlineGroups.firstOrNull { g -> g.chapters.any { it.article.id == continueItem.id } }
+            savedOnlineGroups.firstOrNull { g -> g.chapters.any { it.article.id == continueItem.id } }
         } else null
         val continueChapterLabel = continueGroup?.chapters
             ?.firstOrNull { it.article.id == continueItem?.id }
@@ -242,16 +244,16 @@ class LibraryViewModel(
         val continueBookTitle = continueGroup?.bookTitle.orEmpty()
         val continueCoverKey = continueGroup?.coverKey.orEmpty()
 
-        val ungroupedSeriesCount = sb.series.count { s -> allOnlineGroups.none { it.seriesId == s.id } }
+        val ungroupedSeriesCount = sb.series.count { s -> savedOnlineGroups.none { it.seriesId == s.id } }
 
         return LibraryUiState(
             articles = articles,
             localArticles = localList,
-            onlineArticles = onlineList,
+            onlineArticles = onlineList.filter { it.id in savedOnlineArticleIds },
             filteredArticles = filteredLocal,
-            onlineBookGroups = allOnlineGroups,
+            onlineBookGroups = savedOnlineGroups,
             filteredOnlineGroups = filteredGroups,
-            selectedBookGroup = allOnlineGroups.firstOrNull { it.groupKey == sb.selectedBookGroupKey },
+            selectedBookGroup = savedOnlineGroups.firstOrNull { it.groupKey == sb.selectedBookGroupKey },
             series = sb.series,
             filteredSeries = filteredSeries,
             selectedSeries = sb.selectedSeries,
@@ -264,7 +266,7 @@ class LibraryViewModel(
             selectedSection = qs.section,
             selectedFilter = qs.filter,
             localCount = localList.size,
-            onlineCount = allOnlineGroups.size + ungroupedSeriesCount,
+            onlineCount = savedOnlineGroups.size + ungroupedSeriesCount,
             searchQuery = qs.query,
             savedWordCount = savedCount,
             isFetchingUrl = fetchState.first,
@@ -437,15 +439,18 @@ class LibraryViewModel(
     ) {
         if (body.isBlank()) return
         val previewCover = _fetchedPreview.value?.coverUrl.orEmpty()
+        val previewAuthor = _fetchedPreview.value?.author.orEmpty()
         viewModelScope.launch {
             val id = libraryRepository.importArticle(
                 title = title,
                 englishTitle = englishTitle,
+                author = previewAuthor,
                 body = body,
                 sourceUrl = sourceUrl,
                 category = if (sourceUrl.isNotBlank()) "Web" else "Pasted",
                 hskLevel = hskLevel,
-                coverUrl = previewCover
+                coverUrl = previewCover,
+                isBookmarked = sourceUrl.isNotBlank()
             )
             clearFetchState()
             onCreated(id)

@@ -311,7 +311,7 @@ class BrowserViewModel(
             return
         }
 
-        if (cjkCount < 40 || body.isBlank()) {
+        if (cjkCount < 15 || body.isBlank()) {
             _uiState.update {
                 it.copy(
                     isExtracting = false,
@@ -321,15 +321,23 @@ class BrowserViewModel(
             return
         }
 
+        val firstLine = body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        val cleanedMeta = com.hanzhi.data.local.ChapterGrouping.cleanWebTitleMetadata(
+            rawTitle = title.ifBlank { _uiState.value.pageTitle },
+            rawBookTitle = bookTitle,
+            rawAuthor = author,
+            bodyFirstLine = firstLine
+        )
+
         val isQidian = sourceUrl.contains("qidian.com", ignoreCase = true)
         val estimatedHsk = estimateHskFromLengthAndSource(cjkCount, isQidian)
 
         viewModelScope.launch {
             val articleId = libraryRepository.importArticle(
-                title = title.ifBlank { _uiState.value.pageTitle.ifBlank { "Web Chapter" } },
+                title = cleanedMeta.chapterTitle.ifBlank { "Web Chapter" },
                 body = body,
-                englishTitle = bookTitle,
-                author = author,
+                englishTitle = cleanedMeta.bookTitle,
+                author = cleanedMeta.author,
                 sourceUrl = sourceUrl,
                 category = if (isQidian) "Qidian" else "Web",
                 hskLevel = estimatedHsk,

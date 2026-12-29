@@ -3,6 +3,7 @@ package com.hanzhi.data.local
 import android.content.Context
 import com.hanzhi.ui.wordbook.DeckSummary
 import com.hanzhi.ui.wordbook.HskPackStatus
+import com.hanzhi.ui.wordbook.RadicalsPackStatus
 import com.hanzhi.ui.wordbook.StudyStatsSummary
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +17,7 @@ data class LibraryStartupSnapshot(
 data class WordbookStartupSnapshot(
     val decks: List<DeckSummary>,
     val hskPacks: List<HskPackStatus>,
+    val radicalsPack: RadicalsPackStatus,
     val stats: StudyStatsSummary,
     val studyQueuePreview: List<SavedWordEntity>,
     val queueNewCount: Int,
@@ -249,6 +251,15 @@ class StartupSnapshotCache(context: Context) {
                 )
             }
 
+            val radObj = root.optJSONObject("radicalsPack")
+            val radicalsPack = RadicalsPackStatus(
+                availableCount = radObj?.optInt("availableCount", 214) ?: 214,
+                isInstalled = radObj?.optBoolean("isInstalled", false) ?: false,
+                addedCount = radObj?.optInt("addedCount", 0) ?: 0,
+                dueCount = radObj?.optInt("dueCount", 0) ?: 0,
+                masteredCount = radObj?.optInt("masteredCount", 0) ?: 0
+            )
+
             val statsObj = root.optJSONObject("stats")
             val forecastArr = statsObj?.optJSONArray("forecast7Days")
             val labelsArr = statsObj?.optJSONArray("forecastLabels")
@@ -305,6 +316,7 @@ class StartupSnapshotCache(context: Context) {
             WordbookStartupSnapshot(
                 decks = decks,
                 hskPacks = packs,
+                radicalsPack = radicalsPack,
                 stats = stats,
                 studyQueuePreview = queuePreview,
                 queueNewCount = root.optInt("queueNewCount", 0),
@@ -319,6 +331,7 @@ class StartupSnapshotCache(context: Context) {
     fun saveWordbookSnapshot(
         decks: List<DeckSummary>,
         hskPacks: List<HskPackStatus>,
+        radicalsPack: RadicalsPackStatus,
         stats: StudyStatsSummary,
         studyQueue: List<SavedWordEntity>,
         queueNewCount: Int,
@@ -327,7 +340,8 @@ class StartupSnapshotCache(context: Context) {
     ) {
         if (decks.isEmpty()) return
         val topCards = studyQueue.take(3)
-        var fp = queueNewCount * 31 + queueLearnCount * 17 + queueReviewCount * 13 + stats.reviewedToday
+        var fp = queueNewCount * 31 + queueLearnCount * 17 + queueReviewCount * 13 + stats.reviewedToday +
+            (if (radicalsPack.isInstalled) 997 else 0) + radicalsPack.dueCount * 11
         for (d in decks) {
             fp = fp * 31 + d.deck.id.hashCode() + d.totalCount * 7 + d.totalDueNow
         }
@@ -384,6 +398,16 @@ class StartupSnapshotCache(context: Context) {
                 )
             }
             root.put("hskPacks", packsArr)
+            root.put(
+                "radicalsPack",
+                JSONObject().apply {
+                    put("availableCount", radicalsPack.availableCount)
+                    put("isInstalled", radicalsPack.isInstalled)
+                    put("addedCount", radicalsPack.addedCount)
+                    put("dueCount", radicalsPack.dueCount)
+                    put("masteredCount", radicalsPack.masteredCount)
+                }
+            )
 
             val statsObj = JSONObject().apply {
                 put("reviewedToday", stats.reviewedToday)

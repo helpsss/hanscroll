@@ -298,3 +298,19 @@ interface ArticleSegmentCacheDao {
     @Query("DELETE FROM article_segment_cache WHERE articleId IN (:ids)")
     suspend fun deleteByArticleIds(ids: List<Long>)
 }
+
+@Dao
+interface SeriesNameDao {
+    @Query("SELECT * FROM series_character_names WHERE seriesKey = :seriesKey ORDER BY createdAt ASC")
+    fun observeForSeries(seriesKey: String): Flow<List<SeriesNameEntity>>
+
+    @Query("SELECT * FROM series_character_names WHERE seriesKey = :seriesKey ORDER BY createdAt ASC")
+    suspend fun getForSeries(seriesKey: String): List<SeriesNameEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: SeriesNameEntity)
+
+    @Query("DELETE FROM series_character_names WHERE seriesKey = :seriesKey AND name = :name")
+    suspend fun delete(seriesKey: String, name: String)
+}
+

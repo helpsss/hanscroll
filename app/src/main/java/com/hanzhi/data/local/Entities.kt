@@ -145,6 +145,7 @@ data class SeriesChapterEntity(
 object DeckIds {
     const val SAVED = "saved"
     const val ALL = "all"
+    const val RADICALS = "radicals_214"
     fun hsk(level: Int) = "hsk_$level"
 }
 
@@ -288,3 +289,17 @@ data class ArticleSegmentCacheEntity(
         return result
     }
 }
+
+@Immutable
+@Entity(
+    tableName = "series_character_names",
+    primaryKeys = ["seriesKey", "name"],
+    indices = [Index(value = ["seriesKey"])]
+)
+data class SeriesNameEntity(
+    val seriesKey: String,
+    val name: String,
+    val isExcluded: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+

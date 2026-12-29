@@ -69,6 +69,8 @@ fun ReaderSettingsSheet(
     onSelectSolidPinyinColor: (Long) -> Unit,
     onSelectTonePinyinColor: (Int, Long) -> Unit,
     onResetPinyinColors: () -> Unit,
+    characterNamesCount: Int = 0,
+    onOpenSeriesNames: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -244,6 +246,42 @@ fun ReaderSettingsSheet(
                 )
             }
             ToggleRow("Common+ everyday words (SUBTLEX-CH)", settings.showCommonFreqUnderlines, onToggleCommonFreqUnderlines)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .clickable(onClick = onOpenSeriesNames)
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
+                    .testTag("settings_manage_names_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Character Names",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = if (characterNamesCount > 0) {
+                            "$characterNamesCount active in this chapter · add or exclude"
+                        } else {
+                            "Add unrecognized names or remove false positives"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = "Manage",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }

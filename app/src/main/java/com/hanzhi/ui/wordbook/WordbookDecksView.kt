@@ -61,6 +61,8 @@ fun WordbookDecksView(
     onStudyDeck: (String) -> Unit,
     onAddHskDeck: (Int) -> Unit,
     onRemoveHskDeck: (Int) -> Unit,
+    onAddRadicalsDeck: () -> Unit,
+    onRemoveRadicalsDeck: () -> Unit,
     onDeleteCustomDeck: (String) -> Unit,
     onCreateDeckClick: () -> Unit,
     onOpenDeckOptions: (String?) -> Unit,
@@ -204,6 +206,7 @@ fun WordbookDecksView(
                     onDelete = {
                         when {
                             summary.deck.hskLevel in 1..7 -> onRemoveHskDeck(summary.deck.hskLevel)
+                            summary.deck.id == DeckIds.RADICALS -> onRemoveRadicalsDeck()
                             summary.deck.id != DeckIds.SAVED -> onDeleteCustomDeck(summary.deck.id)
                         }
                     }
@@ -212,26 +215,42 @@ fun WordbookDecksView(
 
             item(key = "hsk_section_header") {
                 Text(
-                    text = "HSK 3.0 Decks",
+                    text = "HSK 3.0 & Radical Decks",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
 
-            items(uiState.hskPacks.chunked(2), key = { row -> row.joinToString("_") { "hsk_${it.level}" } }) { rowPacks ->
+            val starterPacks: List<StarterPackItem> =
+                uiState.hskPacks.map { StarterPackItem.Hsk(it) } +
+                    StarterPackItem.Radicals(uiState.radicalsPack)
+
+            items(
+                starterPacks.chunked(2),
+                key = { row -> row.joinToString("_") { it.itemKey } }
+            ) { rowPacks ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    rowPacks.forEach { pack ->
-                        HskPackCard(
-                            pack = pack,
-                            isImporting = uiState.isImportingHskLevel == pack.level,
-                            onAdd = { onAddHskDeck(pack.level) },
-                            onStudy = { onStudyDeck(DeckIds.hsk(pack.level)) },
-                            modifier = Modifier.weight(1f)
-                        )
+                    rowPacks.forEach { item ->
+                        when (item) {
+                            is StarterPackItem.Hsk -> HskPackCard(
+                                pack = item.pack,
+                                isImporting = uiState.isImportingHskLevel == item.pack.level,
+                                onAdd = { onAddHskDeck(item.pack.level) },
+                                onStudy = { onStudyDeck(DeckIds.hsk(item.pack.level)) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            is StarterPackItem.Radicals -> RadicalsPackCard(
+                                pack = item.pack,
+                                isImporting = uiState.isImportingRadicals,
+                                onAdd = onAddRadicalsDeck,
+                                onStudy = { onStudyDeck(DeckIds.RADICALS) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                     if (rowPacks.size == 1) {
                         Spacer(Modifier.weight(1f))
@@ -239,6 +258,16 @@ fun WordbookDecksView(
                 }
             }
         }
+    }
+}
+
+private sealed interface StarterPackItem {
+    val itemKey: String
+    data class Hsk(val pack: HskPackStatus) : StarterPackItem {
+        override val itemKey: String get() = "hsk_${pack.level}"
+    }
+    data class Radicals(val pack: RadicalsPackStatus) : StarterPackItem {
+        override val itemKey: String get() = "radicals_214"
     }
 }
 
@@ -387,6 +416,8 @@ private fun DeckCard(
                         )
                         if (summary.deck.hskLevel in 1..7) {
                             HskBadge(level = summary.deck.hskLevel, compact = true)
+                        } else if (summary.deck.id == DeckIds.RADICALS) {
+                            RadicalsBadge(compact = true)
                         }
                     }
                     Text(
@@ -508,6 +539,111 @@ private fun HskPackCard(
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("hsk_add_button_${pack.level}")
+                ) {
+                    if (isImporting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add Deck")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadicalsBadge(compact: Boolean = false) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = accent.copy(alpha = 0.14f),
+        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Text(
+            text = if (compact) "部首" else "Radicals",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = accent,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 2.dp else 3.dp
+            )
+        )
+    }
+}
+
+@Composable
+private fun RadicalsPackCard(
+    pack: RadicalsPackStatus,
+    isImporting: Boolean,
+    onAdd: () -> Unit,
+    onStudy: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(
+            width = if (pack.isInstalled) 1.2.dp else 1.dp,
+            color = if (pack.isInstalled) accent.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadicalsBadge()
+                Text(
+                    text = "${pack.availableCount} total",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            if (pack.isInstalled) {
+                Text(
+                    text = "${pack.dueCount} due · ${pack.masteredCount} mature",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                FilledTonalButton(
+                    onClick = onStudy,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("radicals_study_button")
+                ) {
+                    Text("Study")
+                }
+            } else {
+                Text(
+                    text = "Kangxi 214",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                OutlinedButton(
+                    onClick = onAdd,
+                    enabled = !isImporting,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("radicals_add_button")
                 ) {
                     if (isImporting) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

@@ -130,8 +130,8 @@ class DictionaryViewModel(
         _selectedHsk.value = if (_selectedHsk.value == level) null else level
     }
 
-    fun speak(text: String) {
-        ttsManager.speakWord(text)
+    fun speak(text: String, pinyin: String? = null) {
+        ttsManager.speakWord(text, pinyin)
     }
 
     fun openEntryDetail(entry: DictionaryEntry) {

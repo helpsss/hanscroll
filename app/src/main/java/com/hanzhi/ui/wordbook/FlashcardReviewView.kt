@@ -85,7 +85,7 @@ fun FlashcardReviewView(
     isGrading: Boolean = false,
     autoPlayMode: FlashcardAutoPlayMode,
     useToneColors: Boolean = true,
-    onSpeak: (String) -> Unit,
+    onSpeak: (String, String?) -> Unit,
     onGrade: (SavedWordEntity, FsrsRating) -> Unit,
     onUndo: () -> Unit,
     onOpenOptions: () -> Unit,
@@ -108,7 +108,7 @@ fun FlashcardReviewView(
 
     LaunchedEffect(currentCard?.hanzi, reviewedThisSession, autoPlayMode) {
         if (currentCard != null && autoPlayMode == FlashcardAutoPlayMode.BEFORE_REVEAL) {
-            onSpeak(currentCard.hanzi)
+            onSpeak(currentCard.hanzi, currentCard.pinyin)
         }
     }
 
@@ -116,7 +116,7 @@ fun FlashcardReviewView(
         if (currentCard != null && isRevealed) {
             onPinCard(currentCard.hanzi)
             if (autoPlayMode == FlashcardAutoPlayMode.AFTER_REVEAL) {
-                onSpeak(currentCard.hanzi)
+                onSpeak(currentCard.hanzi, currentCard.pinyin)
             }
         }
     }
@@ -437,7 +437,7 @@ fun FlashcardReviewView(
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            IconButton(onClick = { onSpeak(example.chinese) }) {
+                                            IconButton(onClick = { onSpeak(example.chinese, null) }) {
                                                 Icon(
                                                     imageVector = AppIcons.VolumeUp,
                                                     contentDescription = "Speak example sentence",
@@ -487,7 +487,7 @@ fun FlashcardReviewView(
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        IconButton(onClick = { onSpeak(example.chinese) }) {
+                                        IconButton(onClick = { onSpeak(example.chinese, null) }) {
                                             Icon(
                                                 imageVector = AppIcons.VolumeUp,
                                                 contentDescription = "Speak example sentence",
@@ -531,7 +531,7 @@ fun FlashcardReviewView(
                     }
 
                     IconButton(
-                        onClick = { onSpeak(currentCard.hanzi) },
+                        onClick = { onSpeak(currentCard.hanzi, currentCard.pinyin) },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)

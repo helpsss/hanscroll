@@ -115,7 +115,9 @@ fun HskBadge(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            color = baseColor
+            color = baseColor,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -144,7 +146,8 @@ fun HskRangeBadge(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = baseColor,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -228,7 +231,9 @@ fun FrequencyBadge(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
-            color = FreqCommonColor
+            color = FreqCommonColor,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

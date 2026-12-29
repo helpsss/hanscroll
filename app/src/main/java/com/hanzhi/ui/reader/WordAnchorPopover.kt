@@ -193,7 +193,9 @@ fun WordAnchorPopover(
     onToggleSave: () -> Unit,
     onEditDetails: () -> Unit,
     onInspectCharacter: (CharacterBreakdownItem) -> Unit = {},
-    onReturnToParent: () -> Unit = {}
+    onReturnToParent: () -> Unit = {},
+    onMarkAsName: (() -> Unit)? = null,
+    onRemoveName: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     AnchoredCalloutBubble(
@@ -428,16 +430,54 @@ fun WordAnchorPopover(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = when {
-                        word.isLiveTranslation -> "Online · MyMemory"
-                        word.hskLevel in 1..7 && word.frequencyTier in 1..3 -> "CC-CEDICT · Frequent"
-                        else -> "CC-CEDICT"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.secondaryText.copy(alpha = 0.85f),
-                    maxLines = 1
-                )
+                val showRemoveName = word.isDetectedName && onRemoveName != null && word.hanzi.length in 2..6
+                val showMarkAsName = !word.isDetectedName && onMarkAsName != null && word.hanzi.length in 2..6 && word.hskLevel == 0
+                if (showRemoveName) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onRemoveName)
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .testTag("popover_remove_name_button"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (word.isCustomName) "Remove name" else "Not a name",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.secondaryText
+                        )
+                    }
+                } else if (showMarkAsName) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onMarkAsName)
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .testTag("popover_mark_name_button"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Mark as name",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                } else {
+                    Text(
+                        text = when {
+                            word.isLiveTranslation -> "Online · MyMemory"
+                            word.hskLevel in 1..7 && word.frequencyTier in 1..3 -> "CC-CEDICT · Frequent"
+                            else -> "CC-CEDICT"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.secondaryText.copy(alpha = 0.85f),
+                        maxLines = 1
+                    )
+                }
 
                 Row(
                     modifier = Modifier

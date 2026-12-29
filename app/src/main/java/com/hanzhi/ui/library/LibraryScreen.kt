@@ -398,6 +398,12 @@ fun LibraryScreen(
                                                     color = MaterialTheme.colorScheme.onSurface
                                                 )
                                                 if (uiState.selectedFilter == LibraryFilter.ALL && uiState.searchQuery.isBlank()) {
+                                                    Text(
+                                                        text = "Bookmark any web story while reading to save it here for offline access.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                                    )
                                                     Spacer(Modifier.height(4.dp))
                                                     Button(
                                                         onClick = { onOpenUrlInBrowser("https://m.qidian.com") },

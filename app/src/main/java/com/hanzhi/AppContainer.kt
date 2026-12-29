@@ -45,6 +45,7 @@ class AppContainer private constructor(context: Context) {
         seriesDao = database.seriesDao(),
         seriesChapterDao = database.seriesChapterDao(),
         articleSegmentCacheDao = database.articleSegmentCacheDao(),
+        seriesNameDao = database.seriesNameDao(),
         statsTracker = statsTracker,
         seriesRepository = seriesRepository
     )

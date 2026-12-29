@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -15,9 +17,10 @@ import androidx.room.RoomDatabase
         ReviewLogEntity::class,
         DailyStatsEntity::class,
         TranslationCacheEntity::class,
-        ArticleSegmentCacheEntity::class
+        ArticleSegmentCacheEntity::class,
+        SeriesNameEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class HanzhiDatabase : RoomDatabase() {
@@ -30,9 +33,29 @@ abstract class HanzhiDatabase : RoomDatabase() {
     abstract fun dailyStatsDao(): DailyStatsDao
     abstract fun translationCacheDao(): TranslationCacheDao
     abstract fun articleSegmentCacheDao(): ArticleSegmentCacheDao
+    abstract fun seriesNameDao(): SeriesNameDao
 
     companion object {
         private const val DB_NAME = "hanzhi.db"
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `series_character_names` (
+                        `seriesKey` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `isExcluded` INTEGER NOT NULL DEFAULT 0,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`seriesKey`, `name`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_series_character_names_seriesKey` ON `series_character_names` (`seriesKey`)"
+                )
+            }
+        }
 
         fun build(context: Context): HanzhiDatabase {
             return Room.databaseBuilder(
@@ -40,8 +63,10 @@ abstract class HanzhiDatabase : RoomDatabase() {
                 HanzhiDatabase::class.java,
                 DB_NAME
             )
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }
     }
 }
+

@@ -264,7 +264,7 @@ object WebExtractorScript {
           }
 
           var toneVowelRe = /[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜĀÁǍÀĒÉĚÈĪÍǏÌŌÓǑÒŪÚǓÙǕǗǙǛ]/;
-          var noiseSelectorList = [
+          var strictNoiseSelectorList = [
             'script', 'style', 'noscript', 'iframe', 'svg', 'button',
             'nav', 'footer', 'aside', 'form', 'input', 'select', 'audio', 'video', 'canvas',
             'rt', 'rp',
@@ -272,17 +272,22 @@ object WebExtractorScript {
             '.read-hint', '.app-download', '.download-app', '.download-bar',
             '.comment-wrap', '.chapter-review', '.author-say', '.j_authorSay',
             '.read-section-foot', '.chapter-footer', '.book-ad', '.ad-wrap',
-            '.review', '.paragraph-review', '[class*="review-num"]', '[class*="comment"]',
-            '[class*="promo"]', '[class*="banner"]', '[class*="activity"]', '[class*="guide"]',
-            '[class*="advert"]', '[class*="ad-"]', '[class*="notice"]', '[class*="toast"]',
+            '.paragraph-review', '#comments', '.comments-area', '.comment-list', '.comment-respond',
+            '.related-posts', '.jp-relatedposts', '.sharedaddy', '.share-buttons',
+            '.mejs-container', '.wp-audio-shortcode', '.audio-player', '.audio-controls',
             '.pinyin', '.py', '.zhuyin', '.bopomofo', '.ruby-text', '.word-pinyin', '.word-py',
-            '[class*="pinyin"]', '[class*="zhuyin"]', '[class*="bopomofo"]',
-            '.tooltip', '.tooltiptext', '.popover', '.popup', '.dict-popup', '.hover-def',
-            '[class*="tooltip"]', '[class*="popover"]', '[class*="audio"]', '[class*="player"]',
-            '.mejs-container', '[class*="quiz"]', '[class*="vocab-list"]', '[class*="script-toggle"]',
+            '.tooltip', '.tooltiptext', '.popover', '.dict-popup', '.hover-def',
             '[hidden]', '[aria-hidden="true"]'
           ];
-          var noiseSelectorJoined = noiseSelectorList.join(',');
+          var softNoiseSelectorList = [
+            '[class*="review-num"]', '[class*="promo"]', '[class*="advert"]',
+            '[class*="pinyin"]', '[class*="zhuyin"]', '[class*="bopomofo"]',
+            '[class*="tooltip"]', '[class*="popover"]', '[class*="vocab-list"]',
+            '[class*="script-toggle"]', '[class*="quiz-"]', '[class*="audio-player"]',
+            '[class*="audio_player"]', '[class*="media-player"]', '[class*="toast"]'
+          ];
+          var strictNoiseJoined = strictNoiseSelectorList.join(',');
+          var softNoiseJoined = softNoiseSelectorList.join(',');
 
           var tradClassRe = /(^|[\s_-])(trad|traditional|hant|zh-hant|zh-tw|zh-hk|tc|ft|big5)($|[\s_-])/i;
           var simpClassRe = /(^|[\s_-])(simp|simplified|hans|zh-hans|zh-cn|sc|jt)($|[\s_-])/i;
@@ -310,28 +315,35 @@ object WebExtractorScript {
             return false;
           }
 
-          function cloneVisibleClean(node, containerHasSimplified) {
+          function cloneVisibleClean(node, containerHasSimplified, isRoot) {
             if (!node) return null;
             if (node.nodeType === 3) {
               return document.createTextNode(node.nodeValue || '');
             }
             if (node.nodeType !== 1) return null;
             var tag = (node.tagName || '').toUpperCase();
-            if (tag === 'RT' || tag === 'RP' || tag === 'SCRIPT' || tag === 'STYLE' ||
+            if (!isRoot && (tag === 'RT' || tag === 'RP' || tag === 'SCRIPT' || tag === 'STYLE' ||
                 tag === 'NOSCRIPT' || tag === 'IFRAME' || tag === 'SVG' || tag === 'BUTTON' ||
                 tag === 'NAV' || tag === 'FOOTER' || tag === 'ASIDE' || tag === 'FORM' ||
                 tag === 'INPUT' || tag === 'SELECT' || tag === 'AUDIO' || tag === 'VIDEO' ||
-                tag === 'CANVAS') {
+                tag === 'CANVAS')) {
               return null;
             }
-            try {
-              if (node.matches && node.matches(noiseSelectorJoined)) return null;
-            } catch (e) {}
-            if (isLiveElementHidden(node)) return null;
+            if (!isRoot) {
+              try {
+                if (node.matches && node.matches(strictNoiseJoined)) return null;
+                if (node.matches && node.matches(softNoiseJoined)) {
+                  // Never drop a wrapper div that actually holds real story paragraphs
+                  var softCjk = countCjk(node.textContent || '');
+                  if (softCjk < 25 || !node.querySelector('p')) return null;
+                }
+              } catch (e) {}
+              if (isLiveElementHidden(node)) return null;
+            }
 
             var cls = (node.className && typeof node.className === 'string') ? node.className : '';
             var lang = node.getAttribute ? (node.getAttribute('lang') || '') : '';
-            if (containerHasSimplified && (tradClassRe.test(cls) || tradLangRe.test(lang))) {
+            if (!isRoot && containerHasSimplified && (tradClassRe.test(cls) || tradLangRe.test(lang))) {
               return null;
             }
 
@@ -362,7 +374,7 @@ object WebExtractorScript {
                     break;
                   }
                 }
-                return cloneVisibleClean(chosen, true);
+                return cloneVisibleClean(chosen, true, false);
               }
             }
 
@@ -373,7 +385,7 @@ object WebExtractorScript {
 
             var clone = node.cloneNode(false);
             for (var i = 0; i < node.childNodes.length; i++) {
-              var cleanedChild = cloneVisibleClean(node.childNodes[i], containerHasSimplified);
+              var cleanedChild = cloneVisibleClean(node.childNodes[i], containerHasSimplified, false);
               if (cleanedChild) clone.appendChild(cleanedChild);
             }
             return clone;
@@ -418,26 +430,30 @@ object WebExtractorScript {
 
           function extractParagraphsFromElement(el) {
             var hasSimp = detectHasSimplifiedMarkup(el);
-            var clone = cloneVisibleClean(el, hasSimp);
+            var clone = cloneVisibleClean(el, hasSimp, true);
             if (!clone) return [];
             var paras = [];
             var rawNodes = Array.prototype.slice.call(clone.querySelectorAll('p, .content-text, .read-paragraph'));
             var leafNodes = rawNodes.filter(function(node) {
               return !node.querySelector('p, .content-text, .read-paragraph');
             });
-            if (leafNodes.length >= 2) {
+            if (leafNodes.length >= 1) {
               leafNodes.forEach(function(p) {
-                p.querySelectorAll('.review-count, .para-comment, sup, i.review-icon, [class*="review"], [class*="comment"], rt, rp').forEach(function(n) { n.remove(); });
+                p.querySelectorAll('.review-count, .para-comment, sup, i.review-icon, [class*="review-num"], rt, rp').forEach(function(n) { n.remove(); });
                 var t = stripInlineNoise(cleanText(p.textContent || p.innerText || ''));
-                if (countCjk(t) >= 1) pushUniquePara(paras, t);
+                if (countCjk(t) >= 2) pushUniquePara(paras, t);
               });
             }
-            if (paras.length < 2) {
+            if (paras.length === 0 || countCjk(paras.join('')) < 15) {
+              var fallbackParas = [];
               var raw = (clone.innerText || clone.textContent || '');
               raw.split(/\n+/).forEach(function(line) {
                 var t = stripInlineNoise(cleanText(line));
-                if (t.length >= 4 && countCjk(t) >= 1) pushUniquePara(paras, t);
+                if (t.length >= 4 && countCjk(t) >= 2) pushUniquePara(fallbackParas, t);
               });
+              if (countCjk(fallbackParas.join('')) > countCjk(paras.join(''))) {
+                paras = fallbackParas;
+              }
             }
             return paras;
           }
@@ -445,7 +461,7 @@ object WebExtractorScript {
           var host = (window.location.hostname || '').toLowerCase();
           var isQidian = host.indexOf('qidian.com') !== -1;
 
-          var containerSelectors = isQidian ? [
+          var specificSelectors = isQidian ? [
             '.read-content',
             'main.content',
             '.j_readContent',
@@ -453,63 +469,107 @@ object WebExtractorScript {
             '[class*="readContent"]',
             '[class*="chapter-content"]',
             '.chapter-section',
-            'section.read-section',
-            'main',
-            'article'
+            'section.read-section'
           ] : [
+            '.mb-story',
+            '.story-content',
+            '.lesson-content',
+            '.elementor-widget-theme-post-content',
             '.entry-content',
             '.post-content',
-            '.lesson-content',
-            '.story-content',
             '#chaptercontent',
             '#content',
             '.read-content',
             '.chapter-content',
             '.article-content',
             '.contson',
-            'article',
-            'main',
             '#nr1',
-            '.txtnav',
-            '.content'
+            '.txtnav'
           ];
+          var broadSelectors = ['article', 'main', '.content'];
 
           var bestEl = null;
+          var bestParas = [];
           var bestCjk = 0;
 
-          for (var i = 0; i < containerSelectors.length; i++) {
-            var els = document.querySelectorAll(containerSelectors[i]);
-            for (var j = 0; j < els.length; j++) {
-              var c = countCjk(els[j].innerText || els[j].textContent || '');
-              if (c > bestCjk && c >= 40) {
-                bestCjk = c;
-                bestEl = els[j];
+          function trySelectors(selectorList, earlyStopCjk) {
+            for (var i = 0; i < selectorList.length; i++) {
+              var els = document.querySelectorAll(selectorList[i]);
+              for (var j = 0; j < els.length; j++) {
+                var rawC = countCjk(els[j].innerText || els[j].textContent || '');
+                if (rawC < 15) continue;
+                var candidateParas = extractParagraphsFromElement(els[j]);
+                var c = countCjk(candidateParas.join(''));
+                if (c > bestCjk && c >= 15) {
+                  bestCjk = c;
+                  bestEl = els[j];
+                  bestParas = candidateParas;
+                }
               }
+              if (bestEl && bestCjk >= earlyStopCjk) return true;
             }
-            if (bestEl && bestCjk >= 120) break;
+            return false;
           }
 
-          if (!bestEl) {
+          // Prefer specific content containers (e.g. .entry-content on Mandarin Bean) so short stories
+          // aren't overwritten by outer <article>/<main> wrappers containing comments or sidebars.
+          if (!trySelectors(specificSelectors, isQidian ? 120 : 20)) {
+            trySelectors(broadSelectors, isQidian ? 120 : 20);
+          }
+
+          if (!bestEl || bestCjk < 15) {
             var candidates = document.querySelectorAll('section, div, article');
             var fallbackScore = 0;
             candidates.forEach(function(el) {
               var pCount = el.querySelectorAll(':scope > p').length;
-              if (pCount < 2) return;
+              if (pCount < 1) return;
               var text = el.innerText || '';
               var cjk = countCjk(text);
-              if (cjk < 80) return;
+              if (cjk < 20) return;
               var score = cjk * (1 + Math.min(pCount, 30) * 0.05);
               if (el.children.length > 150) score *= 0.4;
               if (score > fallbackScore) {
-                fallbackScore = score;
-                bestEl = el;
+                var cParas = extractParagraphsFromElement(el);
+                var cleanCjk = countCjk(cParas.join(''));
+                if (cleanCjk >= 15) {
+                  fallbackScore = score;
+                  bestEl = el;
+                  bestParas = cParas;
+                  bestCjk = cleanCjk;
+                }
               }
             });
           }
 
-          var paragraphs = bestEl ? extractParagraphsFromElement(bestEl) : [];
+          // Final resilient fallback: collect visible Chinese paragraphs from main article area
+          if (bestCjk < 15) {
+            var globalParas = [];
+            var pList = document.querySelectorAll('.entry-content p, .post-content p, article p, main p, p');
+            for (var gp = 0; gp < pList.length; gp++) {
+              var pEl = pList[gp];
+              if (isLiveElementHidden(pEl)) continue;
+              if (pEl.closest && pEl.closest('nav, footer, aside, header, #comments, .comments-area, .related-posts, .comment-list')) continue;
+              var pClone = cloneVisibleClean(pEl, detectHasSimplifiedMarkup(pEl), true);
+              if (!pClone) continue;
+              var pt = stripInlineNoise(cleanText(pClone.textContent || pClone.innerText || ''));
+              if (countCjk(pt) >= 6) pushUniquePara(globalParas, pt);
+            }
+            if (countCjk(globalParas.join('')) > bestCjk) {
+              bestParas = globalParas;
+              bestCjk = countCjk(globalParas.join(''));
+            }
+          }
+
+          var paragraphs = bestParas;
           var body = paragraphs.join('\n\n');
           var bodyCjk = countCjk(body);
+
+          var seoBoilerplateRe = /(小说在线阅读|首发起点|起点中文网|起点女生网|手机版|免费阅读|最新章节|全文阅读|无弹窗|在线阅读|笔趣阁|晋江文学城|纵横中文网)/i;
+          var chapterHeadingRe = /^(?:第\s*[零〇一二两三四五六七八九十百千万0-9]+\s*[章回节卷集话幕篇]|序章|楔子|引子|前言|尾声|番外|chapter\s+\d+)/i;
+
+          function isSeoGarbage(s) {
+            return !!s && seoBoilerplateRe.test(s);
+          }
 
           function sanitizeChapterTitleText(raw) {
             var s = cleanText(raw);
@@ -543,86 +603,8 @@ object WebExtractorScript {
           }
 
           var chapterTitle = '';
-          if (isQidian) {
-            try {
-              if (window.g_data && window.g_data.chapter && window.g_data.chapter.cName) {
-                chapterTitle = sanitizeChapterTitleText(window.g_data.chapter.cName);
-              }
-            } catch (e) {}
-          }
-          var titleSelectors = isQidian
-            ? ['.j_chapterName', 'h1.title', '.chapter-title', 'h3.j_chapterName', '.read-section h3', '.read-section h1']
-            : ['h1', '.chapter-title', '.title', 'h2'];
-          if (!chapterTitle) {
-            for (var tIdx = 0; tIdx < titleSelectors.length; tIdx++) {
-              var node = document.querySelector(titleSelectors[tIdx]);
-              if (node) {
-                var txt = readCleanTitleNode(node);
-                if (txt.length >= 2 && txt.length <= 90) {
-                  chapterTitle = txt;
-                  break;
-                }
-              }
-            }
-          }
-          if (!chapterTitle) {
-            chapterTitle = sanitizeChapterTitleText((document.title || '').split(/[|_]|\s+[-–—]\s+/)[0]);
-          }
-          if (!chapterTitle) {
-            var fallbackH = document.querySelector('h1, h2');
-            if (fallbackH) {
-              var hTxt = readCleanTitleNode(fallbackH);
-              if (hTxt.length >= 2 && hTxt.length <= 90) chapterTitle = hTxt;
-            }
-          }
-
-          var author = '';
-          var authorEl = document.querySelector('.writer, .author, .book-author, a.writer, [class*="author-name"]');
-          if (authorEl) {
-            author = cleanText(authorEl.innerText || authorEl.textContent).slice(0, 40);
-          }
-
           var bookTitle = '';
-          if (isQidian) {
-            try {
-              if (window.g_data && window.g_data.bookInfo && window.g_data.bookInfo.bookName) {
-                bookTitle = cleanText(window.g_data.bookInfo.bookName).replace(/[《》]/g, '').slice(0, 60);
-              }
-            } catch (e) {}
-            if (!bookTitle && qidianBookId) {
-              var qBookLink = document.querySelector('a[href*="/book/' + qidianBookId + '"]');
-              if (qBookLink) {
-                var qLinkTxt = cleanText(qBookLink.innerText || qBookLink.textContent).replace(/[《》]/g, '');
-                if (qLinkTxt.length >= 2 && qLinkTxt.length <= 40 && !/(目录|书页|详情|主页|简介)/.test(qLinkTxt)) {
-                  bookTitle = qLinkTxt;
-                }
-              }
-            }
-          }
-          if (!bookTitle) {
-            var docTitle = document.title || '';
-            var guillemet = docTitle.match(/《([^《》]{1,40})》/);
-            if (guillemet && guillemet[1]) {
-              bookTitle = cleanText(guillemet[1]);
-            } else {
-              var parts = docTitle.split(/[|_]|\s+[-–—]\s+/).map(cleanText).filter(function(p) {
-                return p.length >= 2 &&
-                  !/(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录|mandarin\s*bean|hsk\s*reading|study\s*cli|chinese\s*reading\s*practice|chinese\s*graded\s*reader|gushi365)/i.test(p);
-              });
-              if (parts.length >= 2) {
-                var alt = parts[0] === chapterTitle ? parts[1] : parts[0];
-                if (alt && alt !== chapterTitle && alt.length <= 45) bookTitle = alt;
-              }
-            }
-          }
-          if (!bookTitle) {
-            var bookEl = document.querySelector('.book-title, .info h1 a, #bookName, .chapter-book-name, a.book-name, .crumb a[href*="/book/"]');
-            if (bookEl) {
-              var bTxt = cleanText(bookEl.innerText || bookEl.textContent).replace(/[《》]/g, '').slice(0, 60);
-              if (bTxt.length >= 2 && bTxt !== chapterTitle) bookTitle = bTxt;
-            }
-          }
-
+          var author = '';
           var nextUrl = '';
           var prevUrl = '';
           var catalogUrl = '';
@@ -652,8 +634,17 @@ object WebExtractorScript {
                 var lk = key.toLowerCase();
                 if (skipJsonSubtreeRe.test(lk)) continue;
                 var val = obj[key];
-                if (!chapterTitle && (lk === 'chaptername' || lk === 'cname') && typeof val === 'string' && val.trim().length >= 2 && val.trim().length <= 90) {
-                  chapterTitle = sanitizeChapterTitleText(val);
+                if (!chapterTitle && (lk === 'chaptername' || lk === 'cname' || lk === 'chaptertitle') && typeof val === 'string') {
+                  var ct = sanitizeChapterTitleText(val);
+                  if (ct.length >= 2 && ct.length <= 90 && !isSeoGarbage(ct)) chapterTitle = ct;
+                }
+                if (!bookTitle && (lk === 'bookname' || lk === 'booktitle' || lk === 'novelname') && typeof val === 'string') {
+                  var bt = cleanText(val).replace(/[《》]/g, '');
+                  if (bt.length >= 2 && bt.length <= 60 && !isSeoGarbage(bt)) bookTitle = bt;
+                }
+                if (!author && (lk === 'authorname' || lk === 'author' || lk === 'writername') && typeof val === 'string') {
+                  var au = cleanText(val).slice(0, 40);
+                  if (au.length >= 1 && au.length <= 30 && !isSeoGarbage(au)) author = au;
                 }
                 if (!nextUrl && (lk === 'nextchapterurl' || lk === 'nexturl' || lk === 'next_url') && typeof val === 'string' && val.length > 2) {
                   var nu = absUrl(val);
@@ -675,19 +666,28 @@ object WebExtractorScript {
                     if (qpu) prevUrl = qpu;
                   }
                 }
-                if (!bookTitle && (lk === 'bookname' || lk === 'booktitle' || lk === 'novelname') && typeof val === 'string' && val.trim().length >= 2 && val.trim().length <= 60) {
-                  bookTitle = cleanText(val).replace(/[《》]/g, '');
-                }
                 if (!coverUrl && (lk === 'bookcover' || lk === 'coverurl' || lk === 'bookimg' || lk === 'coverimg') && typeof val === 'string' && val.trim().length > 6) {
                   var cu = absUrl(val.trim());
                   if (cu && /^https?:\/\//i.test(cu)) coverUrl = cu;
                 }
-                if (val && typeof val === 'object' && (!nextUrl || !prevUrl || !bookTitle || !coverUrl || !chapterTitle)) {
+                if (val && typeof val === 'object' && (!nextUrl || !prevUrl || !bookTitle || !coverUrl || !chapterTitle || !author)) {
                   extractQidianJsonIds(val, depth + 1);
                 }
               }
             } catch (e) {}
           }
+
+          // 1. Extract structured Qidian & OpenGraph novel metadata FIRST (before falling back to document.title)
+          function readMeta(name) {
+            var m = document.querySelector('meta[property="' + name + '"], meta[name="' + name + '"]');
+            return m ? cleanText(m.getAttribute('content') || '') : '';
+          }
+          var ogBook = readMeta('og:novel:book_name');
+          var ogAuthor = readMeta('og:novel:author');
+          var ogChapter = readMeta('og:novel:chapter_name');
+          if (ogBook && !isSeoGarbage(ogBook)) bookTitle = ogBook.replace(/[《》]/g, '').slice(0, 60);
+          if (ogAuthor && !isSeoGarbage(ogAuthor)) author = ogAuthor.slice(0, 40);
+          if (ogChapter && !isSeoGarbage(ogChapter)) chapterTitle = sanitizeChapterTitleText(ogChapter);
 
           if (isQidian) {
             try { if (window.g_data && window.g_data.chapter) extractQidianJsonIds(window.g_data.chapter, 0); } catch (e) {}
@@ -697,7 +697,7 @@ object WebExtractorScript {
             try { if (window.__NUXT__) extractQidianJsonIds(window.__NUXT__, 0); } catch (e) {}
 
             var ssrIds = ['vite-plugin-ssr_pageContext', '__NEXT_DATA__', '__INITIAL_STATE__'];
-            for (var si = 0; si < ssrIds.length && (!nextUrl || !prevUrl || !bookTitle); si++) {
+            for (var si = 0; si < ssrIds.length; si++) {
               var ssrEl = document.getElementById(ssrIds[si]);
               if (ssrEl && ssrEl.textContent) {
                 try {
@@ -706,11 +706,23 @@ object WebExtractorScript {
               }
             }
 
-            if ((!nextUrl || !prevUrl) && qidianBookId) {
+            if ((!nextUrl || !prevUrl || !chapterTitle || !bookTitle || !author) && qidianBookId) {
               var scripts = document.querySelectorAll('script:not([src])');
-              for (var sc = 0; sc < scripts.length && (!nextUrl || !prevUrl); sc++) {
+              for (var sc = 0; sc < scripts.length; sc++) {
                 var txt = scripts[sc].textContent || '';
-                if (txt.length < 20 || txt.indexOf('next') === -1 && txt.indexOf('prev') === -1) continue;
+                if (txt.length < 20) continue;
+                if (!chapterTitle) {
+                  var cm = txt.match(/["'](?:chapterName|cName)["']\s*:\s*["']([^"'\\]{2,80})["']/);
+                  if (cm && cm[1] && !isSeoGarbage(cm[1])) chapterTitle = sanitizeChapterTitleText(cm[1]);
+                }
+                if (!bookTitle) {
+                  var bm = txt.match(/["'](?:bookName|novelName)["']\s*:\s*["']([^"'\\]{1,50})["']/);
+                  if (bm && bm[1] && !isSeoGarbage(bm[1])) bookTitle = cleanText(bm[1]).replace(/[《》]/g, '');
+                }
+                if (!author) {
+                  var am = txt.match(/["'](?:authorName|author)["']\s*:\s*["']([^"'\\]{1,30})["']/);
+                  if (am && am[1] && !isSeoGarbage(am[1])) author = cleanText(am[1]);
+                }
                 if (!nextUrl) {
                   var nm = txt.match(/["']?(?:nextChapterUrl|nextUrl)["']?\s*[:=]\s*["']([^"']+)["']/i);
                   if (nm && nm[1]) {
@@ -749,6 +761,93 @@ object WebExtractorScript {
                 prevUrl = absUrl(qPrevEl.getAttribute('href') || qPrevEl.getAttribute('data-url') || qPrevEl.getAttribute('data-href') || '') ||
                   qidianChapterUrl(qPrevEl.getAttribute('data-pid') || qPrevEl.getAttribute('data-prev') || qPrevEl.getAttribute('data-chapter-id') || '');
               }
+            }
+          }
+
+          // 2. DOM heading selectors for chapterTitle (never accept SEO boilerplate)
+          var titleSelectors = isQidian
+            ? ['.j_chapterName', 'h1.j_chapterName', '[class*="chapterName"]', '[class*="chapter-title"]', '[class*="chapterTitle"]', 'h1.title', '.chapter-title', 'h3.j_chapterName', '.read-section h3', '.read-section h1', 'main h1', 'main h2', 'main h3', 'section h1', 'section h3']
+            : ['h1.entry-title', 'h1.post-title', 'article h1', 'h1', '.chapter-title', '.title', 'h2'];
+          if (!chapterTitle) {
+            for (var tIdx = 0; tIdx < titleSelectors.length; tIdx++) {
+              var nodes = document.querySelectorAll(titleSelectors[tIdx]);
+              for (var nIdx = 0; nIdx < nodes.length; nIdx++) {
+                var txt = readCleanTitleNode(nodes[nIdx]);
+                if (txt.length >= 2 && txt.length <= 90 && !isSeoGarbage(txt) && txt !== bookTitle) {
+                  chapterTitle = txt;
+                  break;
+                }
+              }
+              if (chapterTitle) break;
+            }
+          }
+
+          // 3. Parse bookTitle & author from DOM or SEO document.title ("玄鉴仙族(季越人)小说在线阅读-首发起点...")
+          if (!author) {
+            var authorEl = document.querySelector('.writer, .author, .book-author, a.writer, [class*="author-name"], [class*="authorName"]');
+            if (authorEl) {
+              var aTxt = cleanText(authorEl.innerText || authorEl.textContent).slice(0, 40);
+              if (aTxt && !isSeoGarbage(aTxt)) author = aTxt;
+            }
+          }
+          if (!bookTitle && isQidian && qidianBookId) {
+            var qBookLink = document.querySelector('a[href*="/book/' + qidianBookId + '"]');
+            if (qBookLink) {
+              var qLinkTxt = cleanText(qBookLink.innerText || qBookLink.textContent).replace(/[《》]/g, '');
+              if (qLinkTxt.length >= 2 && qLinkTxt.length <= 40 && !isSeoGarbage(qLinkTxt) && !/(目录|书页|详情|主页|简介)/.test(qLinkTxt)) {
+                bookTitle = qLinkTxt;
+              }
+            }
+          }
+
+          var docTitle = document.title || '';
+          var qSeoMatch = docTitle.match(/^《?([^《》()（）\-|_]{1,40}?)》?\s*[（(]([^()（）]{1,25})[)）]\s*(?:小说|在线|免费|最新|全文|首发|起点)/);
+          if (qSeoMatch) {
+            if (!bookTitle) bookTitle = cleanText(qSeoMatch[1]);
+            if (!author) author = cleanText(qSeoMatch[2]);
+          }
+          if (!bookTitle) {
+            var guillemet = docTitle.match(/《([^《》]{1,40})》/);
+            if (guillemet && guillemet[1] && !isSeoGarbage(guillemet[1])) {
+              bookTitle = cleanText(guillemet[1]);
+            } else {
+              var parts = docTitle.split(/[|_]|[-–—]/).map(cleanText).filter(function(p) {
+                return p.length >= 2 && !isSeoGarbage(p) &&
+                  !/(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录|mandarin\s*bean|hsk\s*reading|study\s*cli|chinese\s*reading\s*practice|chinese\s*graded\s*reader|gushi365)/i.test(p);
+              });
+              for (var pi = 0; pi < parts.length; pi++) {
+                if (!chapterTitle && chapterHeadingRe.test(parts[pi])) {
+                  chapterTitle = sanitizeChapterTitleText(parts[pi]);
+                } else if (!bookTitle && parts[pi] !== chapterTitle && parts[pi].length <= 45) {
+                  bookTitle = parts[pi];
+                }
+              }
+            }
+          }
+          if (!bookTitle) {
+            var bookEl = document.querySelector('.book-title, .info h1 a, #bookName, .chapter-book-name, a.book-name, .crumb a[href*="/book/"]');
+            if (bookEl) {
+              var bTxt = cleanText(bookEl.innerText || bookEl.textContent).replace(/[《》]/g, '').slice(0, 60);
+              if (bTxt.length >= 2 && bTxt !== chapterTitle && !isSeoGarbage(bTxt)) bookTitle = bTxt;
+            }
+          }
+
+          // 4. If chapterTitle is still missing, promote a leading chapter heading line from paragraphs, or clean document.title
+          if ((!chapterTitle || chapterTitle === bookTitle) && paragraphs.length >= 2) {
+            var firstP = sanitizeChapterTitleText(paragraphs[0]);
+            if (firstP.length >= 2 && firstP.length <= 48 && chapterHeadingRe.test(firstP)) {
+              chapterTitle = firstP;
+              paragraphs.shift();
+              body = paragraphs.join('\n\n');
+              bodyCjk = countCjk(body);
+            }
+          }
+          if (!chapterTitle) {
+            var firstPart = sanitizeChapterTitleText(docTitle.split(/[|_]|\s+[-–—]\s+/)[0]);
+            if (firstPart && !isSeoGarbage(firstPart)) {
+              chapterTitle = firstPart;
+            } else if (bookTitle) {
+              chapterTitle = bookTitle;
             }
           }
 

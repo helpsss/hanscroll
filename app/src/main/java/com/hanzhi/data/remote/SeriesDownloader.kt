@@ -167,7 +167,7 @@ class SeriesDownloader(
                             libraryRepository.importArticle(
                                 title = fetched.title.ifBlank { "Chapter +$step" },
                                 englishTitle = discoveredBookTitle.ifBlank { fetched.bookTitle },
-                                author = startArticle.author,
+                                author = startArticle.author.ifBlank { fetched.author },
                                 body = fetched.body,
                                 sourceUrl = nextUrl,
                                 category = startArticle.category.ifBlank {
@@ -178,8 +178,12 @@ class SeriesDownloader(
                                 prevChapterUrl = resolvedPrev,
                                 seriesId = startArticle.seriesId,
                                 coverUrl = coverHint,
-                                markAsReadNow = false
+                                markAsReadNow = false,
+                                isBookmarked = true
                             )
+                            if (succeeded == 0 && !startArticle.isBookmarked) {
+                                libraryRepository.setBookmarkForArticles(listOf(startArticle.id), true)
+                            }
                             succeeded++
                             prevUrl = nextUrl
                             nextUrl = resolvedNext
@@ -305,7 +309,7 @@ class SeriesDownloader(
                         val articleId = libraryRepository.importArticle(
                             title = ch.title.ifBlank { fetched.title },
                             englishTitle = seriesTitle,
-                            author = seriesAuthor,
+                            author = seriesAuthor.ifBlank { fetched.author },
                             body = fetched.body,
                             sourceUrl = ch.chapterUrl,
                             category = seriesSiteName,
@@ -315,7 +319,8 @@ class SeriesDownloader(
                             seriesId = seriesId,
                             chapterIndex = ch.chapterIndex,
                             coverUrl = coverHint,
-                            markAsReadNow = false
+                            markAsReadNow = false,
+                            isBookmarked = true
                         )
                         seriesRepository.markChapterDownloaded(ch.id, articleId, seriesId)
                         succeeded++

@@ -2,6 +2,7 @@ package com.hanzhi.data.repository
 
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.dictionary.ExampleSentenceProvider
+import com.hanzhi.data.dictionary.KangxiRadicals
 import com.hanzhi.data.dictionary.PinyinUtils
 import com.hanzhi.data.local.CardState
 import com.hanzhi.data.local.DeckIds
@@ -120,6 +121,58 @@ class WordbookRepository(
 
     suspend fun removeHskDeck(level: Int, deleteAllCards: Boolean = false) {
         val deckId = DeckIds.hsk(level.coerceIn(1, 7))
+        if (deleteAllCards) {
+            savedWordDao.deleteAllInDeck(deckId)
+        } else {
+            savedWordDao.deleteUnreviewedInDeck(deckId)
+        }
+        deckDao.deleteById(deckId)
+    }
+
+    suspend fun addRadicalsDeck(newCardsPerDay: Int = 20): Int = withContext(Dispatchers.Default) {
+        val deckId = DeckIds.RADICALS
+        deckDao.upsert(
+            FlashcardDeckEntity(
+                id = deckId,
+                name = "Kangxi Radicals",
+                description = "All 214 traditional Kangxi radicals & character components",
+                hskLevel = 0,
+                newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
+                maxReviewsPerDay = 150,
+                desiredRetention = 0.90f,
+                isInstalled = true,
+                sortOrder = 8
+            )
+        )
+        val now = System.currentTimeMillis()
+        val cards = KangxiRadicals.all.mapIndexed { idx, radical ->
+            val variantInfo = if (radical.variants.isNotBlank()) " · Variants: ${radical.variants}" else ""
+            val metaLine = "Radical #${radical.number} · ${radical.strokes} stroke${if (radical.strokes == 1) "" else "s"}$variantInfo"
+            SavedWordEntity(
+                hanzi = radical.unicodeRadical,
+                pinyin = radical.pinyin,
+                pinyinPlain = PinyinUtils.stripTones(radical.pinyin),
+                definition = radical.meaning,
+                hskLevel = 0,
+                contextSentence = radical.examples,
+                examplePinyin = "",
+                exampleTranslation = metaLine,
+                personalNote = "",
+                sourceArticleTitle = "Kangxi Radicals",
+                deckId = deckId,
+                cardState = CardState.NEW,
+                nextReviewAt = now + idx,
+                savedAt = now - idx
+            )
+        }
+        cards.chunked(250).forEach { batch ->
+            savedWordDao.insertIgnoreAll(batch)
+        }
+        cards.size
+    }
+
+    suspend fun removeRadicalsDeck(deleteAllCards: Boolean = false) {
+        val deckId = DeckIds.RADICALS
         if (deleteAllCards) {
             savedWordDao.deleteAllInDeck(deckId)
         } else {

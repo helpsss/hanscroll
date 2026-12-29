@@ -131,6 +131,118 @@ object ChapterGrouping {
         """(下载起点|打开\s*App|起点读书|顿悟.*仙法|百本好书|全订称号|限时领取|立即查看|扫码下载|客户端看书|本章完\s*$|求月票|求推荐票|求收藏|求订阅)""",
         RegexOption.IGNORE_CASE
     )
+    private val SEO_SITE_BOILERPLATE_RE = Regex(
+        """(小说在线阅读|首发起点|起点中文网|起点女生网|手机版|免费阅读|最新章节|全文阅读|无弹窗|在线阅读|笔趣阁|晋江文学城|纵横中文网)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val QIDIAN_SEO_BOOK_AUTHOR_RE = Regex(
+        """^《?([^《》()（）\-|_]{1,40}?)》?\s*[（(]([^()（）]{1,25})[)）]\s*(?:小说|在线|免费|最新|全文|首发|起点).*$"""
+    )
+    private val CHAPTER_HEADING_RE = Regex(
+        """^(?:第\s*[零〇一二两三四五六七八九十百千万0-9]+\s*[章回节卷集话幕篇]|序章|楔子|引子|前言|尾声|番外|chapter\s+\d+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    data class CleanedWebTitleMetadata(
+        val chapterTitle: String,
+        val bookTitle: String,
+        val author: String
+    )
+
+    fun isSeoBoilerplateTitle(raw: String): Boolean {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return false
+        return SEO_SITE_BOILERPLATE_RE.containsMatchIn(clean)
+    }
+
+    /**
+     * Separates noisy web-novel SEO page titles (e.g. "玄鉴仙族(季越人)小说在线阅读-首发起点中文网手机版")
+     * into clean bookTitle, author, and chapterTitle, optionally promoting a leading chapter heading
+     * from the extracted body when the page title only contained SEO boilerplate.
+     */
+    fun cleanWebTitleMetadata(
+        rawTitle: String,
+        rawBookTitle: String = "",
+        rawAuthor: String = "",
+        bodyFirstLine: String = ""
+    ): CleanedWebTitleMetadata {
+        var title = cleanChapterTitle(rawTitle)
+        var book = rawBookTitle.trim().replace("《", "").replace("》", "")
+        var author = rawAuthor.trim()
+
+        val seoMatch = QIDIAN_SEO_BOOK_AUTHOR_RE.find(title)
+        if (seoMatch != null) {
+            if (book.isBlank()) book = seoMatch.groupValues[1].trim()
+            if (author.isBlank()) author = seoMatch.groupValues[2].trim()
+            title = ""
+        } else if (isSeoBoilerplateTitle(title)) {
+            val parts = title.split(Regex("""[|_]|[-–—]"""))
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !isSeoBoilerplateTitle(it) }
+            val chapterPart = parts.firstOrNull { CHAPTER_HEADING_RE.containsMatchIn(it) }
+            val otherParts = parts.filter { it != chapterPart }
+            if (chapterPart != null) {
+                title = cleanChapterTitle(chapterPart)
+                if (book.isBlank()) {
+                    book = otherParts.firstOrNull().orEmpty().replace("《", "").replace("》", "")
+                }
+            } else {
+                val candidate = parts.firstOrNull().orEmpty()
+                val nestedAuthor = Regex("""^([^()（）]{1,40})[（(]([^()（）]{1,25})[)）]$""").find(candidate)
+                if (nestedAuthor != null) {
+                    if (book.isBlank()) book = nestedAuthor.groupValues[1].trim()
+                    if (author.isBlank()) author = nestedAuthor.groupValues[2].trim()
+                    title = ""
+                } else {
+                    if (book.isBlank() && candidate.isNotBlank()) {
+                        book = candidate.replace("《", "").replace("》", "")
+                    }
+                    title = ""
+                }
+            }
+        }
+
+        if (isSeoBoilerplateTitle(book)) {
+            val bookSeo = QIDIAN_SEO_BOOK_AUTHOR_RE.find(book)
+            if (bookSeo != null) {
+                book = bookSeo.groupValues[1].trim()
+                if (author.isBlank()) author = bookSeo.groupValues[2].trim()
+            } else {
+                book = book.split(Regex("""[|_]|[-–—]"""))
+                    .map { it.trim() }
+                    .firstOrNull { it.isNotBlank() && !isSeoBoilerplateTitle(it) }
+                    .orEmpty()
+            }
+        }
+
+        val cleanFirstLine = cleanChapterTitle(bodyFirstLine)
+        if ((title.isBlank() || title == book) &&
+            cleanFirstLine.length in 2..48 &&
+            CHAPTER_HEADING_RE.containsMatchIn(cleanFirstLine)
+        ) {
+            title = cleanFirstLine
+        }
+
+        if (title.isBlank() && book.isNotBlank()) {
+            title = book
+        }
+
+        return CleanedWebTitleMetadata(
+            chapterTitle = title,
+            bookTitle = book,
+            author = author
+        )
+    }
+
+    /**
+     * Stable key for storing per-series character name overrides (custom & excluded names),
+     * shared automatically across all chapters of the same online novel/series.
+     */
+    fun seriesNameKeyFor(article: ArticleSummary): String {
+        return extractBookKey(article) ?: "article:${article.id}"
+    }
+
+    fun seriesNameKeyFor(article: ArticleEntity): String = seriesNameKeyFor(article.toSummary())
 
     /**
      * Removes trailing Qidian/web-novel comment-count badges (e.g. "第一章 初入 42" -> "第一章 初入")

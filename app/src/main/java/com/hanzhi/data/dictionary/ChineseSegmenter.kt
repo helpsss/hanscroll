@@ -410,12 +410,18 @@ object ChineseDictionary {
         paragraph: String,
         savedWords: Map<String, SavedWordEntity> = emptyMap(),
         sentenceOffset: Int = 0,
-        detectedNames: Set<String> = emptySet()
+        detectedNames: Set<String> = emptySet(),
+        customNames: Set<String> = emptySet(),
+        excludedNames: Set<String> = emptySet()
     ): Pair<List<TextToken>, Int> {
         val tokens = mutableListOf<TextToken>()
         var i = 0
         var sentenceIdx = sentenceOffset
         val n = paragraph.length
+        val cleanCustomNames = customNames
+            .filter { it.length in 2..6 && it.all { ch -> PinyinUtils.isCjkChar(ch) } }
+            .sortedByDescending { it.length }
+        val effectiveAutoNames = if (excludedNames.isEmpty()) detectedNames else (detectedNames - excludedNames)
 
         while (i < n) {
             val ch = paragraph[i]
@@ -439,57 +445,112 @@ object ChineseDictionary {
 
             val runStart = i
             while (i < n && PinyinUtils.isCjkChar(paragraph[i])) i++
-            val run = paragraph.substring(runStart, i)
+            val fullRun = paragraph.substring(runStart, i)
 
-            val hanLpTokens = HanLpEngine.segment(run)
-            val hanLpPinyinPerChar = if (hanLpTokens != null) HanLpEngine.pinyinPerChar(run) else null
-            val resolved: List<SegmentedPiece> = if (hanLpTokens != null && hanLpTokens.isNotEmpty()) {
-                refineHanLpTokens(hanLpTokens, savedWords, detectedNames)
-            } else {
-                segmentCjkRunBmm(run, savedWords, detectedNames, maxWordLen = 6).map { piece ->
-                    val isName = !hasEntry(piece) && piece.length >= 2 && detectedNames.contains(piece)
-                    SegmentedPiece(piece, isName, null)
-                }
-            }
-
-            var offsetInRun = 0
-            for (segIdx in resolved.indices) {
-                val seg = resolved[segIdx]
-                val piece = seg.word
-                val charIdxInRun = offsetInRun
-                offsetInRun += piece.length
-                val isSaved = savedWords.containsKey(piece)
-                val baseDict = lookupBase(piece)
-                val dictEntry = when {
-                    baseDict != null && piece.length == 1 && baseDict.hasAlternateReadings ->
-                        resolvePolyphoneFromHanLp(
-                            hanzi = piece,
-                            baseEntry = baseDict,
-                            posTag = seg.posTag,
-                            prevPosTag = resolved.getOrNull(segIdx - 1)?.posTag,
-                            nextPosTag = resolved.getOrNull(segIdx + 1)?.posTag,
-                            hanLpPinyin = hanLpPinyinPerChar?.getOrNull(charIdxInRun)
+            val subChunks = splitRunAroundCustomNames(fullRun, cleanCustomNames)
+            for ((chunkText, isForcedCustomName) in subChunks) {
+                if (isForcedCustomName) {
+                    tokens.add(
+                        TextToken(
+                            text = chunkText,
+                            isCjk = true,
+                            sentenceIndex = sentenceIdx,
+                            entry = null,
+                            isSaved = savedWords.containsKey(chunkText),
+                            isDetectedName = true
                         )
-                    else -> lookup(piece, savedWords)
-                }
-                val isNameMatch = !isSaved && dictEntry == null &&
-                    piece.length >= 2 && (seg.isNerName || detectedNames.contains(piece))
-                tokens.add(
-                    TextToken(
-                        text = piece,
-                        isCjk = true,
-                        sentenceIndex = sentenceIdx,
-                        entry = if (isNameMatch) null else dictEntry,
-                        isSaved = isSaved,
-                        isDetectedName = isNameMatch
                     )
-                )
+                    continue
+                }
+
+                val hanLpTokens = HanLpEngine.segment(chunkText)
+                val hanLpPinyinPerChar = if (hanLpTokens != null) HanLpEngine.pinyinPerChar(chunkText) else null
+                val resolved: List<SegmentedPiece> = if (hanLpTokens != null && hanLpTokens.isNotEmpty()) {
+                    refineHanLpTokens(hanLpTokens, savedWords, effectiveAutoNames, excludedNames)
+                } else {
+                    segmentCjkRunBmm(chunkText, savedWords, effectiveAutoNames, maxWordLen = 6).map { piece ->
+                        val isName = !excludedNames.contains(piece) &&
+                            !hasEntry(piece) &&
+                            piece.length >= 2 &&
+                            effectiveAutoNames.contains(piece)
+                        SegmentedPiece(piece, isName, null)
+                    }
+                }
+
+                var offsetInRun = 0
+                for (segIdx in resolved.indices) {
+                    val seg = resolved[segIdx]
+                    val piece = seg.word
+                    val charIdxInRun = offsetInRun
+                    offsetInRun += piece.length
+                    val isSaved = savedWords.containsKey(piece)
+                    val baseDict = lookupBase(piece)
+                    val dictEntry = when {
+                        baseDict != null && piece.length == 1 && baseDict.hasAlternateReadings ->
+                            resolvePolyphoneFromHanLp(
+                                hanzi = piece,
+                                baseEntry = baseDict,
+                                posTag = seg.posTag,
+                                prevPosTag = resolved.getOrNull(segIdx - 1)?.posTag,
+                                nextPosTag = resolved.getOrNull(segIdx + 1)?.posTag,
+                                hanLpPinyin = hanLpPinyinPerChar?.getOrNull(charIdxInRun)
+                            )
+                        else -> lookup(piece, savedWords)
+                    }
+                    val isNameMatch = !isSaved && dictEntry == null &&
+                        !excludedNames.contains(piece) &&
+                        piece.length >= 2 && (seg.isNerName || effectiveAutoNames.contains(piece))
+                    tokens.add(
+                        TextToken(
+                            text = piece,
+                            isCjk = true,
+                            sentenceIndex = sentenceIdx,
+                            entry = if (isNameMatch) null else dictEntry,
+                            isSaved = isSaved,
+                            isDetectedName = isNameMatch
+                        )
+                    )
+                }
             }
         }
 
         val endsWithPunct = paragraph.lastOrNull()?.let { PinyinUtils.isSentenceEnd(it) } == true
         val nextOffset = if (endsWithPunct) sentenceIdx else sentenceIdx + 1
         return tokens to nextOffset
+    }
+
+    private fun splitRunAroundCustomNames(
+        run: String,
+        sortedCustomNames: List<String>
+    ): List<Pair<String, Boolean>> {
+        if (sortedCustomNames.isEmpty() || run.length < 2) return listOf(run to false)
+        val out = ArrayList<Pair<String, Boolean>>()
+        val buffer = StringBuilder()
+        var idx = 0
+        while (idx < run.length) {
+            var matched: String? = null
+            for (name in sortedCustomNames) {
+                if (run.startsWith(name, idx)) {
+                    matched = name
+                    break
+                }
+            }
+            if (matched != null) {
+                if (buffer.isNotEmpty()) {
+                    out.add(buffer.toString() to false)
+                    buffer.clear()
+                }
+                out.add(matched to true)
+                idx += matched.length
+            } else {
+                buffer.append(run[idx])
+                idx++
+            }
+        }
+        if (buffer.isNotEmpty()) {
+            out.add(buffer.toString() to false)
+        }
+        return out
     }
 
     private data class SegmentedPiece(
@@ -508,7 +569,8 @@ object ChineseDictionary {
     private fun refineHanLpTokens(
         rawTokens: List<HanLpToken>,
         savedWords: Map<String, SavedWordEntity>,
-        detectedNames: Set<String>
+        detectedNames: Set<String>,
+        excludedNames: Set<String> = emptySet()
     ): List<SegmentedPiece> {
         val result = ArrayList<SegmentedPiece>(rawTokens.size)
         var i = 0
@@ -517,7 +579,9 @@ object ChineseDictionary {
         while (i < count) {
             val cur = rawTokens[i]
             val curIsForeign = cur.nature == "nrf" || cur.nature == "nrj"
-            val curIsName = cur.isPersonName && !isCommonNonNamePronounOrWord(cur.word, isForeign = curIsForeign)
+            val curIsName = cur.isPersonName &&
+                !excludedNames.contains(cur.word) &&
+                !isCommonNonNamePronounOrWord(cur.word, isForeign = curIsForeign)
 
             var merged = false
             val maxSpan = minOf(4, count - i)
@@ -528,7 +592,10 @@ object ChineseDictionary {
                     val t = rawTokens[i + k]
                     sb.append(t.word)
                     val tForeign = t.nature == "nrf" || t.nature == "nrj"
-                    if (t.isPersonName && !isCommonNonNamePronounOrWord(t.word, isForeign = tForeign)) {
+                    if (t.isPersonName &&
+                        !excludedNames.contains(t.word) &&
+                        !isCommonNonNamePronounOrWord(t.word, isForeign = tForeign)
+                    ) {
                         containsNerPerson = true
                     }
                 }
@@ -536,7 +603,9 @@ object ChineseDictionary {
                 if (combined.length > 6) continue
 
                 val isSaved = savedWords.containsKey(combined)
-                val isGlobalName = combined.length in 2..4 && detectedNames.contains(combined) &&
+                val isGlobalName = combined.length in 2..4 &&
+                    !excludedNames.contains(combined) &&
+                    detectedNames.contains(combined) &&
                     !isCommonNonNamePronounOrWord(combined)
                 val isIdiomOrCompound = !containsNerPerson &&
                     combined.length in 3..4 &&

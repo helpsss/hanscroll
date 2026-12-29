@@ -31,19 +31,24 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,13 +75,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hanzhi.R
 import com.hanzhi.ui.components.AppIcons
 import com.hanzhi.ui.components.HskBadge
+import com.hanzhi.ui.dictionary.DictionaryContent
+import com.hanzhi.ui.dictionary.DictionaryViewModel
 import com.hanzhi.ui.theme.NewsreaderFontFamily
 import com.hanzhi.ui.theme.readerPaletteFor
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderScreen(
     viewModel: ReaderViewModel,
+    dictionaryViewModel: DictionaryViewModel,
     onBack: () -> Unit,
     onOpenArticle: (Long) -> Unit = {},
     onOpenChapterUrl: (String) -> Unit = {},
@@ -95,6 +104,8 @@ fun ReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showFullEditSheet by remember { mutableStateOf(false) }
     var showOfflineSheet by remember { mutableStateOf(false) }
+    var showDictionarySheet by remember { mutableStateOf(false) }
+    var showSeriesNamesSheet by remember { mutableStateOf(false) }
 
     val rootCoordsRef = remember { CoordsRef() }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
@@ -144,6 +155,14 @@ fun ReaderScreen(
 
     BackHandler {
         when {
+            showDictionarySheet -> {
+                if (dictionaryViewModel.uiState.value.selectedEntry != null) {
+                    dictionaryViewModel.closeEntryDetail()
+                } else {
+                    showDictionarySheet = false
+                }
+            }
+            showSeriesNamesSheet -> showSeriesNamesSheet = false
             showOfflineSheet -> showOfflineSheet = false
             showFullEditSheet -> showFullEditSheet = false
             uiState.selectedWord != null || uiState.selectedSentence != null -> viewModel.dismissAllPopups()
@@ -534,6 +553,14 @@ fun ReaderScreen(
                         viewModel.stopAudio()
                         onOpenChapterUrl(url)
                     },
+                    onShowDictionarySheet = {
+                        viewModel.dismissAllPopups()
+                        showDictionarySheet = true
+                    },
+                    onShowSeriesNamesSheet = {
+                        viewModel.dismissAllPopups()
+                        showSeriesNamesSheet = true
+                    },
                     onShowOfflineSheet = { showOfflineSheet = true },
                     onToggleBookmark = viewModel::toggleBookmark,
                     onToggleAudioBar = { showAudioBar = !showAudioBar },
@@ -601,11 +628,13 @@ fun ReaderScreen(
                     safeBottomPx = safeBottomPx,
                     palette = palette,
                     useToneColors = uiState.settings.toneColorPinyin,
-                    onSpeak = { viewModel.speakWord(selectedWord.hanzi) },
+                    onSpeak = { viewModel.speakWord(selectedWord.hanzi, selectedWord.pinyin) },
                     onToggleSave = { viewModel.toggleSaveSelectedWord() },
                     onEditDetails = { showFullEditSheet = true },
                     onInspectCharacter = viewModel::inspectCharacter,
-                    onReturnToParent = viewModel::returnToParentWord
+                    onReturnToParent = viewModel::returnToParentWord,
+                    onMarkAsName = { viewModel.addCustomSeriesName(selectedWord.hanzi) },
+                    onRemoveName = { viewModel.excludeSeriesName(selectedWord.hanzi) }
                 )
             }
 
@@ -649,7 +678,7 @@ fun ReaderScreen(
         WordLookupSheet(
             word = editWord,
             useToneColors = uiState.settings.toneColorPinyin,
-            onSpeak = { viewModel.speakWord(editWord.hanzi) },
+            onSpeak = { viewModel.speakWord(editWord.hanzi, editWord.pinyin) },
             onToggleSave = { viewModel.toggleSaveSelectedWord() },
             onSaveNote = viewModel::saveWordNote,
             onDismiss = { showFullEditSheet = false }
@@ -672,8 +701,48 @@ fun ReaderScreen(
             onSelectSolidPinyinColor = viewModel::updatePinyinSolidColor,
             onSelectTonePinyinColor = viewModel::updatePinyinToneColor,
             onResetPinyinColors = viewModel::resetPinyinColors,
+            characterNamesCount = uiState.customSeriesNames.size + uiState.autoDetectedNames.size,
+            onOpenSeriesNames = {
+                showSettingsSheet = false
+                showSeriesNamesSheet = true
+            },
             onDismiss = { showSettingsSheet = false }
         )
+    }
+
+    if (showSeriesNamesSheet) {
+        SeriesNamesSheet(
+            seriesDisplayName = uiState.seriesDisplayName,
+            customNames = uiState.customSeriesNames,
+            autoDetectedNames = uiState.autoDetectedNames,
+            excludedNames = uiState.excludedSeriesNames,
+            onAddName = viewModel::addCustomSeriesName,
+            onExcludeName = viewModel::excludeSeriesName,
+            onRemoveOverride = viewModel::removeSeriesNameOverride,
+            onDismiss = { showSeriesNamesSheet = false }
+        )
+    }
+
+    if (showDictionarySheet) {
+        val dictSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                dictionaryViewModel.closeEntryDetail()
+                showDictionarySheet = false
+            },
+            sheetState = dictSheetState,
+            containerColor = MaterialTheme.colorScheme.background,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            DictionaryContent(
+                viewModel = dictionaryViewModel,
+                showHeader = false,
+                inSheetMode = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.86f)
+            )
+        }
     }
 
     val currentArticle = uiState.article

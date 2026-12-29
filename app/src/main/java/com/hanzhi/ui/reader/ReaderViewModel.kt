@@ -17,6 +17,7 @@ import com.hanzhi.data.local.GroupedChapterItem
 import com.hanzhi.data.local.PinyinMode
 import com.hanzhi.data.local.SavedWordEntity
 import com.hanzhi.data.local.SeriesChapterEntity
+import com.hanzhi.data.local.SeriesNameEntity
 import com.hanzhi.data.local.SettingsStore
 import com.hanzhi.data.remote.ArticleFetcher
 import com.hanzhi.data.remote.SentenceTranslator
@@ -51,6 +52,7 @@ private data class SegmentedChapterData(
     val bookTitleParagraph: PreparedParagraph? = null,
     val paragraphs: List<PreparedParagraph> = emptyList(),
     val sentences: List<String> = emptyList(),
+    val autoDetectedNames: List<String> = emptyList(),
     val resolvedPrevUrl: String = "",
     val resolvedNextUrl: String = "",
     val resolvedCatalogUrl: String = ""
@@ -59,7 +61,15 @@ private data class SegmentedChapterData(
 private data class SegmentCacheKey(
     val articleId: Long,
     val bodyHash: Int,
-    val dictVersion: Int
+    val dictVersion: Int,
+    val namesHash: Int
+)
+
+private data class ChapterCoreBundle(
+    val article: ArticleEntity?,
+    val segmented: SegmentedChapterData,
+    val savedMap: Map<String, SavedWordEntity>,
+    val seriesNames: List<SeriesNameEntity>
 )
 
 private data class ChapterNavStatus(
@@ -99,9 +109,22 @@ class ReaderViewModel(
     private var maxParagraphLogged = -1
     private var lastPrefetchedSourceKey: String = ""
 
-    private fun peekCachedSegment(article: ArticleEntity, dictVersion: Int): SegmentedChapterData? {
+    private fun computeNamesHash(customNames: Set<String>, excludedNames: Set<String>): Int {
+        if (customNames.isEmpty() && excludedNames.isEmpty()) return 0
+        var h = 17
+        for (name in customNames.sorted()) h = h * 31 + name.hashCode()
+        h = h * 31 + 1009
+        for (name in excludedNames.sorted()) h = h * 31 + name.hashCode()
+        return h
+    }
+
+    private fun peekCachedSegment(
+        article: ArticleEntity,
+        dictVersion: Int,
+        namesHash: Int
+    ): SegmentedChapterData? {
         val bodyHash = (article.title.hashCode() * 31) + (article.englishTitle.hashCode() * 17) + article.body.hashCode()
-        val key = SegmentCacheKey(article.id, bodyHash, dictVersion)
+        val key = SegmentCacheKey(article.id, bodyHash, dictVersion, namesHash)
         return synchronized(segmentCacheLock) { segmentCache[key] }
     }
 
@@ -166,21 +189,33 @@ class ReaderViewModel(
         }
     }
 
+    private val seriesNamesFlow = articleTextFlow
+        .map { it?.let(ChapterGrouping::seriesNameKeyFor).orEmpty() }
+        .distinctUntilChanged()
+        .flatMapLatest { key ->
+            if (key.isBlank()) flowOf(emptyList()) else libraryRepository.observeSeriesNames(key)
+        }
+
     private val segmentedChapterFlow = combine(
         articleTextFlow,
-        ChineseDictionary.readyVersion
-    ) { article, dictVersion ->
+        ChineseDictionary.readyVersion,
+        seriesNamesFlow
+    ) { article, dictVersion, seriesNames ->
         if (article == null) {
             SegmentedChapterData()
         } else {
             rememberArticleEntity(article)
-            val seg = getOrSegmentArticle(article, dictVersion)
+            val customNames = seriesNames.filter { !it.isExcluded }.map { it.name }.toSet()
+            val excludedNames = seriesNames.filter { it.isExcluded }.map { it.name }.toSet()
+            val seg = getOrSegmentArticle(article, dictVersion, customNames, excludedNames)
             scheduleAdjacentChapterWarmup(
                 currentArticle = article,
                 resolvedPrevUrl = seg.resolvedPrevUrl,
                 resolvedNextUrl = seg.resolvedNextUrl,
                 offlineChapters = uiState.value.offlineBookChapters,
-                dictVersion = dictVersion
+                dictVersion = dictVersion,
+                customNames = customNames,
+                excludedNames = excludedNames
             )
             seg
         }
@@ -189,9 +224,10 @@ class ReaderViewModel(
     private val chapterWithSavedFlow = combine(
         currentArticleFlow,
         segmentedChapterFlow,
-        savedWordsMapFlow
-    ) { article, seg, savedMap ->
-        Triple(article, seg, savedMap)
+        savedWordsMapFlow,
+        seriesNamesFlow
+    ) { article, seg, savedMap, seriesNames ->
+        ChapterCoreBundle(article, seg, savedMap, seriesNames)
     }
 
     val uiState: StateFlow<ReaderUiState> = combine(
@@ -200,16 +236,27 @@ class ReaderViewModel(
         ttsManager.state,
         _selectionState,
         _offlineBundleFlow
-    ) { (article, segmented, savedMap), settings, ttsState, (selectedWord, selectedSentence, navStatus), (seriesChapters, offlineChapters, dlProgress) ->
+    ) { core, settings, ttsState, (selectedWord, selectedSentence, navStatus), (seriesChapters, offlineChapters, dlProgress) ->
+        val article = core.article
+        val segmented = core.segmented
+        val savedMap = core.savedMap
+        val seriesNames = core.seriesNames
+
         if (article != null && maxParagraphLogged < 0) {
             maxParagraphLogged = article.currentParagraphIndex
         }
+
+        val customNamesList = seriesNames.filter { !it.isExcluded }.map { it.name }
+        val excludedNamesList = seriesNames.filter { it.isExcluded }.map { it.name }
+        val customNamesSet = customNamesList.toSet()
+        val excludedNamesSet = excludedNamesList.toSet()
+        val namesHash = computeNamesHash(customNamesSet, excludedNamesSet)
 
         val dictVersion = ChineseDictionary.readyVersion.value
         val effectiveSegmented = when {
             article == null -> segmented
             segmented.articleId == article.id -> segmented
-            else -> peekCachedSegment(article, dictVersion) ?: segmented
+            else -> peekCachedSegment(article, dictVersion, namesHash) ?: segmented
         }
 
         if (article != null && offlineChapters.size > 1) {
@@ -218,7 +265,9 @@ class ReaderViewModel(
                 resolvedPrevUrl = effectiveSegmented.resolvedPrevUrl,
                 resolvedNextUrl = effectiveSegmented.resolvedNextUrl,
                 offlineChapters = offlineChapters,
-                dictVersion = dictVersion
+                dictVersion = dictVersion,
+                customNames = customNamesSet,
+                excludedNames = excludedNamesSet
             )
         }
 
@@ -226,7 +275,8 @@ class ReaderViewModel(
             val saved = savedMap[current.hanzi]
             current.copy(
                 isSaved = saved != null,
-                personalNote = saved?.personalNote ?: current.personalNote
+                personalNote = saved?.personalNote ?: current.personalNote,
+                isCustomName = current.hanzi in customNamesSet
             )
         }
 
@@ -253,6 +303,8 @@ class ReaderViewModel(
             (navStatus.bufferedNextArticleId != null && navStatus.bufferedNextArticleId != article?.id)
 
         val segMatchesArticle = article != null && effectiveSegmented.articleId == article.id
+        val seriesKey = article?.let(ChapterGrouping::seriesNameKeyFor).orEmpty()
+        val seriesDisplayName = article?.englishTitle?.trim()?.ifBlank { article.title } ?: ""
 
         ReaderUiState(
             article = article,
@@ -278,6 +330,11 @@ class ReaderViewModel(
             downloadProgress = dlProgress,
             seriesChapters = seriesChapters,
             offlineBookChapters = offlineChapters,
+            seriesNameKey = seriesKey,
+            seriesDisplayName = seriesDisplayName,
+            autoDetectedNames = if (segMatchesArticle) effectiveSegmented.autoDetectedNames else emptyList(),
+            customSeriesNames = customNamesList,
+            excludedSeriesNames = excludedNamesList,
             isLoading = !segMatchesArticle && article == null
         )
     }.stateIn(
@@ -288,10 +345,14 @@ class ReaderViewModel(
 
     private suspend fun getOrSegmentArticle(
         article: ArticleEntity,
-        dictVersion: Int
+        dictVersion: Int,
+        customNames: Set<String> = emptySet(),
+        excludedNames: Set<String> = emptySet()
     ): SegmentedChapterData {
-        val bodyHash = (article.title.hashCode() * 31) + (article.englishTitle.hashCode() * 17) + article.body.hashCode()
-        val key = SegmentCacheKey(article.id, bodyHash, dictVersion)
+        val baseBodyHash = (article.title.hashCode() * 31) + (article.englishTitle.hashCode() * 17) + article.body.hashCode()
+        val namesHash = computeNamesHash(customNames, excludedNames)
+        val effectiveBodyHash = baseBodyHash * 31 + namesHash
+        val key = SegmentCacheKey(article.id, baseBodyHash, dictVersion, namesHash)
         synchronized(segmentCacheLock) {
             segmentCache[key]?.let { cached ->
                 return cached
@@ -301,17 +362,25 @@ class ReaderViewModel(
         if (ChineseDictionary.isDictionaryLoaded) {
             val persisted = libraryRepository.getCachedSegmentation(
                 articleId = article.id,
-                bodyHash = bodyHash,
+                bodyHash = effectiveBodyHash,
                 segmenterVersion = ChineseDictionary.SEGMENTER_VERSION
             )
             if (persisted != null) {
                 val (prevUrl, nextUrl, catalogUrl) = libraryRepository.getAdjacentSeriesChapterUrls(article)
+                val cachedAutoNames = LinkedHashSet<String>()
+                persisted.titleTokens.orEmpty().forEach { if (it.isDetectedName) cachedAutoNames.add(it.text) }
+                persisted.paragraphTokens.forEach { para ->
+                    para.forEach { if (it.isDetectedName) cachedAutoNames.add(it.text) }
+                }
+                cachedAutoNames.removeAll(customNames)
+                cachedAutoNames.removeAll(excludedNames)
                 val hydrated = SegmentedChapterData(
                     articleId = article.id,
                     titleParagraph = persisted.titleTokens?.let { PreparedParagraph.from(it) },
                     bookTitleParagraph = persisted.bookTitleTokens?.let { PreparedParagraph.from(it) },
                     paragraphs = persisted.paragraphTokens.map { PreparedParagraph.from(it) },
                     sentences = persisted.sentences,
+                    autoDetectedNames = cachedAutoNames.sorted(),
                     resolvedPrevUrl = prevUrl,
                     resolvedNextUrl = nextUrl,
                     resolvedCatalogUrl = catalogUrl
@@ -328,7 +397,9 @@ class ReaderViewModel(
             ChineseDictionary.segmentParagraph(
                 paragraph = article.title,
                 sentenceOffset = TITLE_SENTENCE_INDEX,
-                detectedNames = detectedNames
+                detectedNames = detectedNames,
+                customNames = customNames,
+                excludedNames = excludedNames
             ).first.map { it.copy(sentenceIndex = TITLE_SENTENCE_INDEX) }
         } else null
         val titleParagraph = titleTokens?.let { PreparedParagraph.from(it) }
@@ -337,7 +408,9 @@ class ReaderViewModel(
             ChineseDictionary.segmentParagraph(
                 paragraph = article.englishTitle,
                 sentenceOffset = BOOK_TITLE_SENTENCE_INDEX,
-                detectedNames = detectedNames
+                detectedNames = detectedNames,
+                customNames = customNames,
+                excludedNames = excludedNames
             ).first.map { it.copy(sentenceIndex = BOOK_TITLE_SENTENCE_INDEX) }
         } else null
         val bookTitleParagraph = bookTitleTokens?.let { PreparedParagraph.from(it) }
@@ -345,17 +418,24 @@ class ReaderViewModel(
         val rawParagraphs = PinyinUtils.splitParagraphs(article.body)
         val rawParagraphTokens = ArrayList<List<TextToken>>(rawParagraphs.size)
         val preparedParagraphs = ArrayList<PreparedParagraph>(rawParagraphs.size)
+        val activeAutoNames = LinkedHashSet<String>()
+        titleTokens.orEmpty().forEach { if (it.isDetectedName) activeAutoNames.add(it.text) }
         var offset = 0
         for (para in rawParagraphs) {
             val (tokens, nextOffset) = ChineseDictionary.segmentParagraph(
                 paragraph = para,
                 sentenceOffset = offset,
-                detectedNames = detectedNames
+                detectedNames = detectedNames,
+                customNames = customNames,
+                excludedNames = excludedNames
             )
+            tokens.forEach { if (it.isDetectedName) activeAutoNames.add(it.text) }
             rawParagraphTokens.add(tokens)
             preparedParagraphs.add(PreparedParagraph.from(tokens))
             offset = nextOffset
         }
+        activeAutoNames.removeAll(customNames)
+        activeAutoNames.removeAll(excludedNames)
 
         val allSentences = PinyinUtils.splitSentences(article.body)
         val (prevUrl, nextUrl, catalogUrl) = libraryRepository.getAdjacentSeriesChapterUrls(article)
@@ -366,6 +446,7 @@ class ReaderViewModel(
             bookTitleParagraph = bookTitleParagraph,
             paragraphs = preparedParagraphs,
             sentences = allSentences,
+            autoDetectedNames = activeAutoNames.sorted(),
             resolvedPrevUrl = prevUrl,
             resolvedNextUrl = nextUrl,
             resolvedCatalogUrl = catalogUrl
@@ -376,7 +457,7 @@ class ReaderViewModel(
         if (ChineseDictionary.isDictionaryLoaded && dictVersion >= 2) {
             libraryRepository.saveCachedSegmentation(
                 articleId = article.id,
-                bodyHash = bodyHash,
+                bodyHash = effectiveBodyHash,
                 segmenterVersion = ChineseDictionary.SEGMENTER_VERSION,
                 payload = CachedSegmentationPayload(
                     titleTokens = titleTokens,
@@ -394,9 +475,12 @@ class ReaderViewModel(
         resolvedPrevUrl: String,
         resolvedNextUrl: String,
         offlineChapters: List<GroupedChapterItem>,
-        dictVersion: Int
+        dictVersion: Int,
+        customNames: Set<String> = emptySet(),
+        excludedNames: Set<String> = emptySet()
     ) {
-        val sourceKey = "${currentArticle.id}:$resolvedPrevUrl:$resolvedNextUrl:${offlineChapters.size}:$dictVersion"
+        val namesHash = computeNamesHash(customNames, excludedNames)
+        val sourceKey = "${currentArticle.id}:$resolvedPrevUrl:$resolvedNextUrl:${offlineChapters.size}:$dictVersion:$namesHash"
         if (sourceKey == lastPrefetchedSourceKey) return
         lastPrefetchedSourceKey = sourceKey
 
@@ -449,8 +533,8 @@ class ReaderViewModel(
                 }
 
                 for (neighbor in warmEntities) {
-                    if (peekCachedSegment(neighbor, dictVersion) == null) {
-                        getOrSegmentArticle(neighbor, dictVersion)
+                    if (peekCachedSegment(neighbor, dictVersion, namesHash) == null) {
+                        getOrSegmentArticle(neighbor, dictVersion, customNames, excludedNames)
                     }
                 }
 
@@ -465,7 +549,7 @@ class ReaderViewModel(
                         nextArticle = withContext(Dispatchers.IO) { libraryRepository.getArticleById(fetchedId) }
                         if (nextArticle != null && nextArticle.id != currentArticle.id) {
                             rememberArticleEntity(nextArticle)
-                            getOrSegmentArticle(nextArticle, dictVersion)
+                            getOrSegmentArticle(nextArticle, dictVersion, customNames, excludedNames)
                         }
                     }
                 }
@@ -512,7 +596,7 @@ class ReaderViewModel(
         val newId = libraryRepository.importArticle(
             title = fetched.title,
             englishTitle = referenceArticle.englishTitle.ifBlank { fetched.bookTitle },
-            author = referenceArticle.author,
+            author = referenceArticle.author.ifBlank { fetched.author },
             body = fetched.body,
             sourceUrl = targetUrl,
             category = referenceArticle.category.ifBlank {
@@ -523,7 +607,8 @@ class ReaderViewModel(
             prevChapterUrl = prevLink,
             seriesId = referenceArticle.seriesId,
             coverUrl = coverHint,
-            markAsReadNow = markAsReadNow
+            markAsReadNow = markAsReadNow,
+            isBookmarked = referenceArticle.isBookmarked
         )
         Result.success(newId)
     }
@@ -650,9 +735,14 @@ class ReaderViewModel(
         _selectedSentence.value = null
         val state = uiState.value
         val contextSentence = resolveSentenceText(state, token.sentenceIndex, token.text)
-        val baseEntry: DictionaryEntry? = token.entry
-            ?: ChineseDictionary.lookupBase(token.text)
-                ?.let { ChineseDictionary.resolveContextualReading(token.text, contextSentence, it) }
+        val isCustomName = token.text in state.customSeriesNames
+        val baseEntry: DictionaryEntry? = if (isCustomName) {
+            null
+        } else {
+            token.entry
+                ?: ChineseDictionary.lookupBase(token.text)
+                    ?.let { ChineseDictionary.resolveContextualReading(token.text, contextSentence, it) }
+        }
         val saved = state.savedWordsMap[token.text]
         val hasCustomSavedDef = saved != null &&
             !saved.deckId.startsWith("hsk_") &&
@@ -662,7 +752,7 @@ class ReaderViewModel(
             saved.definition != baseEntry.definition &&
             !baseEntry.definition.contains(saved.definition, ignoreCase = true)
 
-        val isAutoName = token.isDetectedName && saved == null && baseEntry == null
+        val isAutoName = isCustomName || (token.isDetectedName && saved == null && baseEntry == null)
         val charBreakdown = if (saved == null && baseEntry == null && token.text.length >= 2) {
             ChineseDictionary.characterBreakdown(token.text, state.savedWordsMap)
         } else {
@@ -700,6 +790,7 @@ class ReaderViewModel(
             isLookingUpDefinition = !hasLocalDefinition,
             isLiveTranslation = false,
             isDetectedName = isAutoName,
+            isCustomName = isCustomName,
             characterBreakdown = breakdownItems,
             parentWord = null
         )
@@ -961,10 +1052,73 @@ class ReaderViewModel(
         }
     }
 
-    fun toggleBookmark() {
-        val article = uiState.value.article ?: return
+    fun addCustomSeriesName(rawName: String) {
+        val state = uiState.value
+        val seriesKey = state.seriesNameKey
+        val clean = rawName.trim()
+        if (seriesKey.isBlank()) return
+        if (clean.length !in 2..6 || !clean.all { PinyinUtils.isCjkChar(it) }) {
+            _notices.tryEmit(ReaderNoticeEvent("Enter 2–6 Chinese characters for a name."))
+            return
+        }
         viewModelScope.launch {
-            libraryRepository.toggleBookmark(article.id, article.isBookmarked)
+            libraryRepository.addCustomSeriesName(seriesKey, clean)
+            if (_selectedWord.value?.hanzi == clean) {
+                _selectedWord.value = null
+            }
+            _notices.tryEmit(ReaderNoticeEvent("Added \"$clean\" as a character name"))
+        }
+    }
+
+    fun excludeSeriesName(rawName: String) {
+        val state = uiState.value
+        val seriesKey = state.seriesNameKey
+        val clean = rawName.trim()
+        if (seriesKey.isBlank() || clean.length !in 2..6) return
+        viewModelScope.launch {
+            if (clean in state.customSeriesNames) {
+                libraryRepository.removeSeriesNameOverride(seriesKey, clean)
+            } else {
+                libraryRepository.excludeSeriesName(seriesKey, clean)
+            }
+            if (_selectedWord.value?.hanzi == clean) {
+                _selectedWord.value = null
+            }
+            _notices.tryEmit(ReaderNoticeEvent("Removed \"$clean\" from character names"))
+        }
+    }
+
+    fun removeSeriesNameOverride(rawName: String) {
+        val state = uiState.value
+        val seriesKey = state.seriesNameKey
+        val clean = rawName.trim()
+        if (seriesKey.isBlank() || clean.isEmpty()) return
+        viewModelScope.launch {
+            libraryRepository.removeSeriesNameOverride(seriesKey, clean)
+        }
+    }
+
+    fun toggleBookmark() {
+        val state = uiState.value
+        val article = state.article ?: return
+        val nextBookmarked = !article.isBookmarked
+        val isOnline = article.sourceUrl.isNotBlank() || article.seriesId != null
+        viewModelScope.launch {
+            if (isOnline && state.offlineBookChapters.size > 1) {
+                libraryRepository.setBookmarkForArticles(
+                    ids = state.offlineBookChapters.map { it.article.id },
+                    bookmarked = nextBookmarked
+                )
+            } else {
+                libraryRepository.toggleBookmark(article.id, article.isBookmarked)
+            }
+            val msg = when {
+                isOnline && nextBookmarked -> "Bookmarked to Library"
+                isOnline && !nextBookmarked -> "Removed from Library"
+                nextBookmarked -> "Bookmarked"
+                else -> "Bookmark removed"
+            }
+            _notices.tryEmit(ReaderNoticeEvent(msg))
         }
     }
 
@@ -1002,10 +1156,10 @@ class ReaderViewModel(
         libraryRepository.updateReadingProgress(id, progress, firstVisibleIndex, deltaChars)
     }
 
-    fun speakWord(text: String) {
+    fun speakWord(text: String, pinyin: String? = null) {
         val s = uiState.value.settings
         ttsManager.applySettings(s.ttsSpeechRate, s.ttsPitch, s.ttsSystemVoiceName)
-        ttsManager.speakWord(text)
+        ttsManager.speakWord(text, pinyin)
     }
 
     fun togglePlayPause() {

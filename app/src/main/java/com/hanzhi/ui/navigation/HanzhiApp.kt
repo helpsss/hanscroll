@@ -365,8 +365,22 @@ fun HanzhiApp(container: AppContainer) {
                                     }
                                 }
                             )
+                            val readerDictVm: DictionaryViewModel = viewModel(
+                                key = "reader_dict_$articleId",
+                                factory = viewModelFactory {
+                                    initializer {
+                                        DictionaryViewModel(
+                                            wordbookRepository = container.wordbookRepository,
+                                            libraryRepository = container.libraryRepository,
+                                            ttsManager = container.ttsManager,
+                                            sentenceTranslator = container.sentenceTranslator
+                                        )
+                                    }
+                                }
+                            )
                             ReaderScreen(
                                 viewModel = vm,
+                                dictionaryViewModel = readerDictVm,
                                 onBack = {
                                     if (!navController.popBackStack()) {
                                         navigateToPage(PAGE_LIBRARY)
