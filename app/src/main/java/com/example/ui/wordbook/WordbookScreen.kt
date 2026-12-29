@@ -273,6 +273,7 @@ fun WordbookScreen(
                             onResetCard = { viewModel.resetCard(it.hanzi) },
                             onDeleteCard = { viewModel.deleteWord(it.hanzi) },
                             onBackToDecks = { selectTab(WordbookTab.DECKS) },
+                            onPinCard = viewModel::pinActiveCard,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

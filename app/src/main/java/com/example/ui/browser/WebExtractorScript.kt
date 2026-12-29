@@ -23,7 +23,7 @@ object WebExtractorScript {
     val QIDIAN_CLEANUP_JS = """
         (function() {
           try {
-            var styleId = 'ceting-app-prompt-blocker';
+            var styleId = 'hanzhi-app-prompt-blocker';
             if (!document.getElementById(styleId)) {
               var style = document.createElement('style');
               style.id = styleId;
@@ -44,13 +44,13 @@ object WebExtractorScript {
               (document.head || document.documentElement).appendChild(style);
             }
 
-            if (window.__cetingPromptBlockerInstalled) {
-              if (typeof window.__cetingSweepAppPrompts === 'function') {
-                window.__cetingSweepAppPrompts();
+            if (window.__hanzhiPromptBlockerInstalled) {
+              if (typeof window.__hanzhiSweepAppPrompts === 'function') {
+                window.__hanzhiSweepAppPrompts();
               }
               return;
             }
-            window.__cetingPromptBlockerInstalled = true;
+            window.__hanzhiPromptBlockerInstalled = true;
 
             // Block programmatic app-store / deep-link popups via window.open
             var origOpen = window.open;
@@ -98,7 +98,7 @@ object WebExtractorScript {
 
             function hideNode(el) {
               if (!el || isProtectedContent(el)) return false;
-              el.setAttribute('data-ceting-hidden', '1');
+              el.setAttribute('data-hanzhi-hidden', '1');
               el.style.setProperty('display', 'none', 'important');
               el.style.setProperty('visibility', 'hidden', 'important');
               el.style.setProperty('pointer-events', 'none', 'important');
@@ -135,7 +135,7 @@ object WebExtractorScript {
                 if (document.body && document.body.children) {
                   for (var b = 0; b < document.body.children.length; b++) {
                     var child = document.body.children[b];
-                    if (child.getAttribute && child.getAttribute('data-ceting-hidden') === '1') continue;
+                    if (child.getAttribute && child.getAttribute('data-hanzhi-hidden') === '1') continue;
                     try {
                       var cs = window.getComputedStyle(child);
                       if (cs && (cs.position === 'fixed' || cs.position === 'sticky') && parseInt(cs.zIndex || '0', 10) >= 10) {
@@ -151,7 +151,7 @@ object WebExtractorScript {
 
                 for (var k = 0; k < all.length; k++) {
                   var el = all[k];
-                  if (!el || el.getAttribute('data-ceting-hidden') === '1') continue;
+                  if (!el || el.getAttribute('data-hanzhi-hidden') === '1') continue;
                   if (isProtectedContent(el)) continue;
 
                   var text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
@@ -171,8 +171,8 @@ object WebExtractorScript {
                     if (bt.length >= 2 && bt.length <= 14 && stayWebRe.test(bt)) {
                       var href = (btn.getAttribute('href') || '').toLowerCase();
                       if (!href || href === '#' || href.indexOf('javascript:') === 0) {
-                        if (btn.getAttribute('data-ceting-clicked') !== '1') {
-                          btn.setAttribute('data-ceting-clicked', '1');
+                        if (btn.getAttribute('data-hanzhi-clicked') !== '1') {
+                          btn.setAttribute('data-hanzhi-clicked', '1');
                           try { btn.click(); } catch (e) {}
                         }
                       }
@@ -220,7 +220,7 @@ object WebExtractorScript {
               } catch (e) {}
             }
 
-            window.__cetingSweepAppPrompts = sweepAppPrompts;
+            window.__hanzhiSweepAppPrompts = sweepAppPrompts;
             sweepAppPrompts();
             setTimeout(sweepAppPrompts, 250);
             setTimeout(sweepAppPrompts, 800);
@@ -269,25 +269,153 @@ object WebExtractorScript {
             }
           }
 
-          function stripNoise(clone) {
-            var selectors = [
-              'script', 'style', 'noscript', 'iframe', 'svg', 'button',
-              'nav', 'footer', 'aside', 'form', 'input',
-              '.admire-wrap', '.guide-btn-wrap', '.review-count', '.chapter-control',
-              '.read-hint', '.app-download', '.download-app', '.download-bar',
-              '.comment-wrap', '.chapter-review', '.author-say', '.j_authorSay',
-              '.read-section-foot', '.chapter-footer', '.book-ad', '.ad-wrap',
-              '.review', '.paragraph-review', '[class*="review-num"]', '[class*="comment"]',
-              '[class*="promo"]', '[class*="banner"]', '[class*="activity"]', '[class*="guide"]',
-              '[class*="advert"]', '[class*="ad-"]', '[class*="notice"]', '[class*="toast"]',
-              '[hidden]', '[aria-hidden="true"]'
-            ];
-            selectors.forEach(function(sel) {
-              try {
-                clone.querySelectorAll(sel).forEach(function(el) { el.remove(); });
-              } catch (e) {}
-            });
+          var toneVowelRe = /[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜĀÁǍÀĒÉĚÈĪÍǏÌŌÓǑÒŪÚǓÙǕǗǙǛ]/;
+          var noiseSelectorList = [
+            'script', 'style', 'noscript', 'iframe', 'svg', 'button',
+            'nav', 'footer', 'aside', 'form', 'input', 'select', 'audio', 'video', 'canvas',
+            'rt', 'rp',
+            '.admire-wrap', '.guide-btn-wrap', '.review-count', '.chapter-control',
+            '.read-hint', '.app-download', '.download-app', '.download-bar',
+            '.comment-wrap', '.chapter-review', '.author-say', '.j_authorSay',
+            '.read-section-foot', '.chapter-footer', '.book-ad', '.ad-wrap',
+            '.review', '.paragraph-review', '[class*="review-num"]', '[class*="comment"]',
+            '[class*="promo"]', '[class*="banner"]', '[class*="activity"]', '[class*="guide"]',
+            '[class*="advert"]', '[class*="ad-"]', '[class*="notice"]', '[class*="toast"]',
+            '.pinyin', '.py', '.zhuyin', '.bopomofo', '.ruby-text', '.word-pinyin', '.word-py',
+            '[class*="pinyin"]', '[class*="zhuyin"]', '[class*="bopomofo"]',
+            '.tooltip', '.tooltiptext', '.popover', '.popup', '.dict-popup', '.hover-def',
+            '[class*="tooltip"]', '[class*="popover"]', '[class*="audio"]', '[class*="player"]',
+            '.mejs-container', '[class*="quiz"]', '[class*="vocab-list"]', '[class*="script-toggle"]',
+            '[hidden]', '[aria-hidden="true"]'
+          ];
+          var noiseSelectorJoined = noiseSelectorList.join(',');
+
+          var tradClassRe = /(^|[\s_-])(trad|traditional|hant|zh-hant|zh-tw|zh-hk|tc|ft|big5)($|[\s_-])/i;
+          var simpClassRe = /(^|[\s_-])(simp|simplified|hans|zh-hans|zh-cn|sc|jt)($|[\s_-])/i;
+          var tradLangRe = /^(zh-hant|zh-tw|zh-hk|zh-mo)$/i;
+          var simpLangRe = /^(zh-hans|zh-cn|zh-sg)$/i;
+
+          function isPureTonePinyinText(s) {
+            var t = cleanText(s);
+            if (!t || t.length > 48) return false;
+            if (countCjk(t) > 0) return false;
+            return toneVowelRe.test(t) && /^[A-Za-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜĀÁǍÀĒÉĚÈĪÍǏÌŌÓǑÒŪÚǓÙǕǗǙǛüÜvV'\-\s·.,!?;:()]+$/.test(t);
+          }
+
+          function isLiveElementHidden(el) {
+            try {
+              if (el.hasAttribute('hidden')) return true;
+              if (el.getAttribute('aria-hidden') === 'true') return true;
+              var cs = window.getComputedStyle(el);
+              if (!cs) return false;
+              if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+              if (parseFloat(cs.opacity || '1') === 0) return true;
+              var fs = parseFloat(cs.fontSize || '16');
+              if (!isNaN(fs) && fs === 0) return true;
+            } catch (e) {}
+            return false;
+          }
+
+          function cloneVisibleClean(node, containerHasSimplified) {
+            if (!node) return null;
+            if (node.nodeType === 3) {
+              return document.createTextNode(node.nodeValue || '');
+            }
+            if (node.nodeType !== 1) return null;
+            var tag = (node.tagName || '').toUpperCase();
+            if (tag === 'RT' || tag === 'RP' || tag === 'SCRIPT' || tag === 'STYLE' ||
+                tag === 'NOSCRIPT' || tag === 'IFRAME' || tag === 'SVG' || tag === 'BUTTON' ||
+                tag === 'NAV' || tag === 'FOOTER' || tag === 'ASIDE' || tag === 'FORM' ||
+                tag === 'INPUT' || tag === 'SELECT' || tag === 'AUDIO' || tag === 'VIDEO' ||
+                tag === 'CANVAS') {
+              return null;
+            }
+            try {
+              if (node.matches && node.matches(noiseSelectorJoined)) return null;
+            } catch (e) {}
+            if (isLiveElementHidden(node)) return null;
+
+            var cls = (node.className && typeof node.className === 'string') ? node.className : '';
+            var lang = node.getAttribute ? (node.getAttribute('lang') || '') : '';
+            if (containerHasSimplified && (tradClassRe.test(cls) || tradLangRe.test(lang))) {
+              return null;
+            }
+
+            // Detect inline graded-reader word wrappers that hold Simplified + Traditional + Pinyin siblings
+            // (e.g., Mandarin Bean's word spans) even when CSS classes are obfuscated.
+            var elemChildren = [];
+            for (var ec = 0; ec < node.childNodes.length; ec++) {
+              var ch = node.childNodes[ec];
+              if (ch.nodeType === 1 && !isLiveElementHidden(ch)) {
+                var cTag = (ch.tagName || '').toUpperCase();
+                if (cTag !== 'RT' && cTag !== 'RP') elemChildren.push(ch);
+              }
+            }
+            if ((tag === 'SPAN' || tag === 'A' || tag === 'RUBY') && elemChildren.length >= 2 && elemChildren.length <= 4) {
+              var childTexts = elemChildren.map(function(c) { return cleanText(c.innerText || c.textContent || ''); });
+              var hasPinyinSibling = childTexts.some(isPureTonePinyinText);
+              var cjkSiblings = [];
+              for (var ci = 0; ci < elemChildren.length; ci++) {
+                if (countCjk(childTexts[ci]) > 0 && countCjk(childTexts[ci]) <= 8) {
+                  cjkSiblings.push({ el: elemChildren[ci], text: childTexts[ci] });
+                }
+              }
+              if (hasPinyinSibling && cjkSiblings.length >= 1) {
+                // Keep only the Simplified (first, non-spaced) CJK child and drop Traditional & Pinyin siblings
+                var chosen = cjkSiblings[0].el;
+                for (var sIdx = 0; sIdx < cjkSiblings.length; sIdx++) {
+                  var candidateCls = (cjkSiblings[sIdx].el.className && typeof cjkSiblings[sIdx].el.className === 'string') ? cjkSiblings[sIdx].el.className : '';
+                  var candidateLang = cjkSiblings[sIdx].el.getAttribute ? (cjkSiblings[sIdx].el.getAttribute('lang') || '') : '';
+                  if (simpClassRe.test(candidateCls) || simpLangRe.test(candidateLang)) {
+                    chosen = cjkSiblings[sIdx].el;
+                    break;
+                  }
+                }
+                return cloneVisibleClean(chosen, true);
+              }
+            }
+
+            // Drop standalone leaf elements containing pure tone-marked pinyin (no CJK)
+            if (elemChildren.length === 0 && (tag === 'SPAN' || tag === 'SUP' || tag === 'SMALL' || tag === 'I' || tag === 'EM')) {
+              var leafTxt = node.innerText || node.textContent || '';
+              if (isPureTonePinyinText(leafTxt)) return null;
+            }
+
+            var clone = node.cloneNode(false);
+            for (var i = 0; i < node.childNodes.length; i++) {
+              var cleanedChild = cloneVisibleClean(node.childNodes[i], containerHasSimplified);
+              if (cleanedChild) clone.appendChild(cleanedChild);
+            }
             return clone;
+          }
+
+          function detectHasSimplifiedMarkup(el) {
+            try {
+              var nodes = el.querySelectorAll('[class], [lang]');
+              for (var i = 0; i < nodes.length && i < 600; i++) {
+                var n = nodes[i];
+                var cls = (n.className && typeof n.className === 'string') ? n.className : '';
+                var lang = n.getAttribute('lang') || '';
+                if (simpClassRe.test(cls) || simpLangRe.test(lang)) return true;
+              }
+            } catch (e) {}
+            return false;
+          }
+
+          function stripInlineNoise(text) {
+            if (!text) return '';
+            // If a line leaks repeated CJK + optional trad + tone-marked pinyin tuples (e.g. "今年 今年jīn nián"),
+            // collapse each tuple back to just the Simplified CJK token.
+            var toneCount = (text.match(/[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]/g) || []).length;
+            if (toneCount >= 3 && countCjk(text) >= 6) {
+              var cleaned = text.replace(/([\u4e00-\u9fff]{1,6})\s+(?:[\u4e00-\u9fff]\s*){1,6}\s*[A-Za-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüv'\-]+(?:\s+[A-Za-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüv'\-]+){0,5}/g, '$1');
+              cleaned = cleaned.replace(/([\u4e00-\u9fff]{1,6})\s*[A-Za-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüv'\-]+(?:\s+[A-Za-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüv'\-]+){0,5}/g, '$1');
+              // Only accept if tone marks were actually removed while keeping CJK
+              if (countCjk(cleaned) >= 4 && !toneVowelRe.test(cleaned)) {
+                text = cleaned;
+              }
+            }
+            return cleanText(text);
           }
 
           var promoTextRe = /(下载起点|打开\s*App|起点读书|顿悟.*仙法|百本好书|全订称号|限时领取|立即查看|扫码下载|客户端看书)/i;
@@ -302,27 +430,28 @@ object WebExtractorScript {
           }
 
           function extractParagraphsFromElement(el) {
-            var clone = stripNoise(el.cloneNode(true));
+            var hasSimp = detectHasSimplifiedMarkup(el);
+            var clone = cloneVisibleClean(el, hasSimp);
+            if (!clone) return [];
             var paras = [];
             var rawNodes = Array.prototype.slice.call(clone.querySelectorAll('p, .content-text, .read-paragraph'));
             // Avoid double-extraction when .read-paragraph wraps <p> or <p> wraps .content-text:
             // keep only leaf matched nodes that do not contain another matched node.
             var leafNodes = rawNodes.filter(function(node) {
-              if (node.style && (node.style.display === 'none' || node.style.visibility === 'hidden')) return false;
               return !node.querySelector('p, .content-text, .read-paragraph');
             });
             if (leafNodes.length >= 2) {
               leafNodes.forEach(function(p) {
-                p.querySelectorAll('.review-count, .para-comment, sup, i.review-icon, [class*="review"], [class*="comment"]').forEach(function(n) { n.remove(); });
-                var t = cleanText(p.innerText || p.textContent);
-                pushUniquePara(paras, t);
+                p.querySelectorAll('.review-count, .para-comment, sup, i.review-icon, [class*="review"], [class*="comment"], rt, rp').forEach(function(n) { n.remove(); });
+                var t = stripInlineNoise(cleanText(p.textContent || p.innerText || ''));
+                if (countCjk(t) >= 1) pushUniquePara(paras, t);
               });
             }
             if (paras.length < 2) {
               var raw = (clone.innerText || clone.textContent || '');
               raw.split(/\n+/).forEach(function(line) {
-                var t = cleanText(line);
-                if (t.length >= 4) pushUniquePara(paras, t);
+                var t = stripInlineNoise(cleanText(line));
+                if (t.length >= 4 && countCjk(t) >= 1) pushUniquePara(paras, t);
               });
             }
             return paras;
@@ -331,7 +460,7 @@ object WebExtractorScript {
           var host = (window.location.hostname || '').toLowerCase();
           var isQidian = host.indexOf('qidian.com') !== -1;
 
-          // 1. Prioritize Qidian and common Chinese web-novel chapter containers
+          // 1. Prioritize Qidian, graded-reader (WordPress), and common Chinese web-novel containers
           var containerSelectors = isQidian ? [
             '.read-content',
             'main.content',
@@ -344,6 +473,10 @@ object WebExtractorScript {
             'main',
             'article'
           ] : [
+            '.entry-content',
+            '.post-content',
+            '.lesson-content',
+            '.story-content',
             '#chaptercontent',
             '#content',
             '.read-content',
@@ -451,7 +584,7 @@ object WebExtractorScript {
             }
           }
           if (!chapterTitle) {
-            chapterTitle = sanitizeChapterTitleText((document.title || '').split(/[-_|]/)[0]);
+            chapterTitle = sanitizeChapterTitleText((document.title || '').split(/[|_]|\s+[-–—]\s+/)[0]);
           }
           if (!chapterTitle) {
             var fallbackH = document.querySelector('h1, h2');
@@ -491,8 +624,9 @@ object WebExtractorScript {
             if (guillemet && guillemet[1]) {
               bookTitle = cleanText(guillemet[1]);
             } else {
-              var parts = docTitle.split(/[_|\-]/).map(cleanText).filter(function(p) {
-                return p.length >= 2 && !/(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录)/.test(p);
+              var parts = docTitle.split(/[|_]|\s+[-–—]\s+/).map(cleanText).filter(function(p) {
+                return p.length >= 2 &&
+                  !/(起点|手机|小说|免费|阅读|在线|全文|最新|章节|目录|mandarin\s*bean|hsk\s*reading|study\s*cli|chinese\s*reading\s*practice|chinese\s*graded\s*reader|gushi365)/i.test(p);
               });
               if (parts.length >= 2) {
                 var alt = parts[0] === chapterTitle ? parts[1] : parts[0];

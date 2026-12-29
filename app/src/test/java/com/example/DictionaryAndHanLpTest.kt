@@ -604,6 +604,20 @@ class DictionaryAndHanLpTest {
         }
         assertTrue("Expected zero HanLP SEVERE logs, got: $severeMessages", severeMessages.isEmpty())
     }
+
+    @Test
+    fun mandarinBeanSanitizationStripsDualScriptAndInlinePinyin() {
+        val polluted = "今年 今年jīn nián秋天 秋天 qiū tiān，我 我wǒ和 和hé几 幾jǐ 个 個gè好好hǎo朋友 朋 友 péng you" +
+            "想 想xiǎng去 去qù南方 南方nán fāng的 的de一 一yī个 個 gè城市 城 市chéng shì旅游 旅 遊 lǚ yóu。" +
+            "为了 為 了wèi le节省 節 省jié shěng时间 時 間shí jiān，我们 我 們wǒ men决定 决 定 jué dìng" +
+            "坐 坐zuò高铁 高 鐵 gāo tiě去 去qù。现在 現 在 xiàn zài，中国 中 國Zhōng guó"
+        val expected = "今年秋天，我和几个好朋友想去南方的一个城市旅游。为了节省时间，我们决定坐高铁去。现在，中国"
+        assertEquals(expected, com.example.data.local.ChapterGrouping.sanitizeExtractedBody(polluted))
+
+        // Clean Chinese paragraphs must remain completely untouched
+        val clean = "今年秋天，我和几个好朋友想去南方的一个城市旅游。"
+        assertEquals(clean, com.example.data.local.ChapterGrouping.sanitizeExtractedBody(clean))
+    }
 }
 
 

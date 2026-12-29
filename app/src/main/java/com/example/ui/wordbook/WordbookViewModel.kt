@@ -121,6 +121,7 @@ private data class SessionReviewState(
     val isGrading: Boolean = false,
     val lastReviewedHanzi: String? = null,
     val tickNow: Long = System.currentTimeMillis(),
+    val pinnedCardHanzi: String? = null,
     val pendingOverrides: Map<String, SavedWordEntity> = emptyMap(),
     val pendingLogs: List<ReviewLogEntity> = emptyList()
 )
@@ -153,15 +154,21 @@ class WordbookViewModel(
     private val _statusBanner = MutableStateFlow<String?>(null)
     private val _session = MutableStateFlow(SessionReviewState())
     private val undoStack = ArrayDeque<ReviewUndoSnapshot>()
+    @Volatile
+    private var displayedFrontHanzi: String? = null
 
     init {
-        // Tick every 20s ONLY while actively on the Study tab so background tabs stay quiet during swipes
+        // Tick every 20s ONLY while actively on the Study tab so background tabs stay quiet during swipes.
+        // Never swap out a card that is already on screen when another learning card comes off cooldown.
         viewModelScope.launch {
             while (true) {
                 delay(20_000L)
                 if (_activeTab.value == WordbookTab.REVIEW && !_session.value.isGrading) {
                     val cur = _session.value
-                    _session.value = cur.copy(tickNow = System.currentTimeMillis())
+                    _session.value = cur.copy(
+                        tickNow = System.currentTimeMillis(),
+                        pinnedCardHanzi = cur.pinnedCardHanzi ?: displayedFrontHanzi
+                    )
                 }
             }
         }
@@ -297,11 +304,26 @@ class WordbookViewModel(
             reviewRemaining = (reviewLimit - reviewDone).coerceAtLeast(0),
             lastReviewedHanzi = session.lastReviewedHanzi
         )
-        val queue = queueResult.queue
+        val rawQueue = queueResult.queue
+        val pinnedHanzi = if (local.activeTab == WordbookTab.REVIEW) session.pinnedCardHanzi else null
+        val queue = if (pinnedHanzi != null && rawQueue.firstOrNull()?.hanzi != pinnedHanzi) {
+            val pinnedInQueue = rawQueue.firstOrNull { it.hanzi == pinnedHanzi }
+            val pinnedInScope = pinnedInQueue ?: scopedWords.firstOrNull { it.hanzi == pinnedHanzi }
+            if (pinnedInScope != null) {
+                listOf(pinnedInScope) + rawQueue.filterNot { it.hanzi == pinnedHanzi }
+            } else {
+                rawQueue
+            }
+        } else {
+            rawQueue
+        }
         val waitMinutes = queueResult.nextWaitMinutes
 
         val activeRetention = (activeDeckEntity?.desiredRetention ?: settings.fsrsDesiredRetention).toDouble()
         val frontCard = queue.firstOrNull()
+        if (local.activeTab == WordbookTab.REVIEW) {
+            displayedFrontHanzi = frontCard?.hanzi
+        }
         val previews = if (frontCard != null) {
             FsrsScheduler.previewAll(frontCard, activeRetention, now)
         } else {
@@ -459,13 +481,31 @@ class WordbookViewModel(
     }
 
     fun selectTab(tab: WordbookTab) {
+        if (tab != _activeTab.value && tab != WordbookTab.REVIEW) {
+            displayedFrontHanzi = null
+            if (_session.value.pinnedCardHanzi != null) {
+                _session.value = _session.value.copy(pinnedCardHanzi = null)
+            }
+        }
         _activeTab.value = tab
+    }
+
+    fun pinActiveCard(hanzi: String) {
+        val cur = _session.value
+        if (cur.pinnedCardHanzi != hanzi) {
+            displayedFrontHanzi = hanzi
+            _session.value = cur.copy(pinnedCardHanzi = hanzi)
+        }
     }
 
     fun studyDeck(deckId: String) {
         _activeDeckId.value = deckId
         _activeTab.value = WordbookTab.REVIEW
-        _session.value = _session.value.copy(tickNow = System.currentTimeMillis())
+        displayedFrontHanzi = null
+        _session.value = _session.value.copy(
+            tickNow = System.currentTimeMillis(),
+            pinnedCardHanzi = null
+        )
     }
 
     fun selectBrowseDeck(deckId: String) {
@@ -574,9 +614,11 @@ class WordbookViewModel(
         )
 
         // Single atomic transition: updates card schedule + session counter + lastReviewedHanzi together
+        displayedFrontHanzi = null
         _session.value = currentSession.copy(
             reviewedThisSession = currentSession.reviewedThisSession + 1,
             lastReviewedHanzi = word.hanzi,
+            pinnedCardHanzi = null,
             tickNow = now,
             isGrading = true,
             pendingOverrides = currentSession.pendingOverrides + (word.hanzi to optimisticCard),
@@ -609,9 +651,11 @@ class WordbookViewModel(
     fun undoLastReview() {
         val last = undoStack.removeLastOrNull() ?: return
         val cur = _session.value
+        displayedFrontHanzi = null
         _session.value = cur.copy(
             canUndo = undoStack.isNotEmpty(),
             lastReviewedHanzi = null,
+            pinnedCardHanzi = null,
             reviewedThisSession = (cur.reviewedThisSession - 1).coerceAtLeast(0),
             tickNow = System.currentTimeMillis(),
             pendingOverrides = cur.pendingOverrides - last.previousCard.hanzi,
@@ -627,8 +671,10 @@ class WordbookViewModel(
         viewModelScope.launch {
             repository.buryWordForToday(hanzi)
             val cur = _session.value
+            if (cur.pinnedCardHanzi == hanzi) displayedFrontHanzi = null
             _session.value = cur.copy(
                 tickNow = System.currentTimeMillis(),
+                pinnedCardHanzi = if (cur.pinnedCardHanzi == hanzi) null else cur.pinnedCardHanzi,
                 pendingOverrides = cur.pendingOverrides - hanzi
             )
             _statusBanner.value = "Buried \"$hanzi\" until tomorrow."
@@ -639,6 +685,10 @@ class WordbookViewModel(
         viewModelScope.launch {
             val next = !word.suspended
             repository.setWordSuspended(word.hanzi, next)
+            if (next && _session.value.pinnedCardHanzi == word.hanzi) {
+                displayedFrontHanzi = null
+                _session.value = _session.value.copy(pinnedCardHanzi = null)
+            }
             _statusBanner.value = if (next) "Suspended \"${word.hanzi}\"." else "Unsuspended \"${word.hanzi}\"."
         }
     }
@@ -647,8 +697,10 @@ class WordbookViewModel(
         viewModelScope.launch {
             repository.resetCardProgress(hanzi)
             val cur = _session.value
+            if (cur.pinnedCardHanzi == hanzi) displayedFrontHanzi = null
             _session.value = cur.copy(
                 tickNow = System.currentTimeMillis(),
+                pinnedCardHanzi = if (cur.pinnedCardHanzi == hanzi) null else cur.pinnedCardHanzi,
                 pendingOverrides = cur.pendingOverrides - hanzi
             )
             _statusBanner.value = "Reset progress for \"$hanzi\"."
@@ -776,6 +828,10 @@ class WordbookViewModel(
     fun deleteWord(hanzi: String) {
         viewModelScope.launch {
             repository.deleteWord(hanzi)
+            if (_session.value.pinnedCardHanzi == hanzi) {
+                displayedFrontHanzi = null
+                _session.value = _session.value.copy(pinnedCardHanzi = null)
+            }
         }
     }
 

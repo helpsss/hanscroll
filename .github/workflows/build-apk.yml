@@ -1,4 +1,4 @@
-name: Build Ceting APK
+name: Build Hanzhi APK
 
 on:
   push:
@@ -66,7 +66,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ci-keystore
-          key: ceting-persistent-debug-keystore-v1
+          key: hanzhi-persistent-debug-keystore-v1
 
       - name: Ensure consistent debug keystore exists
         shell: bash
@@ -108,6 +108,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Ceting-debug-apk
+          name: Hanzhi-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error

@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
 /**
- * Compact set of standard Material 24dp vector icons used across Cètīng.
+ * Compact set of standard Material 24dp vector icons used across Hánzhì.
  * Defining only the ~36 icons outside `material-icons-core` removes the
  * ~35 MB `material-icons-extended` dependency from the APK.
  */

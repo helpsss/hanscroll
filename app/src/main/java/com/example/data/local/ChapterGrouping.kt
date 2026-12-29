@@ -146,9 +146,45 @@ object ChapterGrouping {
         return s
     }
 
+    private val TONE_VOWEL_RE = Regex("""[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜĀÁǍÀĒÉĚÈĪÍǏÌŌÓǑÒŪÚǓÙǕǗǙǛ]""")
+    private val PINYIN_TOKEN = """[A-Za-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜüÜvV'\-]+"""
+    private val PINYIN_SYL_SEQ = """$PINYIN_TOKEN(?:\s+$PINYIN_TOKEN){0,5}"""
+    private val LEAKED_DUAL_CJK_PINYIN_RE = Regex("""([\u4e00-\u9fff]{1,6})\s+(?:[\u4e00-\u9fff]\s*){1,6}\s*$PINYIN_SYL_SEQ""")
+    private val LEAKED_DOUBLED_WORD_PINYIN_RE = Regex("""([\u4e00-\u9fff]{2,4})\1\s*$PINYIN_SYL_SEQ""")
+    private val LEAKED_DOUBLED_CHAR_ONE_SYL_RE = Regex("""([\u4e00-\u9fff])\1$PINYIN_TOKEN(?![ \t]+$PINYIN_TOKEN)""")
+    private val LEAKED_ADJACENT_CJK_PINYIN_RE = Regex("""([\u4e00-\u9fff]{1,6})\s*$PINYIN_SYL_SEQ""")
+    private val SPACE_BETWEEN_CJK_RE = Regex("""(?<=[\u4e00-\u9fff\u3400-\u4dbf])\s+(?=[\u4e00-\u9fff\u3400-\u4dbf，。！？；：、）》」”])""")
+    private val SPACE_AFTER_CJK_OPEN_PUNCT_RE = Regex("""(?<=[，。！？；：、（《「“])\s+(?=[\u4e00-\u9fff\u3400-\u4dbf])""")
+    private val CJK_CHAR_RE = Regex("""[\u4e00-\u9fff\u3400-\u4dbf]""")
+
     /**
-     * Normalizes extracted chapter bodies: strips Qidian promo banners and removes
-     * consecutive duplicate paragraphs caused by nested mobile DOM containers.
+     * Strips inline dual-script + pinyin leaks (e.g. "今年 今年jīn nián 高铁 高 鐵 gāo tiě")
+     * ONLY when a paragraph clearly contains repeated tone-marked pinyin bound to CJK tokens.
+     */
+    private fun stripLeakedInlinePinyin(line: String): String {
+        val toneCount = TONE_VOWEL_RE.findAll(line).count()
+        val cjkCount = CJK_CHAR_RE.findAll(line).count()
+        if (toneCount < 3 || cjkCount < 6) return line
+        val step1 = LEAKED_DUAL_CJK_PINYIN_RE.replace(line, "$1")
+        val step2 = LEAKED_DOUBLED_WORD_PINYIN_RE.replace(step1, "$1")
+        val step3 = LEAKED_DOUBLED_CHAR_ONE_SYL_RE.replace(step2, "$1")
+        val step4 = LEAKED_ADJACENT_CJK_PINYIN_RE.replace(step3, "$1")
+        val cleaned = step4
+            .let { SPACE_BETWEEN_CJK_RE.replace(it, "") }
+            .let { SPACE_AFTER_CJK_OPEN_PUNCT_RE.replace(it, "") }
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+        return if (CJK_CHAR_RE.findAll(cleaned).count() >= 4 && !TONE_VOWEL_RE.containsMatchIn(cleaned)) {
+            cleaned
+        } else {
+            line
+        }
+    }
+
+    /**
+     * Normalizes extracted chapter bodies: strips Qidian promo banners, removes leaked
+     * inline dual-script/pinyin runs from graded-reader pages, and drops consecutive duplicate
+     * paragraphs caused by nested mobile DOM containers.
      */
     fun sanitizeExtractedBody(rawBody: String): String {
         if (rawBody.isBlank()) return ""
@@ -156,7 +192,8 @@ object ChapterGrouping {
         val out = ArrayList<String>(rawParas.size)
         var lastNormalized = ""
         for (rawLine in rawParas) {
-            val line = rawLine.replace(Regex("[\\u00A0\\u3000\\s]+"), " ").trim()
+            val normalizedLine = rawLine.replace(Regex("[\\u00A0\\u3000\\s]+"), " ").trim()
+            val line = stripLeakedInlinePinyin(normalizedLine)
             if (line.length < 2) continue
             if (line.length <= 50 && PROMO_LINE_RE.containsMatchIn(line)) continue
             val norm = line.replace(Regex("\\s+"), "")

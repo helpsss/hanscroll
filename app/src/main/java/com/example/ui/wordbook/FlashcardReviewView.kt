@@ -95,7 +95,8 @@ fun FlashcardReviewView(
     onResetCard: (SavedWordEntity) -> Unit,
     onDeleteCard: (SavedWordEntity) -> Unit,
     onBackToDecks: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPinCard: (String) -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
     val currentCard = dueWords.firstOrNull()
@@ -112,8 +113,11 @@ fun FlashcardReviewView(
     }
 
     LaunchedEffect(currentCard?.hanzi, reviewedThisSession, isRevealed, autoPlayMode) {
-        if (currentCard != null && isRevealed && autoPlayMode == FlashcardAutoPlayMode.AFTER_REVEAL) {
-            onSpeak(currentCard.hanzi)
+        if (currentCard != null && isRevealed) {
+            onPinCard(currentCard.hanzi)
+            if (autoPlayMode == FlashcardAutoPlayMode.AFTER_REVEAL) {
+                onSpeak(currentCard.hanzi)
+            }
         }
     }
 

@@ -350,9 +350,11 @@ fun ReaderScreen(
                                     modifier = Modifier.testTag("reader_title_interactive")
                                 )
                             } else {
+                                val titleFontSizeSp = (uiState.settings.fontSizeSp + 10f).coerceAtMost(38f)
                                 Text(
                                     text = article.title,
-                                    fontSize = (uiState.settings.fontSizeSp + 10f).coerceAtMost(38f).sp,
+                                    fontSize = titleFontSizeSp.sp,
+                                    lineHeight = (titleFontSizeSp * 1.25f).sp,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.text
                                 )
@@ -385,6 +387,7 @@ fun ReaderScreen(
                                     text = article.englishTitle,
                                     fontFamily = NewsreaderFontFamily,
                                     fontSize = 18.sp,
+                                    lineHeight = 25.sp,
                                     color = palette.secondaryText
                                 )
                             }

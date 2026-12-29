@@ -1,4 +1,4 @@
-# 涵帙 (Hánzhì)
+# Hánzhì (涵帙)
 
 An offline-first Android Chinese graded reader, web novel browser, and FSRS spaced-repetition flashcard app built with Kotlin and Jetpack Compose.
 
@@ -49,7 +49,7 @@ app/src/main/
     │   ├── dictionary/        # CcCedictStore, HanLpEngine, ChineseSegmenter, SegmentCacheCodec
     │   ├── local/             # Room DB, DAOs, PreferencesRepository, StartupSnapshotCache, StarterLibrary
     │   ├── remote/            # Web article fetcher, series chapter downloader, sentence translator
-    │   ├── repository/        # HanScrollRepository
+    │   ├── repository/        # App repository & data coordination
     │   └── srs/               # FSRS scheduler & Anki-style study queue builder
     └── ui/
         ├── browser/           # WebView novel browser & chapter extractor

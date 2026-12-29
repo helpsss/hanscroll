@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Ceting"
+rootProject.name = "Hanzhi"
 
 include(":app")

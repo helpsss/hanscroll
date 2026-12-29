@@ -946,7 +946,7 @@ class HanScrollRepository(
     }
 
     fun formatWordsForExport(words: List<SavedWordEntity>): String {
-        if (words.isEmpty()) return "No saved words yet in HanScroll."
+        if (words.isEmpty()) return "No saved words yet in Hánzhì."
         val header = "#separator:tab\n#html:false\n#columns:Hanzi\tPinyin\tMeaning\tExample\tExamplePinyin\tExampleEnglish\tHSK\tDeck\tNote\n"
         val rows = words.joinToString("\n") { w ->
             val hsk = if (w.hskLevel > 0) "HSK_${w.hskLevel}" else ""
