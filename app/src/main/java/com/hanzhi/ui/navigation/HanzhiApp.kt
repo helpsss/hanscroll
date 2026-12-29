@@ -249,7 +249,8 @@ fun HanzhiApp(container: AppContainer) {
                                             wordbookRepository = container.wordbookRepository,
                                             libraryRepository = container.libraryRepository,
                                             ttsManager = container.ttsManager,
-                                            sentenceTranslator = container.sentenceTranslator
+                                            sentenceTranslator = container.sentenceTranslator,
+                                            aiService = container.aiService
                                         )
                                     }
                                 }
@@ -359,6 +360,7 @@ fun HanzhiApp(container: AppContainer) {
                                             settingsStore = container.settingsStore,
                                             ttsManager = container.ttsManager,
                                             sentenceTranslator = container.sentenceTranslator,
+                                            aiService = container.aiService,
                                             seriesDownloader = container.seriesDownloader,
                                             articleFetcher = container.articleFetcher
                                         )
@@ -373,7 +375,8 @@ fun HanzhiApp(container: AppContainer) {
                                             wordbookRepository = container.wordbookRepository,
                                             libraryRepository = container.libraryRepository,
                                             ttsManager = container.ttsManager,
-                                            sentenceTranslator = container.sentenceTranslator
+                                            sentenceTranslator = container.sentenceTranslator,
+                                            aiService = container.aiService
                                         )
                                     }
                                 }

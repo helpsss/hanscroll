@@ -531,4 +531,91 @@ object AnkiQueueBuilder {
             nextWaitMinutes = waitMinutes
         )
     }
+
+    data class DeckQueueSpec(
+        val words: List<SavedWordEntity>,
+        val newRemaining: Int,
+        val reviewRemaining: Int
+    )
+
+    /**
+     * Builds an aggregated multi-deck queue where each deck enforces its own daily
+     * new-card and review-card limits, ensuring "All Decks" matches the sum of deck caps.
+     */
+    fun buildMultiDeck(
+        deckSpecs: List<DeckQueueSpec>,
+        now: Long,
+        lastReviewedHanzi: String? = null
+    ): AnkiQueueResult {
+        val learnAheadCutoff = now + LEARN_AHEAD_MS
+
+        val dueLearnNow = ArrayList<SavedWordEntity>()
+        val learnAhead = ArrayList<SavedWordEntity>()
+        val dueReviews = ArrayList<SavedWordEntity>()
+        val newCards = ArrayList<SavedWordEntity>()
+        var farLearningMs: Long? = null
+
+        for (spec in deckSpecs) {
+            val words = spec.words
+            if (words.isEmpty()) continue
+
+            dueLearnNow.addAll(words.filter { isLearning(it) && it.nextReviewAt <= now })
+            learnAhead.addAll(words.filter { isLearning(it) && it.nextReviewAt > now && it.nextReviewAt <= learnAheadCutoff })
+
+            val revCap = spec.reviewRemaining.coerceAtLeast(0)
+            if (revCap > 0) {
+                dueReviews.addAll(
+                    words.filter { isReview(it) && it.nextReviewAt <= now }
+                        .sortedBy { it.nextReviewAt }
+                        .take(revCap)
+                )
+            }
+
+            val newCap = spec.newRemaining.coerceAtLeast(0)
+            if (newCap > 0) {
+                newCards.addAll(
+                    words.filter { isNew(it) }
+                        .sortedBy { it.nextReviewAt }
+                        .take(newCap)
+                )
+            }
+
+            val deckFar = words
+                .filter { isLearning(it) && it.nextReviewAt > learnAheadCutoff }
+                .minOfOrNull { it.nextReviewAt }
+            if (deckFar != null && (farLearningMs == null || deckFar < farLearningMs)) {
+                farLearningMs = deckFar
+            }
+        }
+
+        dueLearnNow.sortBy { it.nextReviewAt }
+        dueReviews.sortBy { it.nextReviewAt }
+        learnAhead.sortBy { it.nextReviewAt }
+
+        val combined = ArrayList<SavedWordEntity>(
+            dueLearnNow.size + dueReviews.size + newCards.size + learnAhead.size
+        )
+        combined.addAll(dueLearnNow)
+        combined.addAll(dueReviews)
+        combined.addAll(newCards)
+        combined.addAll(learnAhead)
+
+        if (lastReviewedHanzi != null && combined.size >= 2 && combined[0].hanzi == lastReviewedHanzi) {
+            val justReviewed = combined.removeAt(0)
+            val insertAt = minOf(3, combined.size)
+            combined.add(insertAt, justReviewed)
+        }
+
+        val waitMinutes = if (combined.isEmpty()) {
+            farLearningMs?.let { (((it - now) / 60_000L).toInt()).coerceAtLeast(1) }
+        } else null
+
+        return AnkiQueueResult(
+            queue = combined,
+            newCount = newCards.size,
+            learnCount = dueLearnNow.size + learnAhead.size,
+            reviewCount = dueReviews.size,
+            nextWaitMinutes = waitMinutes
+        )
+    }
 }

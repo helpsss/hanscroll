@@ -47,8 +47,10 @@ data class DeckSummary(
 ) {
     val newDueToday: Int
         get() = (deck.newCardsPerDay - studiedNewToday).coerceAtLeast(0).coerceAtMost(newCount)
+    val reviewDueToday: Int
+        get() = (deck.maxReviewsPerDay - studiedReviewToday).coerceAtLeast(0).coerceAtMost(dueReviewCount)
     val totalDueNow: Int
-        get() = learningCount + dueReviewCount + newDueToday
+        get() = learningCount + reviewDueToday + newDueToday
 }
 
 @Immutable

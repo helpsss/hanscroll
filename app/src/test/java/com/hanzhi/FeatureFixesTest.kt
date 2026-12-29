@@ -1,13 +1,19 @@
 package com.hanzhi
 
 import com.hanzhi.audio.TtsPronunciationResolver
+import com.hanzhi.data.dictionary.CcCedictStore
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.dictionary.KangxiRadicals
+import com.hanzhi.data.dictionary.PinyinUtils
+import com.hanzhi.data.local.CardState
 import com.hanzhi.data.local.ChapterGrouping
+import com.hanzhi.data.local.SavedWordEntity
+import com.hanzhi.data.srs.AnkiQueueBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.text.Normalizer
 
 class FeatureFixesTest {
@@ -87,5 +93,76 @@ class FeatureFixesTest {
             "Excluded name must not be tagged as detected name",
             excludedTokens.any { it.text == "陆江仙" && it.isDetectedName }
         )
+    }
+
+    @Test
+    fun pinyinUmlautSearchMatchesNushiNvshiAndPreservesEnglishV() {
+        assertEquals("nushi", PinyinUtils.stripTones("nǚ shì"))
+        assertEquals("lue", PinyinUtils.stripTones("lüè"))
+        assertEquals("nu", PinyinUtils.stripTones("NǙ"))
+
+        val asset = File("src/main/assets/cc_cedict.dat")
+        assertTrue("cc_cedict.dat must exist", asset.exists())
+        asset.inputStream().use { CcCedictStore.loadFromGzipStream(it) }
+
+        val byU = ChineseDictionary.search("nushi")
+        val byV = ChineseDictionary.search("nvshi")
+        val byUmlaut = ChineseDictionary.search("nüshi")
+
+        assertTrue("nushi should match 女士", byU.any { it.hanzi == "女士" })
+        assertTrue("nvshi should match 女士", byV.any { it.hanzi == "女士" })
+        assertTrue("nüshi should match 女士", byUmlaut.any { it.hanzi == "女士" })
+
+        val englishVery = ChineseDictionary.search("very")
+        assertTrue("English query 'very' should still match definitions with 'very'", englishVery.any { it.hanzi == "很" })
+    }
+
+    @Test
+    fun multiDeckQueueBuilderEnforcesPerDeckDailyLimits() {
+        val now = 1_700_000_000_000L
+
+        fun makeCard(id: String, deckId: String, state: Int, dueAt: Long = now - 1_000L) = SavedWordEntity(
+            hanzi = id,
+            pinyin = "a",
+            pinyinPlain = "a",
+            definition = "def",
+            hskLevel = 1,
+            deckId = deckId,
+            cardState = state,
+            nextReviewAt = dueAt
+        )
+
+        // Mirrors user screenshot: HSK 1 (24 learning, 276 new, newCap=0), HSK 2 (197 new, cap=100), HSK 3 (491 new, cap=100)
+        val hsk1Cards = (1..24).map { makeCard("h1_l_$it", "hsk1", CardState.LEARNING, now - it * 1_000L) } +
+            (1..276).map { makeCard("h1_n_$it", "hsk1", CardState.NEW, now + it) }
+        val hsk2Cards = (1..197).map { makeCard("h2_n_$it", "hsk2", CardState.NEW, now + it) }
+        val hsk3Cards = (1..491).map { makeCard("h3_n_$it", "hsk3", CardState.NEW, now + it) }
+
+        val result = AnkiQueueBuilder.buildMultiDeck(
+            deckSpecs = listOf(
+                AnkiQueueBuilder.DeckQueueSpec(hsk1Cards, newRemaining = 0, reviewRemaining = 200),
+                AnkiQueueBuilder.DeckQueueSpec(hsk2Cards, newRemaining = 100, reviewRemaining = 200),
+                AnkiQueueBuilder.DeckQueueSpec(hsk3Cards, newRemaining = 100, reviewRemaining = 200)
+            ),
+            now = now
+        )
+
+        assertEquals(224, result.queue.size)
+        assertEquals(200, result.newCount)
+        assertEquals(24, result.learnCount)
+        assertEquals(0, result.reviewCount)
+
+        // Also verify per-deck review caps are enforced independently
+        val revDeckA = (1..50).map { makeCard("ra_$it", "deck_a", CardState.REVIEW, now - it * 1_000L) }
+        val revDeckB = (1..50).map { makeCard("rb_$it", "deck_b", CardState.REVIEW, now - it * 1_000L) }
+        val revResult = AnkiQueueBuilder.buildMultiDeck(
+            deckSpecs = listOf(
+                AnkiQueueBuilder.DeckQueueSpec(revDeckA, newRemaining = 0, reviewRemaining = 10),
+                AnkiQueueBuilder.DeckQueueSpec(revDeckB, newRemaining = 0, reviewRemaining = 5)
+            ),
+            now = now
+        )
+        assertEquals(15, revResult.reviewCount)
+        assertEquals(15, revResult.queue.size)
     }
 }

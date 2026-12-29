@@ -65,11 +65,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hanzhi.R
+import com.hanzhi.ai.AiExplainMode
+import com.hanzhi.ai.AiExplainState
 import com.hanzhi.data.dictionary.DictionaryEntry
 import com.hanzhi.data.dictionary.ExampleSentence
 import com.hanzhi.data.dictionary.ExampleSentenceProvider
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardDeckEntity
+import com.hanzhi.ui.components.AiExplainInlinePanel
 import com.hanzhi.ui.components.AppIcons
 import com.hanzhi.ui.components.FrequencyBadge
 import com.hanzhi.ui.components.HskBadge
@@ -141,8 +144,12 @@ fun DictionaryContent(
                 isDark = isDark,
                 translatingSentence = uiState.translatingSentence,
                 translatedSentences = uiState.translatedSentences,
+                aiExplainMode = uiState.aiExplainMode,
+                aiExplainState = uiState.aiExplainState,
                 onSpeak = viewModel::speak,
                 onTranslate = viewModel::translateExample,
+                onAiExplain = viewModel::explainSelectedEntry,
+                onRetryAiExplain = viewModel::retryAiExplain,
                 onAddToDeck = { deckId, ex ->
                     viewModel.addEntryToDeck(entry, deckId, ex)
                 },
@@ -264,8 +271,9 @@ fun DictionaryContent(
                         FilterChip(
                             selected = uiState.selectedHsk == null,
                             onClick = { viewModel.selectHsk(null) },
-                            label = { Text("All HSK") },
-                            shape = RoundedCornerShape(12.dp)
+                            label = { Text("All") },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("dict_filter_all")
                         )
                         for (level in 1..7) {
                             FilterChip(
@@ -335,8 +343,12 @@ fun DictionaryContent(
                     isDark = isDark,
                     translatingSentence = uiState.translatingSentence,
                     translatedSentences = uiState.translatedSentences,
+                    aiExplainMode = uiState.aiExplainMode,
+                    aiExplainState = uiState.aiExplainState,
                     onSpeak = viewModel::speak,
                     onTranslate = viewModel::translateExample,
+                    onAiExplain = viewModel::explainSelectedEntry,
+                    onRetryAiExplain = viewModel::retryAiExplain,
                     onAddToDeck = { deckId, ex ->
                         viewModel.addEntryToDeck(entry, deckId, ex)
                     },
@@ -459,8 +471,12 @@ private fun WordDetailSheetContent(
     isDark: Boolean,
     translatingSentence: String?,
     translatedSentences: Map<String, String>,
+    aiExplainMode: AiExplainMode?,
+    aiExplainState: AiExplainState,
     onSpeak: (String, String?) -> Unit,
     onTranslate: (String) -> Unit,
+    onAiExplain: (AiExplainMode) -> Unit,
+    onRetryAiExplain: () -> Unit,
     onAddToDeck: (String, ExampleSentence?) -> Unit,
     onRemove: () -> Unit
 ) {
@@ -575,6 +591,13 @@ private fun WordDetailSheetContent(
                 }
             }
         }
+
+        AiExplainInlinePanel(
+            activeMode = aiExplainMode,
+            state = aiExplainState,
+            onSelectMode = onAiExplain,
+            onRetry = onRetryAiExplain
+        )
 
         if (examples.isNotEmpty()) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

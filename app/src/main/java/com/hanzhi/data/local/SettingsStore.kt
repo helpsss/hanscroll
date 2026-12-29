@@ -71,6 +71,7 @@ data class ReaderSettings(
     val appDarkMode: AppDarkMode = AppDarkMode.SYSTEM,
     val fsrsDesiredRetention: Float = 0.90f,
     val flashcardAutoPlayMode: FlashcardAutoPlayMode = FlashcardAutoPlayMode.NEVER,
+    val flashcardHideHanziBeforeReveal: Boolean = false,
     val flashcardNewCardsPerDay: Int = 20,
     val flashcardMaxReviewsPerDay: Int = 100
 ) {
@@ -190,6 +191,11 @@ class SettingsStore(context: Context) {
         _settings.value = _settings.value.copy(flashcardAutoPlayMode = mode)
     }
 
+    fun updateFlashcardHideHanziBeforeReveal(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FC_HIDE_HANZI_BEFORE_REVEAL, enabled).apply()
+        _settings.value = _settings.value.copy(flashcardHideHanziBeforeReveal = enabled)
+    }
+
     fun updateFlashcardNewCardsPerDay(limit: Int) {
         val clamped = limit.coerceIn(0, 999)
         prefs.edit().putInt(KEY_FC_NEW_PER_DAY, clamped).apply()
@@ -280,6 +286,7 @@ class SettingsStore(context: Context) {
             appDarkMode = darkMode,
             fsrsDesiredRetention = prefs.getFloat(KEY_FSRS_RETENTION, 0.90f).coerceIn(0.75f, 0.97f),
             flashcardAutoPlayMode = autoPlayMode,
+            flashcardHideHanziBeforeReveal = prefs.getBoolean(KEY_FC_HIDE_HANZI_BEFORE_REVEAL, false),
             flashcardNewCardsPerDay = prefs.getInt(KEY_FC_NEW_PER_DAY, 20).coerceIn(0, 999),
             flashcardMaxReviewsPerDay = prefs.getInt(KEY_FC_MAX_REVIEWS, 100).coerceIn(0, 9999)
         )
@@ -302,6 +309,7 @@ class SettingsStore(context: Context) {
         private const val KEY_APP_DARK_MODE = "app_dark_mode"
         private const val KEY_FSRS_RETENTION = "fsrs_retention"
         private const val KEY_FC_AUTO_AUDIO_MODE = "fc_auto_audio_mode"
+        private const val KEY_FC_HIDE_HANZI_BEFORE_REVEAL = "fc_hide_hanzi_before_reveal"
         private const val KEY_FC_NEW_PER_DAY = "fc_new_per_day"
         private const val KEY_FC_MAX_REVIEWS = "fc_max_reviews"
         private const val KEY_PINYIN_SOLID_ARGB = "pinyin_solid_argb"

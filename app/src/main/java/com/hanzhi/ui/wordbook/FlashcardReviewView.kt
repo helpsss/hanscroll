@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -84,6 +86,7 @@ fun FlashcardReviewView(
     canUndo: Boolean,
     isGrading: Boolean = false,
     autoPlayMode: FlashcardAutoPlayMode,
+    hideHanziBeforeReveal: Boolean = false,
     useToneColors: Boolean = true,
     onSpeak: (String, String?) -> Unit,
     onGrade: (SavedWordEntity, FsrsRating) -> Unit,
@@ -102,6 +105,7 @@ fun FlashcardReviewView(
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
     val currentCard = dueWords.firstOrNull()
     var isRevealed by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
+    var showHintHanzi by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
     var showHintPinyin by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
     var showHintExample by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -346,13 +350,46 @@ fun FlashcardReviewView(
                     ) {
                         Spacer(Modifier.height(34.dp))
 
+                        val isListeningHidden = !isRevealed && hideHanziBeforeReveal && !showHintHanzi
+
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 36.dp),
+                                .padding(horizontal = 36.dp)
+                                .heightIn(min = 78.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (!isRevealed) {
+                            if (isListeningHidden) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.testTag("flashcard_listening_prompt")
+                                ) {
+                                    Surface(
+                                        onClick = { onSpeak(currentCard.hanzi, currentCard.pinyin) },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier
+                                            .size(68.dp)
+                                            .testTag("flashcard_listening_replay_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = AppIcons.VolumeUp,
+                                                contentDescription = stringResource(R.string.cd_speak_word),
+                                                modifier = Modifier.size(30.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Listen & recall",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else if (!isRevealed) {
                                 Text(
                                     text = currentCard.hanzi,
                                     style = hanziTextStyle,
@@ -391,12 +428,29 @@ fun FlashcardReviewView(
                                     maxLines = 2
                                 )
                             } else {
-                                TextButton(onClick = { showHintPinyin = true }) {
-                                    Text(
-                                        "Pinyin",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isListeningHidden) {
+                                        TextButton(
+                                            onClick = { showHintHanzi = true },
+                                            modifier = Modifier.testTag("flashcard_hanzi_hint_button")
+                                        ) {
+                                            Text(
+                                                "Character",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    TextButton(onClick = { showHintPinyin = true }) {
+                                        Text(
+                                            "Pinyin",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -530,17 +584,22 @@ fun FlashcardReviewView(
                         }
                     }
 
-                    IconButton(
-                        onClick = { onSpeak(currentCard.hanzi, currentCard.pinyin) },
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .testTag(if (isRevealed) "flashcard_back_audio_button" else "flashcard_front_audio_button")
+                            .width(80.dp)
+                            .height(76.dp)
+                            .clip(RoundedCornerShape(bottomStart = 24.dp))
+                            .clickable { onSpeak(currentCard.hanzi, currentCard.pinyin) }
+                            .padding(top = 18.dp, end = 18.dp)
+                            .testTag(if (isRevealed) "flashcard_back_audio_button" else "flashcard_front_audio_button"),
+                        contentAlignment = Alignment.TopEnd
                     ) {
                         Icon(
                             imageVector = AppIcons.VolumeUp,
                             contentDescription = stringResource(R.string.cd_speak_word),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }

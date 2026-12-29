@@ -3,6 +3,10 @@ package com.hanzhi.ui.dictionary
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hanzhi.ai.AiExplainMode
+import com.hanzhi.ai.AiExplainRequest
+import com.hanzhi.ai.AiExplainState
+import com.hanzhi.ai.HanzhiAiService
 import com.hanzhi.audio.ChineseTtsManager
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.dictionary.DictionaryEntry
@@ -16,6 +20,7 @@ import com.hanzhi.data.repository.WordbookRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +47,8 @@ data class DictionaryUiState(
     val selectedBreakdown: String = "",
     val translatingSentence: String? = null,
     val translatedSentences: Map<String, String> = emptyMap(),
+    val aiExplainMode: AiExplainMode? = null,
+    val aiExplainState: AiExplainState = AiExplainState.Idle,
     val feedbackBanner: String? = null
 )
 
@@ -51,6 +58,8 @@ private data class DictSelectionState(
     val breakdown: String = "",
     val translating: String? = null,
     val translations: Map<String, String> = emptyMap(),
+    val aiMode: AiExplainMode? = null,
+    val aiState: AiExplainState = AiExplainState.Idle,
     val feedback: String? = null
 )
 
@@ -59,7 +68,8 @@ class DictionaryViewModel(
     private val wordbookRepository: WordbookRepository,
     private val libraryRepository: LibraryRepository,
     private val ttsManager: ChineseTtsManager,
-    private val sentenceTranslator: SentenceTranslator
+    private val sentenceTranslator: SentenceTranslator,
+    private val aiService: HanzhiAiService
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -68,6 +78,7 @@ class DictionaryViewModel(
     private val _selectedHsk = MutableStateFlow<Int?>(null)
     private val _selection = MutableStateFlow(DictSelectionState())
     private var cachedLibraryBodies: List<String> = emptyList()
+    private var aiExplainJob: Job? = null
 
     private val searchResultsFlow = combine(
         _query.debounce(90L),
@@ -111,6 +122,8 @@ class DictionaryViewModel(
             selectedBreakdown = sel.breakdown,
             translatingSentence = sel.translating,
             translatedSentences = sel.translations,
+            aiExplainMode = sel.aiMode,
+            aiExplainState = sel.aiState,
             feedbackBanner = sel.feedback
         )
     }.stateIn(
@@ -135,6 +148,7 @@ class DictionaryViewModel(
     }
 
     fun openEntryDetail(entry: DictionaryEntry) {
+        aiExplainJob?.cancel()
         viewModelScope.launch {
             if (cachedLibraryBodies.isEmpty()) {
                 cachedLibraryBodies = libraryRepository.getRecentArticleBodies()
@@ -145,13 +159,50 @@ class DictionaryViewModel(
                 entry = entry,
                 examples = examples,
                 breakdown = breakdown,
-                translating = null
+                translating = null,
+                aiMode = null,
+                aiState = AiExplainState.Idle
             )
         }
     }
 
     fun closeEntryDetail() {
-        _selection.value = _selection.value.copy(entry = null)
+        aiExplainJob?.cancel()
+        _selection.value = _selection.value.copy(
+            entry = null,
+            aiMode = null,
+            aiState = AiExplainState.Idle
+        )
+    }
+
+    fun explainSelectedEntry(mode: AiExplainMode, forceRefresh: Boolean = false) {
+        val sel = _selection.value
+        val entry = sel.entry ?: return
+        val exampleSentence = sel.examples.firstOrNull()?.chinese.orEmpty()
+        val request = AiExplainRequest(
+            mode = mode,
+            subject = entry.hanzi,
+            pinyin = entry.pinyin,
+            definition = entry.definition,
+            contextSentence = exampleSentence
+        )
+        aiExplainJob?.cancel()
+        _selection.value = _selection.value.copy(
+            aiMode = mode,
+            aiState = AiExplainState.Loading
+        )
+        aiExplainJob = viewModelScope.launch {
+            aiService.explainStream(request, forceRefresh = forceRefresh).collect { state ->
+                if (_selection.value.entry?.hanzi == entry.hanzi) {
+                    _selection.value = _selection.value.copy(aiState = state)
+                }
+            }
+        }
+    }
+
+    fun retryAiExplain() {
+        val mode = _selection.value.aiMode ?: return
+        explainSelectedEntry(mode, forceRefresh = true)
     }
 
     fun dismissFeedback() {

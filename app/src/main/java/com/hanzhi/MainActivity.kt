@@ -12,6 +12,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hanzhi.ai.configureAppCheck
 import com.hanzhi.data.local.AppDarkMode
 import com.hanzhi.ui.navigation.HanzhiApp
 import com.hanzhi.ui.theme.HanzhiTheme
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
         )
 
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
 
         setContent {
             val settings by appContainer.settingsStore.settings.collectAsStateWithLifecycle()

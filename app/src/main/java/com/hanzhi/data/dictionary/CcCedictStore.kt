@@ -222,7 +222,7 @@ internal object CcCedictStore {
         val hsks = hskLevels
         val count = starts.size
 
-        val plainQuery = PinyinUtils.stripTones(trimmed)
+        val plainQuery = PinyinUtils.stripTones(trimmed).replace('v', 'u')
         val isCjkQuery = trimmed.any { PinyinUtils.isCjkChar(it) }
         val queryUtf8 = if (isCjkQuery) trimmed.toByteArray(Charsets.UTF_8) else null
         val defQueryAscii = if (!isCjkQuery) trimmed.toByteArray(Charsets.UTF_8) else null
@@ -372,7 +372,8 @@ internal object CcCedictStore {
             val b0 = buf[i].toInt() and 0xFF
             if (b0 < 0x80) {
                 if (b0 != 0x20) {
-                    dest[out++] = if (b0 in 0x41..0x5A) (b0 + 32).toByte() else b0.toByte()
+                    val lower = if (b0 in 0x41..0x5A) b0 + 32 else b0
+                    dest[out++] = if (lower == 'v'.code) 'u'.code.toByte() else lower.toByte()
                 }
                 i++
             } else if ((b0 and 0xE0) == 0xC0 && i + 1 < end) {
@@ -384,7 +385,7 @@ internal object CcCedictStore {
                     0x012B, 0x00ED, 0x01D0, 0x00EC, 0x012A, 0x00CD, 0x01CF, 0x00CC -> 'i'.code.toByte()
                     0x014D, 0x00F3, 0x01D2, 0x00F2, 0x014C, 0x00D3, 0x01D1, 0x00D2 -> 'o'.code.toByte()
                     0x016B, 0x00FA, 0x01D4, 0x00F9, 0x016A, 0x00DA, 0x01D3, 0x00D9 -> 'u'.code.toByte()
-                    0x01D6, 0x01D8, 0x01DA, 0x01DC, 0x00FC, 0x01D5, 0x01D7, 0x01D9, 0x01DB, 0x00DC -> 'v'.code.toByte()
+                    0x01D6, 0x01D8, 0x01DA, 0x01DC, 0x00FC, 0x01D5, 0x01D7, 0x01D9, 0x01DB, 0x00DC -> 'u'.code.toByte()
                     else -> 0
                 }
                 if (mapped != 0.toByte()) dest[out++] = mapped

@@ -14,7 +14,9 @@ object PinyinUtils {
         'Ē' to ('E' to 1), 'É' to ('E' to 2), 'Ě' to ('E' to 3), 'È' to ('E' to 4),
         'Ī' to ('I' to 1), 'Í' to ('I' to 2), 'Ǐ' to ('I' to 3), 'Ì' to ('I' to 4),
         'Ō' to ('O' to 1), 'Ó' to ('O' to 2), 'Ǒ' to ('O' to 3), 'Ò' to ('O' to 4),
-        'Ū' to ('U' to 1), 'Ú' to ('U' to 2), 'Ǔ' to ('U' to 3), 'Ù' to ('U' to 4)
+        'Ū' to ('U' to 1), 'Ú' to ('U' to 2), 'Ǔ' to ('U' to 3), 'Ù' to ('U' to 4),
+        'Ǖ' to ('v' to 1), 'Ǘ' to ('v' to 2), 'Ǚ' to ('v' to 3), 'Ǜ' to ('v' to 4),
+        'Ü' to ('v' to 5)
     )
 
     fun stripTones(pinyin: String): String {
@@ -22,7 +24,8 @@ object PinyinUtils {
         for (c in pinyin) {
             val mapped = toneMap[c]
             if (mapped != null) {
-                sb.append(mapped.first.lowercaseChar())
+                val base = mapped.first.lowercaseChar()
+                sb.append(if (base == 'v') 'u' else base)
             } else if (!c.isWhitespace()) {
                 sb.append(c.lowercaseChar())
             }

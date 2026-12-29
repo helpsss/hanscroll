@@ -4,6 +4,10 @@ import android.webkit.CookieManager
 import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hanzhi.ai.AiExplainMode
+import com.hanzhi.ai.AiExplainRequest
+import com.hanzhi.ai.AiExplainState
+import com.hanzhi.ai.HanzhiAiService
 import com.hanzhi.audio.ChineseTtsManager
 import com.hanzhi.data.dictionary.CachedSegmentationPayload
 import com.hanzhi.data.dictionary.ChineseDictionary
@@ -78,6 +82,14 @@ private data class ChapterNavStatus(
     val bufferedNextArticleId: Long? = null
 )
 
+private data class ReaderSelectionBundle(
+    val selectedWord: SelectedWordDetail? = null,
+    val selectedSentence: SelectedSentenceDetail? = null,
+    val navStatus: ChapterNavStatus = ChapterNavStatus(),
+    val aiRequest: AiExplainRequest? = null,
+    val aiState: AiExplainState = AiExplainState.Idle
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderViewModel(
     initialArticleId: Long,
@@ -87,6 +99,7 @@ class ReaderViewModel(
     private val settingsStore: SettingsStore,
     private val ttsManager: ChineseTtsManager,
     private val sentenceTranslator: SentenceTranslator,
+    private val aiService: HanzhiAiService,
     private val seriesDownloader: SeriesDownloader,
     private val articleFetcher: ArticleFetcher
 ) : ViewModel() {
@@ -96,11 +109,14 @@ class ReaderViewModel(
     private val _selectedWord = MutableStateFlow<SelectedWordDetail?>(null)
     private val _selectedSentence = MutableStateFlow<SelectedSentenceDetail?>(null)
     private val _chapterNavStatus = MutableStateFlow(ChapterNavStatus())
+    private val _aiExplainRequest = MutableStateFlow<AiExplainRequest?>(null)
+    private val _aiExplainState = MutableStateFlow<AiExplainState>(AiExplainState.Idle)
     private val _notices = MutableSharedFlow<ReaderNoticeEvent>(extraBufferCapacity = 4)
     val notices: SharedFlow<ReaderNoticeEvent> = _notices.asSharedFlow()
 
     private var translateJob: Job? = null
     private var wordLookupJob: Job? = null
+    private var aiExplainJob: Job? = null
     private var progressWriteJob: Job? = null
     private var touchReadJob: Job? = null
     private var prefetchJob: Job? = null
@@ -138,8 +154,14 @@ class ReaderViewModel(
         return synchronized(articleEntityCacheLock) { articleEntityCache[articleId] }
     }
 
-    private val _selectionState = combine(_selectedWord, _selectedSentence, _chapterNavStatus) { w, s, nav ->
-        Triple(w, s, nav)
+    private val _selectionState = combine(
+        _selectedWord,
+        _selectedSentence,
+        _chapterNavStatus,
+        _aiExplainRequest,
+        _aiExplainState
+    ) { w, s, nav, aiReq, aiState ->
+        ReaderSelectionBundle(w, s, nav, aiReq, aiState)
     }
 
     private val currentArticleFlow = _currentArticleId.flatMapLatest { id ->
@@ -236,7 +258,10 @@ class ReaderViewModel(
         ttsManager.state,
         _selectionState,
         _offlineBundleFlow
-    ) { core, settings, ttsState, (selectedWord, selectedSentence, navStatus), (seriesChapters, offlineChapters, dlProgress) ->
+    ) { core, settings, ttsState, selection, (seriesChapters, offlineChapters, dlProgress) ->
+        val selectedWord = selection.selectedWord
+        val selectedSentence = selection.selectedSentence
+        val navStatus = selection.navStatus
         val article = core.article
         val segmented = core.segmented
         val savedMap = core.savedMap
@@ -335,6 +360,8 @@ class ReaderViewModel(
             autoDetectedNames = if (segMatchesArticle) effectiveSegmented.autoDetectedNames else emptyList(),
             customSeriesNames = customNamesList,
             excludedSeriesNames = excludedNamesList,
+            aiExplainRequest = selection.aiRequest,
+            aiExplainState = selection.aiState,
             isLoading = !segMatchesArticle && article == null
         )
     }.stateIn(
@@ -1010,6 +1037,57 @@ class ReaderViewModel(
         _selectedSentence.value = null
     }
 
+    fun requestWordAiExplain(word: SelectedWordDetail, mode: AiExplainMode? = null) {
+        val cjkLen = word.hanzi.count { PinyinUtils.isCjkChar(it) }
+        val resolvedMode = mode ?: if (cjkLen <= 1) AiExplainMode.CHARACTER_ETYMOLOGY else AiExplainMode.WORD_OR_IDIOM
+        val request = AiExplainRequest(
+            mode = resolvedMode,
+            subject = word.hanzi,
+            pinyin = word.pinyin,
+            definition = word.definition,
+            contextSentence = word.contextSentence,
+            sourceTitle = uiState.value.article?.title.orEmpty()
+        )
+        runAiExplain(request, forceRefresh = false)
+    }
+
+    fun requestSentenceAiExplain(sentence: SelectedSentenceDetail) {
+        val request = AiExplainRequest(
+            mode = AiExplainMode.SENTENCE,
+            subject = sentence.chineseText,
+            sourceTitle = uiState.value.article?.title.orEmpty()
+        )
+        runAiExplain(request, forceRefresh = false)
+    }
+
+    fun switchAiExplainMode(mode: AiExplainMode) {
+        val current = _aiExplainRequest.value ?: return
+        if (current.mode == mode) return
+        runAiExplain(current.copy(mode = mode), forceRefresh = false)
+    }
+
+    fun retryAiExplain() {
+        val current = _aiExplainRequest.value ?: return
+        runAiExplain(current, forceRefresh = true)
+    }
+
+    fun dismissAiExplain() {
+        aiExplainJob?.cancel()
+        _aiExplainRequest.value = null
+        _aiExplainState.value = AiExplainState.Idle
+    }
+
+    private fun runAiExplain(request: AiExplainRequest, forceRefresh: Boolean) {
+        aiExplainJob?.cancel()
+        _aiExplainRequest.value = request
+        _aiExplainState.value = AiExplainState.Loading
+        aiExplainJob = viewModelScope.launch {
+            aiService.explainStream(request, forceRefresh = forceRefresh).collect { state ->
+                _aiExplainState.value = state
+            }
+        }
+    }
+
     fun toggleSaveSelectedWord(customDefinition: String? = null, customPinyin: String? = null) {
         val detail = _selectedWord.value ?: return
         val articleTitle = uiState.value.article?.title ?: ""
@@ -1214,6 +1292,7 @@ class ReaderViewModel(
         prefetchJob?.cancel()
         switchJob?.cancel()
         touchReadJob?.cancel()
+        aiExplainJob?.cancel()
         flushPendingProgress()
         ttsManager.stop()
     }

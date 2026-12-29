@@ -74,7 +74,8 @@ fun SentenceAnchorPopover(
     onSpeakSentence: () -> Unit,
     onStepClause: (Int) -> Unit,
     onToggleExpandFull: () -> Unit,
-    onCopyTranslation: (String) -> Unit
+    onCopyTranslation: (String) -> Unit,
+    onAiExplain: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var activeTab by remember(sentence.sentenceIndex) { mutableStateOf(SentencePopoverTab.TRANSLATE) }
@@ -167,6 +168,16 @@ fun SentenceAnchorPopover(
                     testTag = "sentence_tab_translate",
                     modifier = Modifier.weight(1f),
                     onClick = { activeTab = SentencePopoverTab.TRANSLATE }
+                )
+                SentenceBarSlot(
+                    label = "Explain",
+                    icon = AppIcons.AutoAwesome,
+                    selected = false,
+                    accentActive = false,
+                    palette = palette,
+                    testTag = "sentence_ai_explain_button",
+                    modifier = Modifier.weight(1f),
+                    onClick = onAiExplain
                 )
                 SentenceBarSlot(
                     label = "Reference",

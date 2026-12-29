@@ -2,6 +2,8 @@ package com.hanzhi.ui.reader
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Rect
+import com.hanzhi.ai.AiExplainRequest
+import com.hanzhi.ai.AiExplainState
 import com.hanzhi.audio.TtsState
 import com.hanzhi.data.dictionary.DiscourseClause
 import com.hanzhi.data.local.ArticleEntity
@@ -108,5 +110,7 @@ data class ReaderUiState(
     val autoDetectedNames: List<String> = emptyList(),
     val customSeriesNames: List<String> = emptyList(),
     val excludedSeriesNames: List<String> = emptyList(),
+    val aiExplainRequest: AiExplainRequest? = null,
+    val aiExplainState: AiExplainState = AiExplainState.Idle,
     val isLoading: Boolean = true
 )

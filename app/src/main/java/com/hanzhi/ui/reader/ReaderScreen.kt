@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hanzhi.R
+import com.hanzhi.ui.components.AiExplainSheet
 import com.hanzhi.ui.components.AppIcons
 import com.hanzhi.ui.components.HskBadge
 import com.hanzhi.ui.dictionary.DictionaryContent
@@ -155,6 +156,7 @@ fun ReaderScreen(
 
     BackHandler {
         when {
+            uiState.aiExplainRequest != null -> viewModel.dismissAiExplain()
             showDictionarySheet -> {
                 if (dictionaryViewModel.uiState.value.selectedEntry != null) {
                     dictionaryViewModel.closeEntryDetail()
@@ -634,7 +636,8 @@ fun ReaderScreen(
                     onInspectCharacter = viewModel::inspectCharacter,
                     onReturnToParent = viewModel::returnToParentWord,
                     onMarkAsName = { viewModel.addCustomSeriesName(selectedWord.hanzi) },
-                    onRemoveName = { viewModel.excludeSeriesName(selectedWord.hanzi) }
+                    onRemoveName = { viewModel.excludeSeriesName(selectedWord.hanzi) },
+                    onAiExplain = { viewModel.requestWordAiExplain(selectedWord) }
                 )
             }
 
@@ -659,7 +662,8 @@ fun ReaderScreen(
                     onToggleExpandFull = viewModel::toggleExpandFullSentence,
                     onCopyTranslation = { text ->
                         clipboard.setText(AnnotatedString(text))
-                    }
+                    },
+                    onAiExplain = { viewModel.requestSentenceAiExplain(selectedSentence) }
                 )
             }
 
@@ -767,6 +771,19 @@ fun ReaderScreen(
                 onOpenChapterUrl(url)
             },
             onDismiss = { showOfflineSheet = false }
+        )
+    }
+
+    val aiRequest = uiState.aiExplainRequest
+    if (aiRequest != null) {
+        AiExplainSheet(
+            request = aiRequest,
+            state = uiState.aiExplainState,
+            isDark = isAppDark,
+            useToneColors = uiState.settings.toneColorPinyin,
+            onSwitchMode = viewModel::switchAiExplainMode,
+            onRetry = viewModel::retryAiExplain,
+            onDismiss = viewModel::dismissAiExplain
         )
     }
 }

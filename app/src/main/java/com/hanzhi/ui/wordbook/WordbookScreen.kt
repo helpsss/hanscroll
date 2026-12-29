@@ -263,6 +263,8 @@ fun WordbookScreen(
                                 canUndo = uiState.canUndo,
                                 isGrading = uiState.isGrading,
                                 autoPlayMode = uiState.settings.flashcardAutoPlayMode,
+                                hideHanziBeforeReveal = uiState.settings.flashcardAutoPlayMode == com.hanzhi.data.local.FlashcardAutoPlayMode.BEFORE_REVEAL &&
+                                    uiState.settings.flashcardHideHanziBeforeReveal,
                                 useToneColors = uiState.settings.toneColorPinyin,
                                 onSpeak = viewModel::speak,
                                 onGrade = viewModel::gradeCardFsrs,
@@ -476,13 +478,14 @@ fun WordbookScreen(
             settings = uiState.settings,
             currentDeck = deckObj,
             onDismiss = { optionsDeckId = null },
-            onSave = { newPerDay, maxReviews, retention, autoAudioMode ->
+            onSave = { newPerDay, maxReviews, retention, autoAudioMode, hideHanzi ->
                 viewModel.updateDeckAndFsrsOptions(
                     deckId = targetDeckId,
                     newPerDay = newPerDay,
                     maxReviews = maxReviews,
                     desiredRetention = retention,
-                    autoPlayMode = autoAudioMode
+                    autoPlayMode = autoAudioMode,
+                    hideHanziBeforeReveal = hideHanzi
                 )
                 optionsDeckId = null
             }

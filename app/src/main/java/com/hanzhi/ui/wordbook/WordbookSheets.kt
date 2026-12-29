@@ -24,6 +24,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +66,8 @@ fun DeckOptionsDialog(
         newPerDay: Int,
         maxReviews: Int,
         retention: Float,
-        autoPlayMode: FlashcardAutoPlayMode
+        autoPlayMode: FlashcardAutoPlayMode,
+        hideHanziBeforeReveal: Boolean
     ) -> Unit
 ) {
     val initialNew = currentDeck?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
@@ -75,6 +78,9 @@ fun DeckOptionsDialog(
     var maxReviewsText by remember(activeDeckId, initialMax) { mutableStateOf(initialMax.toString()) }
     var retention by remember(activeDeckId, initialRetention) { mutableFloatStateOf(initialRetention) }
     var autoAudioMode by remember(settings.flashcardAutoPlayMode) { mutableStateOf(settings.flashcardAutoPlayMode) }
+    var hideHanziBeforeReveal by remember(settings.flashcardHideHanziBeforeReveal) {
+        mutableStateOf(settings.flashcardHideHanziBeforeReveal)
+    }
 
     val parsedNew = newPerDayText.toIntOrNull()
     val parsedMax = maxReviewsText.toIntOrNull()
@@ -189,6 +195,31 @@ fun DeckOptionsDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (autoAudioMode == FlashcardAutoPlayMode.BEFORE_REVEAL) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Hide character before reveal",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Practice listening recall from audio alone.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = hideHanziBeforeReveal,
+                                onCheckedChange = { hideHanziBeforeReveal = it },
+                                modifier = Modifier.testTag("fsrs_hide_hanzi_switch")
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -198,7 +229,7 @@ fun DeckOptionsDialog(
                 onClick = {
                     val finalNew = (newPerDayText.toIntOrNull() ?: initialNew).coerceIn(0, 999)
                     val finalMax = (maxReviewsText.toIntOrNull() ?: initialMax).coerceIn(0, 9999)
-                    onSave(finalNew, finalMax, retention, autoAudioMode)
+                    onSave(finalNew, finalMax, retention, autoAudioMode, hideHanziBeforeReveal)
                 },
                 modifier = Modifier.testTag("fsrs_options_save_button")
             ) { Text("Save") }

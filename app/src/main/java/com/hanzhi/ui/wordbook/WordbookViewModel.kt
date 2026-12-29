@@ -6,6 +6,7 @@ import com.hanzhi.audio.ChineseTtsManager
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.dictionary.ExampleSentenceProvider
 import com.hanzhi.data.dictionary.KangxiRadicals
+import com.hanzhi.data.dictionary.PinyinUtils
 import com.hanzhi.data.local.CardState
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardAutoPlayMode
@@ -186,17 +187,19 @@ class WordbookViewModel(
             )
         }
 
+        val deckSummaryById = deckSummaries.associateBy { it.deck.id }
         val deckIdSet = effectiveDecks.map { it.id }.toSet()
         val hskAvailableCounts = ChineseDictionary.hskCounts()
         val hskPacks = (1..7).map { level ->
             val deckId = DeckIds.hsk(level)
             val dWords = wordsByDeck[deckId].orEmpty()
+            val summary = deckSummaryById[deckId]
             HskPackStatus(
                 level = level,
                 availableCount = hskAvailableCounts[level] ?: 0,
                 isInstalled = deckIdSet.contains(deckId),
                 addedCount = dWords.size,
-                dueCount = dWords.count {
+                dueCount = summary?.totalDueNow ?: dWords.count {
                     !it.suspended && it.buriedUntil <= now &&
                         (it.nextReviewAt <= now || (AnkiQueueBuilder.isLearning(it) && it.nextReviewAt <= learnAheadCutoff))
                 },
@@ -204,11 +207,12 @@ class WordbookViewModel(
             )
         }
         val radicalWords = wordsByDeck[DeckIds.RADICALS].orEmpty()
+        val radicalsSummary = deckSummaryById[DeckIds.RADICALS]
         val radicalsPack = RadicalsPackStatus(
             availableCount = KangxiRadicals.all.size,
             isInstalled = deckIdSet.contains(DeckIds.RADICALS),
             addedCount = radicalWords.size,
-            dueCount = radicalWords.count {
+            dueCount = radicalsSummary?.totalDueNow ?: radicalWords.count {
                 !it.suspended && it.buriedUntil <= now &&
                     (it.nextReviewAt <= now || (AnkiQueueBuilder.isLearning(it) && it.nextReviewAt <= learnAheadCutoff))
             },
@@ -229,26 +233,48 @@ class WordbookViewModel(
             else -> "Reading & Saved"
         }
 
-        val reviewLimit = activeDeckEntity?.maxReviewsPerDay ?: settings.flashcardMaxReviewsPerDay
-        val reviewDone = if (local.activeDeckId == DeckIds.ALL) {
-            logsToday.count { it.previousState == CardState.REVIEW }
+        val queueResult = if (local.activeDeckId == DeckIds.ALL) {
+            val specs = ArrayList<AnkiQueueBuilder.DeckQueueSpec>(effectiveDecks.size + 1)
+            for (deck in effectiveDecks) {
+                val deckActiveWords = wordsByDeck[deck.id].orEmpty().filter { !it.suspended && it.buriedUntil <= now }
+                val newDoneForDeck = newTodayByDeck[deck.id] ?: 0
+                val reviewDoneForDeck = reviewTodayByDeck[deck.id] ?: 0
+                specs.add(
+                    AnkiQueueBuilder.DeckQueueSpec(
+                        words = deckActiveWords,
+                        newRemaining = (deck.newCardsPerDay - newDoneForDeck).coerceAtLeast(0),
+                        reviewRemaining = (deck.maxReviewsPerDay - reviewDoneForDeck).coerceAtLeast(0)
+                    )
+                )
+            }
+            val orphanWords = words.filter { it.deckId !in deckIdSet && !it.suspended && it.buriedUntil <= now }
+            if (orphanWords.isNotEmpty()) {
+                specs.add(
+                    AnkiQueueBuilder.DeckQueueSpec(
+                        words = orphanWords,
+                        newRemaining = settings.flashcardNewCardsPerDay,
+                        reviewRemaining = settings.flashcardMaxReviewsPerDay
+                    )
+                )
+            }
+            AnkiQueueBuilder.buildMultiDeck(
+                deckSpecs = specs,
+                now = now,
+                lastReviewedHanzi = session.lastReviewedHanzi
+            )
         } else {
-            reviewTodayByDeck[local.activeDeckId] ?: 0
+            val reviewLimit = activeDeckEntity?.maxReviewsPerDay ?: settings.flashcardMaxReviewsPerDay
+            val reviewDone = reviewTodayByDeck[local.activeDeckId] ?: 0
+            val newLimit = activeDeckEntity?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
+            val newDone = newTodayByDeck[local.activeDeckId] ?: 0
+            AnkiQueueBuilder.build(
+                scopedWords = scopedWords,
+                now = now,
+                newRemaining = (newLimit - newDone).coerceAtLeast(0),
+                reviewRemaining = (reviewLimit - reviewDone).coerceAtLeast(0),
+                lastReviewedHanzi = session.lastReviewedHanzi
+            )
         }
-        val newLimit = activeDeckEntity?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
-        val newDone = if (local.activeDeckId == DeckIds.ALL) {
-            logsToday.count { it.previousState == CardState.NEW }
-        } else {
-            newTodayByDeck[local.activeDeckId] ?: 0
-        }
-
-        val queueResult = AnkiQueueBuilder.build(
-            scopedWords = scopedWords,
-            now = now,
-            newRemaining = (newLimit - newDone).coerceAtLeast(0),
-            reviewRemaining = (reviewLimit - reviewDone).coerceAtLeast(0),
-            lastReviewedHanzi = session.lastReviewedHanzi
-        )
         val rawQueue = queueResult.queue
         val pinnedHanzi = if (local.activeTab == WordbookTab.REVIEW) session.pinnedCardHanzi else null
         val queue = if (pinnedHanzi != null && rawQueue.firstOrNull()?.hanzi != pinnedHanzi) {
@@ -276,6 +302,7 @@ class WordbookViewModel(
         }
 
         val trimmed = local.searchQuery.trim().lowercase()
+        val pinyinQuery = PinyinUtils.stripTones(trimmed).replace('v', 'u')
         val filtered = words.filter { word ->
             val matchesDeck = local.browseDeckId == DeckIds.ALL || word.deckId == local.browseDeckId
             val matchesFilter = when (local.filter) {
@@ -291,7 +318,7 @@ class WordbookViewModel(
                 word.hanzi.contains(trimmed) ||
                 Normalizer.normalize(word.hanzi, Normalizer.Form.NFKC).contains(trimmed) ||
                 word.pinyin.lowercase().contains(trimmed) ||
-                word.pinyinPlain.contains(trimmed) ||
+                word.pinyinPlain.replace('v', 'u').contains(pinyinQuery) ||
                 word.definition.lowercase().contains(trimmed) ||
                 word.contextSentence.contains(trimmed) ||
                 word.personalNote.lowercase().contains(trimmed)
@@ -537,12 +564,14 @@ class WordbookViewModel(
         newPerDay: Int,
         maxReviews: Int,
         desiredRetention: Float,
-        autoPlayMode: FlashcardAutoPlayMode
+        autoPlayMode: FlashcardAutoPlayMode,
+        hideHanziBeforeReveal: Boolean = settingsStore.current.flashcardHideHanziBeforeReveal
     ) {
         val safeNew = newPerDay.coerceIn(0, 999)
         val safeReviews = maxReviews.coerceIn(0, 9999)
         val safeRetention = desiredRetention.coerceIn(0.75f, 0.97f)
         settingsStore.updateFlashcardAutoPlayMode(autoPlayMode)
+        settingsStore.updateFlashcardHideHanziBeforeReveal(hideHanziBeforeReveal)
         viewModelScope.launch {
             if (deckId == null || deckId == DeckIds.ALL) {
                 settingsStore.updateFlashcardNewCardsPerDay(safeNew)

@@ -195,7 +195,8 @@ fun WordAnchorPopover(
     onInspectCharacter: (CharacterBreakdownItem) -> Unit = {},
     onReturnToParent: () -> Unit = {},
     onMarkAsName: (() -> Unit)? = null,
-    onRemoveName: (() -> Unit)? = null
+    onRemoveName: (() -> Unit)? = null,
+    onAiExplain: () -> Unit = {}
 ) {
     val context = LocalContext.current
     AnchoredCalloutBubble(
@@ -480,29 +481,57 @@ fun WordAnchorPopover(
                 }
 
                 Row(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            PlecoLauncher.openDefinition(context, word.hanzi, word.pinyin)
-                        }
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .testTag("popover_pleco_button"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = "Open in Pleco",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Icon(
-                        imageVector = AppIcons.OpenInNew,
-                        contentDescription = "Open ${word.hanzi} in Pleco",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(13.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onAiExplain)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("popover_ai_explain_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.AutoAwesome,
+                            contentDescription = "AI explain ${word.hanzi}",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Explain",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                PlecoLauncher.openDefinition(context, word.hanzi, word.pinyin)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("popover_pleco_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Pleco",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            imageVector = AppIcons.OpenInNew,
+                            contentDescription = "Open ${word.hanzi} in Pleco",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
         }

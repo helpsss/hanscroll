@@ -1,6 +1,7 @@
 package com.hanzhi
 
 import android.content.Context
+import com.hanzhi.ai.HanzhiAiService
 import com.hanzhi.audio.ChineseTtsManager
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.local.HanzhiDatabase
@@ -30,6 +31,7 @@ class AppContainer private constructor(context: Context) {
     val startupCache = StartupSnapshotCache(appContext)
     val articleFetcher = ArticleFetcher()
     val sentenceTranslator = SentenceTranslator(database.translationCacheDao())
+    val aiService = HanzhiAiService()
     val ttsManager = ChineseTtsManager(appContext)
 
     private val statsTracker = DailyStatsTracker(database.dailyStatsDao())

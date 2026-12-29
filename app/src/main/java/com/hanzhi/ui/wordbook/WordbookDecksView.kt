@@ -71,7 +71,7 @@ fun WordbookDecksView(
 ) {
     val totalNew = uiState.decks.sumOf { it.newDueToday }
     val totalLearn = uiState.decks.sumOf { it.learningCount }
-    val totalReview = uiState.decks.sumOf { it.dueReviewCount }
+    val totalReview = uiState.decks.sumOf { it.reviewDueToday }
     val totalDueAll = totalNew + totalLearn + totalReview
 
     Box(
@@ -434,7 +434,7 @@ private fun DeckCard(
                 ) {
                     Text("${summary.newDueToday}", style = MaterialTheme.typography.labelLarge, color = Hsk3Color)
                     Text("${summary.learningCount}", style = MaterialTheme.typography.labelLarge, color = Hsk6Color)
-                    Text("${summary.dueReviewCount}", style = MaterialTheme.typography.labelLarge, color = Hsk1Color)
+                    Text("${summary.reviewDueToday}", style = MaterialTheme.typography.labelLarge, color = Hsk1Color)
                 }
 
                 IconButton(onClick = onOptions) {
