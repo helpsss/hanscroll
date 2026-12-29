@@ -165,4 +165,27 @@ class FeatureFixesTest {
         assertEquals(15, revResult.reviewCount)
         assertEquals(15, revResult.queue.size)
     }
+
+    @Test
+    fun aiInlineMarkdownRendersItalicBoldAndStripsRawAsterisks() {
+        val sample = "*Folk mnemonic note:* providing the *qīng* sound with **車** and ***巠*** (`qing`)."
+        val rendered = com.hanzhi.ui.components.parseInlineMarkdown(
+            line = sample,
+            baseColor = androidx.compose.ui.graphics.Color.White
+        )
+        assertEquals(
+            "Folk mnemonic note: providing the qīng sound with 車 and 巠 (qing).",
+            rendered.text
+        )
+        assertFalse("No raw asterisks should remain", rendered.text.contains('*'))
+        assertFalse("No raw backticks should remain", rendered.text.contains('`'))
+        assertTrue(
+            "Italic spans must be applied",
+            rendered.spanStyles.any { it.item.fontStyle == androidx.compose.ui.text.font.FontStyle.Italic }
+        )
+        assertTrue(
+            "Bold spans must be applied",
+            rendered.spanStyles.any { it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.SemiBold }
+        )
+    }
 }

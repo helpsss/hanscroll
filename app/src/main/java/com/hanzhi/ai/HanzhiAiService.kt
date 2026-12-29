@@ -1,7 +1,10 @@
 package com.hanzhi.ai
 
+import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
@@ -14,6 +17,8 @@ import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
@@ -48,14 +53,16 @@ sealed interface AiExplainState {
  * Lazily initializes models so App Check is always installed first, streams responses live,
  * caches completed explanations in memory, and fails over cleanly on transient timeouts/5xx.
  */
-class HanzhiAiService {
+class HanzhiAiService(context: Context) {
+
+    private val appContext: Context = context.applicationContext
 
     private val primaryModel: GenerativeModel by lazy {
         Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = PRIMARY_MODEL,
             generationConfig = generationConfig {
                 temperature = 0.35f
-                maxOutputTokens = 700
+                maxOutputTokens = 2048
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.LOW
                 }
@@ -69,7 +76,7 @@ class HanzhiAiService {
             modelName = FALLBACK_MODEL,
             generationConfig = generationConfig {
                 temperature = 0.35f
-                maxOutputTokens = 700
+                maxOutputTokens = 2048
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.MINIMAL
                 }
@@ -85,6 +92,11 @@ class HanzhiAiService {
         }
     }
 
+    private fun ensureFirebaseReady(): Boolean {
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) return true
+        return FirebaseApp.initializeApp(appContext) != null
+    }
+
     fun explainStream(request: AiExplainRequest, forceRefresh: Boolean = false): Flow<AiExplainState> = flow {
         val cacheKey = buildCacheKey(request)
         if (!forceRefresh) {
@@ -93,6 +105,17 @@ class HanzhiAiService {
                 emit(AiExplainState.Success(cached))
                 return@flow
             }
+        }
+
+        if (!ensureFirebaseReady()) {
+            Log.e(TAG, "FirebaseApp is not initialized — google-services.json was missing when this APK was built.")
+            emit(
+                AiExplainState.Error(
+                    "Firebase is not configured in this APK build (missing google-services.json). " +
+                        "If you built this APK via GitHub Actions, add GOOGLE_SERVICES_JSON to your repository secrets and rebuild."
+                )
+            )
+            return@flow
         }
 
         emit(AiExplainState.Loading)
@@ -112,6 +135,8 @@ class HanzhiAiService {
             if (t is CancellationException && t !is TimeoutCancellationException) throw t
 
             if (isTransientFailoverError(t)) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Primary AI model hit transient failure; falling back to $FALLBACK_MODEL", t)
                 try {
                     val fallbackText = streamWithModel(fallbackModel, FALLBACK_TIMEOUT_MS, prompt) { partial ->
                         emit(AiExplainState.Streaming(partial))
@@ -127,11 +152,13 @@ class HanzhiAiService {
                     if (fallbackErr is CancellationException && fallbackErr !is TimeoutCancellationException) {
                         throw fallbackErr
                     }
+                    Log.e(TAG, "Fallback AI explanation failed", fallbackErr)
                     emit(AiExplainState.Error(userFriendlyError(fallbackErr)))
                     return@flow
                 }
             }
 
+            Log.e(TAG, "AI explanation failed", t)
             emit(AiExplainState.Error(userFriendlyError(t)))
         }
     }
@@ -160,10 +187,13 @@ class HanzhiAiService {
             return true
         }
         if (t is ServerException) {
-            val msg = t.message.orEmpty()
-            if (msg.contains("429") || msg.contains("503") || msg.contains("504") ||
-                msg.contains("unavailable", ignoreCase = true) ||
-                msg.contains("overloaded", ignoreCase = true)
+            val msg = t.message.orEmpty().lowercase()
+            if ("app check" in msg || "400" in msg || "401" in msg || "403" in msg) {
+                return false
+            }
+            if ("429" in msg || "503" in msg || "504" in msg ||
+                "unavailable" in msg || "overloaded" in msg || "high demand" in msg ||
+                "quota" in msg || "rate limit" in msg || "resource_exhausted" in msg
             ) {
                 return true
             }
@@ -233,23 +263,35 @@ class HanzhiAiService {
 
         AiExplainMode.CHARACTER_ETYMOLOGY -> buildString {
             val subject = req.subject.trim()
+            val uniqueChars = subject.toList().distinct().joinToString("")
             val isSingle = subject.length == 1
-            if (isSingle) {
-                appendLine("Explain how the Chinese character \"$subject\" represents its concept:")
-            } else {
-                appendLine("Break down how each character in \"$subject\" represents its concept and combines to form the whole word:")
+            val isReduplicated = subject.length == 2 && subject[0] == subject[1]
+            when {
+                isSingle -> appendLine("Explain how the Chinese character \"$subject\" represents its concept:")
+                isReduplicated -> appendLine(
+                    "Explain how the character \"${subject[0]}\" represents its concept, and briefly note how reduplicating it to \"$subject\" affects the tone or meaning:"
+                )
+                else -> appendLine(
+                    "Break down how each unique character in \"$subject\" ($uniqueChars) represents its concept and combines to form the whole word:"
+                )
             }
             if (req.pinyin.isNotBlank()) appendLine("Pinyin: ${req.pinyin}")
             if (req.definition.isNotBlank()) appendLine("Meaning: ${req.definition}")
             appendLine()
+            appendLine("Strict accuracy rules:")
+            appendLine("- Always verify the character's Traditional / historical form (繁體字) first when analyzing a Simplified character.")
+            appendLine("- Only name components that actually appear in the simplified or traditional glyph. If Simplified Chinese replaced an older phonetic or semantic part with a shorthand (for example, 轻 ← 輕 where 車 + phonetic 巠 was simplified to 车 + 圣, NOT 京; or 又 replacing complex parts), state the real historical component and the simplification clearly.")
+            appendLine("- Do not invent folk etymologies or guess a phonetic component; if a component's historical origin is uncertain, say so plainly.")
+            appendLine()
             appendLine("Cover briefly:")
-            appendLine("1. Structure & components (semantic radical + phonetic component, or pictograph/ideograph logic; be historically accurate and flag folk mnemonics if used)")
-            appendLine("2. Conceptual evolution (how the original concrete image or components connect to the modern meaning)")
+            appendLine("1. Structure & components (traditional form if different, semantic radical, phonetic component, and any simplification shorthand)")
+            appendLine("2. Conceptual evolution (how the original image or components connect to the modern meaning)")
             appendLine("3. Memory anchor (one crisp takeaway sentence to remember it)")
         }
     }
 
     companion object {
+        private const val TAG = "HanzhiAiService"
         private const val PRIMARY_MODEL = "gemini-4-hydrogen"
         private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
         private const val PRIMARY_TIMEOUT_MS = 25_000L

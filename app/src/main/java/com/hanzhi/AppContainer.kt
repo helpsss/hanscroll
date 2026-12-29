@@ -31,7 +31,7 @@ class AppContainer private constructor(context: Context) {
     val startupCache = StartupSnapshotCache(appContext)
     val articleFetcher = ArticleFetcher()
     val sentenceTranslator = SentenceTranslator(database.translationCacheDao())
-    val aiService = HanzhiAiService()
+    val aiService = HanzhiAiService(appContext)
     val ttsManager = ChineseTtsManager(appContext)
 
     private val statsTracker = DailyStatsTracker(database.dailyStatsDao())

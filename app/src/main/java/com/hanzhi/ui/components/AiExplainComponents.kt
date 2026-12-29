@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -50,8 +51,8 @@ import com.hanzhi.ai.AiExplainRequest
 import com.hanzhi.ai.AiExplainState
 
 /**
- * Renders lightweight markdown-style Gemini output (bold spans, headings, bullets)
- * cleanly without leaking raw `**` or `###` tokens onto screen.
+ * Renders lightweight markdown-style Gemini output (headings, bullets, bold, italic, inline code)
+ * cleanly without leaking raw `*`, `**`, `` ` ``, or `###` tokens onto screen.
  */
 @Composable
 fun AiFormattedResponseText(
@@ -75,7 +76,10 @@ fun AiFormattedResponseText(
             }
             when {
                 trimmed.startsWith("###") || trimmed.startsWith("##") || trimmed.startsWith("# ") -> {
-                    val heading = trimmed.trimStart('#').trim().replace("**", "")
+                    val heading = trimmed.trimStart('#').trim()
+                        .replace("**", "")
+                        .replace("*", "")
+                        .replace("`", "")
                     Text(
                         text = heading,
                         style = MaterialTheme.typography.titleSmall,
@@ -98,7 +102,7 @@ fun AiFormattedResponseText(
                             color = headingColor
                         )
                         Text(
-                            text = parseInlineBold(body, textColor),
+                            text = parseInlineMarkdown(body, textColor),
                             style = MaterialTheme.typography.bodyMedium,
                             lineHeight = 22.sp,
                             color = textColor,
@@ -109,7 +113,7 @@ fun AiFormattedResponseText(
 
                 else -> {
                     Text(
-                        text = parseInlineBold(trimmed, textColor),
+                        text = parseInlineMarkdown(trimmed, textColor),
                         style = MaterialTheme.typography.bodyMedium,
                         lineHeight = 22.sp,
                         color = textColor
@@ -120,30 +124,113 @@ fun AiFormattedResponseText(
     }
 }
 
-private fun parseInlineBold(line: String, baseColor: Color): AnnotatedString {
+internal fun parseInlineMarkdown(line: String, baseColor: Color): AnnotatedString {
     return buildAnnotatedString {
         var idx = 0
         val n = line.length
         while (idx < n) {
-            val open = line.indexOf("**", idx)
-            if (open < 0) {
-                append(line.substring(idx).replace("`", ""))
-                break
+            val ch = line[idx]
+            when {
+                // ***bold italic***
+                line.startsWith("***", idx) -> {
+                    val close = line.indexOf("***", idx + 3)
+                    if (close > idx + 3) {
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = FontWeight.SemiBold,
+                                fontStyle = FontStyle.Italic,
+                                color = baseColor
+                            )
+                        ) {
+                            append(line.substring(idx + 3, close).replace("`", ""))
+                        }
+                        idx = close + 3
+                    } else {
+                        // Streaming partial token: skip marker rather than leaking raw asterisks
+                        idx += 3
+                    }
+                }
+
+                // **bold**
+                line.startsWith("**", idx) -> {
+                    val close = line.indexOf("**", idx + 2)
+                    if (close > idx + 2) {
+                        val inner = line.substring(idx + 2, close)
+                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = baseColor)) {
+                            append(parseInlineMarkdown(inner, baseColor))
+                        }
+                        idx = close + 2
+                    } else {
+                        idx += 2
+                    }
+                }
+
+                // *italic* (must not start with whitespace)
+                ch == '*' -> {
+                    if (idx + 1 < n && !line[idx + 1].isWhitespace()) {
+                        val close = findClosingSingleStar(line, idx + 1)
+                        if (close > idx + 1) {
+                            val inner = line.substring(idx + 1, close)
+                            withStyle(SpanStyle(fontStyle = FontStyle.Italic, color = baseColor)) {
+                                append(inner.replace("`", ""))
+                            }
+                            idx = close + 1
+                        } else {
+                            // Unclosed single asterisk (e.g. mid-stream): strip marker
+                            idx += 1
+                        }
+                    } else {
+                        append(ch)
+                        idx += 1
+                    }
+                }
+
+                // `inline code`
+                ch == '`' -> {
+                    val close = line.indexOf('`', idx + 1)
+                    if (close > idx + 1) {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = baseColor)) {
+                            append(line.substring(idx + 1, close))
+                        }
+                        idx = close + 1
+                    } else {
+                        idx += 1
+                    }
+                }
+
+                else -> {
+                    val next = findNextMarkdownMarker(line, idx)
+                    append(line.substring(idx, next))
+                    idx = next
+                }
             }
-            if (open > idx) {
-                append(line.substring(idx, open).replace("`", ""))
-            }
-            val close = line.indexOf("**", open + 2)
-            if (close < 0) {
-                append(line.substring(open + 2).replace("`", ""))
-                break
-            }
-            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = baseColor)) {
-                append(line.substring(open + 2, close).replace("`", ""))
-            }
-            idx = close + 2
         }
     }
+}
+
+private fun findClosingSingleStar(line: String, start: Int): Int {
+    var i = start
+    while (i < line.length) {
+        if (line[i] == '*') {
+            val prevIsStar = i > 0 && line[i - 1] == '*'
+            val nextIsStar = i + 1 < line.length && line[i + 1] == '*'
+            if (!prevIsStar && !nextIsStar && !line[i - 1].isWhitespace()) {
+                return i
+            }
+        }
+        i++
+    }
+    return -1
+}
+
+private fun findNextMarkdownMarker(line: String, start: Int): Int {
+    var i = start
+    while (i < line.length) {
+        val c = line[i]
+        if (c == '*' || c == '`') return i
+        i++
+    }
+    return line.length
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -61,32 +61,49 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;37.0.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
 
-      - name: Restore cached persistent debug keystore (fallback)
+      - name: Restore cached persistent signing keystore
         id: keystore-cache
         uses: actions/cache@v4
         with:
           path: .ci-keystore
-          key: hanzhi-persistent-debug-keystore-v1
+          key: hanzhi-persistent-release-keystore-v1
 
-      - name: Ensure consistent debug keystore exists
+      - name: Ensure persistent release keystore exists
         shell: bash
         env:
-          SECRET_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'hanzhi-release-store' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'hanzhi-release-key' }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -s debug.keystore.base64 ]; then
-              tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
-            elif [ -n "$SECRET_KEYSTORE_B64" ]; then
-              printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > debug.keystore
-            elif [ -s .ci-keystore/debug.keystore ]; then
-              cp .ci-keystore/debug.keystore debug.keystore
+          mkdir -p .ci-keystore
+          if [ -n "$RELEASE_KEYSTORE_B64" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+          elif [ -s .ci-keystore/my-upload-key.jks ]; then
+            cp .ci-keystore/my-upload-key.jks my-upload-key.jks
+          else
+            keytool -genkeypair -v -keystore .ci-keystore/my-upload-key.jks \
+              -storepass "$STORE_PASSWORD" -alias upload -keypass "$KEY_PASSWORD" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Hanzhi,O=Hanzhi,C=US"
+            cp .ci-keystore/my-upload-key.jks my-upload-key.jks
+          fi
+          echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Ensure google-services.json exists for Firebase AI
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            elif [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON_B64" | tr -d '[:space:]' | base64 -d > app/google-services.json
             else
-              mkdir -p .ci-keystore
-              keytool -genkeypair -v -keystore .ci-keystore/debug.keystore \
-                -storepass android -alias androiddebugkey -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-              cp .ci-keystore/debug.keystore debug.keystore
+              echo "::warning::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON (or GOOGLE_SERVICES_JSON_B64) to GitHub repository secrets so Firebase AI Logic works in CI APKs."
             fi
           fi
 
@@ -95,19 +112,19 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Build Debug APK
+      - name: Build Release APK
         shell: bash
         run: |
           if [ -f ./gradlew ]; then
             chmod +x gradlew
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
           else
-            gradle :app:assembleDebug --no-daemon --stacktrace
+            gradle :app:assembleRelease --no-daemon --stacktrace
           fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Hanzhi-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Hanzhi-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
