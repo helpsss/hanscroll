@@ -20,10 +20,16 @@
 
 # Firebase App Check, reCAPTCHA Enterprise, Play Integrity, and Firebase AI Logic
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
 -keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.appcheck.recaptcha.** { *; }
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
 -keep class com.google.android.recaptcha.** { *; }
+-keep class com.google.android.recaptcha.internal.zzsn { <fields>; }
 -keep class com.google.android.play.core.integrity.** { *; }
 -dontwarn com.google.firebase.appcheck.**
+-dontwarn com.google.firebase.ai.**
 -dontwarn com.google.android.recaptcha.**
 -dontwarn com.google.android.play.core.integrity.**
 

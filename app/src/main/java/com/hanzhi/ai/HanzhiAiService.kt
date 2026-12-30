@@ -119,6 +119,27 @@ class HanzhiAiService(context: Context) {
         }
 
         emit(AiExplainState.Loading)
+
+        // Verify App Check once (cached automatically by Firebase SDK; zero extra network calls when valid).
+        // Avoids blind forceRefresh retries that trip RetryManager's 24h 'Too many attempts.' lockout.
+        val tokenResult = try {
+            withTimeout(APP_CHECK_TOKEN_TIMEOUT_MS) {
+                ensureAppCheckToken(allowRetryDuringCooldown = forceRefresh)
+            }
+        } catch (tokenErr: Throwable) {
+            if (tokenErr is CancellationException && tokenErr !is TimeoutCancellationException) {
+                throw tokenErr
+            }
+            Result.failure(tokenErr)
+        }
+        if (tokenResult.isFailure) {
+            val tokenErr = tokenResult.exceptionOrNull()
+                ?: IllegalStateException("App Check attestation failed.")
+            Log.e(TAG, "App Check token check failed before AI request", tokenErr)
+            emit(AiExplainState.Error(appCheckDiagnosticMessage(tokenErr, tokenErr)))
+            return@flow
+        }
+
         val prompt = buildPrompt(request)
 
         try {
@@ -135,45 +156,9 @@ class HanzhiAiService(context: Context) {
             if (t is CancellationException && t !is TimeoutCancellationException) throw t
 
             if (isAppCheckError(t)) {
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "AI call hit App Check error; attempting forced App Check token refresh", t)
-                val refreshResult = try {
-                    withTimeout(APP_CHECK_REFRESH_TIMEOUT_MS) {
-                        fetchAppCheckToken(forceRefresh = true)
-                    }
-                } catch (refreshErr: Throwable) {
-                    if (refreshErr is CancellationException && refreshErr !is TimeoutCancellationException) {
-                        throw refreshErr
-                    }
-                    Result.failure(refreshErr)
-                }
-
-                if (refreshResult.isSuccess) {
-                    try {
-                        val retriedText = streamWithModel(primaryModel, PRIMARY_TIMEOUT_MS, prompt) { partial ->
-                            emit(AiExplainState.Streaming(partial))
-                        }
-                        if (retriedText.isNotBlank()) {
-                            synchronized(cacheLock) { responseCache[cacheKey] = retriedText }
-                            emit(AiExplainState.Success(retriedText))
-                        } else {
-                            emit(AiExplainState.Error("No explanation was returned. Tap Retry to try again."))
-                        }
-                        return@flow
-                    } catch (retryErr: Throwable) {
-                        if (retryErr is CancellationException && retryErr !is TimeoutCancellationException) {
-                            throw retryErr
-                        }
-                        Log.e(TAG, "AI retry after App Check token refresh failed", retryErr)
-                        emit(AiExplainState.Error(appCheckDiagnosticMessage(retryErr, null)))
-                        return@flow
-                    }
-                } else {
-                    val underlying = refreshResult.exceptionOrNull()
-                    Log.e(TAG, "Forced App Check token refresh failed", underlying ?: t)
-                    emit(AiExplainState.Error(appCheckDiagnosticMessage(t, underlying)))
-                    return@flow
-                }
+                Log.e(TAG, "AI call rejected by App Check", t)
+                emit(AiExplainState.Error(appCheckDiagnosticMessage(t, null)))
+                return@flow
             }
 
             if (isTransientFailoverError(t)) {
@@ -232,13 +217,20 @@ class HanzhiAiService(context: Context) {
 
     private fun appCheckDiagnosticMessage(primaryErr: Throwable, tokenErr: Throwable?): String {
         val initStatus = appCheckStatusMessage
-        val detail = tokenErr?.localizedMessage?.takeIf { it.isNotBlank() }
+        val rawDetail = tokenErr?.localizedMessage?.takeIf { it.isNotBlank() }
             ?: initStatus
             ?: primaryErr.localizedMessage?.takeIf { it.isNotBlank() }
-        return if (!detail.isNullOrBlank() && !detail.equals(primaryErr.localizedMessage, ignoreCase = true)) {
-            "App Check verification failed ($detail). If this APK was sideloaded from GitHub, check reCAPTCHA/App Check settings for com.hanzhi.app."
-        } else {
-            "App Check verification failed (${detail ?: "invalid token"}). Check your device clock/network, or verify reCAPTCHA/App Check allows non-Play-Store installs for com.hanzhi.app."
+            ?: "attestation failed"
+        val lower = rawDetail.lowercase()
+        return when {
+            "too many attempts" in lower ->
+                "App Check temporarily paused requests after a failed attestation ($rawDetail). " +
+                    "Wait a bit or verify your APK's signing SHA-1/SHA-256 is registered in Firebase for com.hanzhi.app."
+            "403" in lower || "app attestation failed" in lower || "invalid" in lower || "certificate" in lower ->
+                "App Check rejected this build ($rawDetail). " +
+                    "If installed from GitHub Releases, register the release keystore SHA-1/SHA-256 (printed in the GitHub Actions log) in Firebase Project Settings."
+            else ->
+                "App Check verification failed ($rawDetail). Check your connection and device clock, then tap Retry."
         }
     }
 
@@ -356,6 +348,6 @@ class HanzhiAiService(context: Context) {
         private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
         private const val PRIMARY_TIMEOUT_MS = 25_000L
         private const val FALLBACK_TIMEOUT_MS = 35_000L
-        private const val APP_CHECK_REFRESH_TIMEOUT_MS = 12_000L
+        private const val APP_CHECK_TOKEN_TIMEOUT_MS = 12_000L
     }
 }

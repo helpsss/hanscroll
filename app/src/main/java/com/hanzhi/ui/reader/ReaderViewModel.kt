@@ -13,10 +13,13 @@ import com.hanzhi.data.dictionary.CachedSegmentationPayload
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.dictionary.ClauseDiscourseSplitter
 import com.hanzhi.data.dictionary.DictionaryEntry
+import com.hanzhi.data.dictionary.ExampleSentenceProvider
 import com.hanzhi.data.dictionary.PinyinUtils
 import com.hanzhi.data.dictionary.TextToken
 import com.hanzhi.data.local.ArticleEntity
 import com.hanzhi.data.local.ChapterGrouping
+import com.hanzhi.data.local.DeckIds
+import com.hanzhi.data.local.FlashcardDeckEntity
 import com.hanzhi.data.local.GroupedChapterItem
 import com.hanzhi.data.local.PinyinMode
 import com.hanzhi.data.local.SavedWordEntity
@@ -73,6 +76,7 @@ private data class ChapterCoreBundle(
     val article: ArticleEntity?,
     val segmented: SegmentedChapterData,
     val savedMap: Map<String, SavedWordEntity>,
+    val editableDecks: List<FlashcardDeckEntity>,
     val seriesNames: List<SeriesNameEntity>
 )
 
@@ -243,13 +247,29 @@ class ReaderViewModel(
         }
     }.flowOn(Dispatchers.Default)
 
+    private val editableDecksFlow = wordbookRepository.decks
+        .map { decks ->
+            val editable = decks.filter { it.isEditableDeck }
+            editable.ifEmpty {
+                listOf(
+                    FlashcardDeckEntity(
+                        id = DeckIds.SAVED,
+                        name = "Reading & Saved",
+                        description = "Saved vocabulary"
+                    )
+                )
+            }
+        }
+        .flowOn(Dispatchers.Default)
+
     private val chapterWithSavedFlow = combine(
         currentArticleFlow,
         segmentedChapterFlow,
         savedWordsMapFlow,
+        editableDecksFlow,
         seriesNamesFlow
-    ) { article, seg, savedMap, seriesNames ->
-        ChapterCoreBundle(article, seg, savedMap, seriesNames)
+    ) { article, seg, savedMap, editableDecks, seriesNames ->
+        ChapterCoreBundle(article, seg, savedMap, editableDecks, seriesNames)
     }
 
     val uiState: StateFlow<ReaderUiState> = combine(
@@ -300,6 +320,7 @@ class ReaderViewModel(
             val saved = savedMap[current.hanzi]
             current.copy(
                 isSaved = saved != null,
+                savedDeckId = saved?.deckId,
                 personalNote = saved?.personalNote ?: current.personalNote,
                 isCustomName = current.hanzi in customNamesSet
             )
@@ -349,6 +370,7 @@ class ReaderViewModel(
             settings = settings,
             savedWordsMap = savedMap,
             savedHanziSet = savedMap.keys,
+            editableDecks = core.editableDecks,
             ttsState = ttsState,
             selectedWord = syncedSelectedWord,
             selectedSentence = selectedSentence,
@@ -811,6 +833,7 @@ class ReaderViewModel(
             frequencyTier = baseEntry?.frequencyTier ?: 0,
             contextSentence = contextSentence,
             isSaved = saved != null,
+            savedDeckId = saved?.deckId,
             personalNote = saved?.personalNote ?: "",
             sentenceIndex = token.sentenceIndex,
             anchorRect = anchorRect,
@@ -903,6 +926,7 @@ class ReaderViewModel(
             frequencyTier = item.frequencyTier,
             contextSentence = parent.contextSentence,
             isSaved = saved != null,
+            savedDeckId = saved?.deckId,
             personalNote = saved?.personalNote.orEmpty(),
             sentenceIndex = parent.sentenceIndex,
             anchorRect = parent.anchorRect,
@@ -919,6 +943,7 @@ class ReaderViewModel(
         val saved = uiState.value.savedWordsMap[parent.hanzi]
         _selectedWord.value = parent.copy(
             isSaved = saved != null,
+            savedDeckId = saved?.deckId,
             personalNote = saved?.personalNote ?: parent.personalNote
         )
     }
@@ -1088,45 +1113,162 @@ class ReaderViewModel(
         }
     }
 
+    fun saveSelectedWordToDeck(
+        deckId: String = DeckIds.SAVED,
+        customDefinition: String? = null,
+        customPinyin: String? = null
+    ) {
+        val detail = _selectedWord.value ?: return
+        val safeDeckId = if (DeckIds.isEditableDeckId(deckId)) deckId else DeckIds.SAVED
+        val articleTitle = uiState.value.article?.title ?: ""
+        val trimmedExample = if (detail.contextSentence.isNotBlank()) {
+            ClauseDiscourseSplitter.extractConciseExampleClause(
+                sentence = detail.contextSentence,
+                targetToken = detail.hanzi
+            )
+        } else {
+            ""
+        }
+        val examplePinyin = if (trimmedExample.isNotBlank()) {
+            ExampleSentenceProvider.buildSentencePinyin(trimmedExample)
+        } else {
+            ""
+        }
+        val resolvedPinyin = customPinyin?.ifBlank { detail.pinyin } ?: detail.pinyin
+        val resolvedDef = customDefinition?.ifBlank { detail.definition } ?: detail.definition
+        val deckName = uiState.value.editableDecks.firstOrNull { it.id == safeDeckId }?.name ?: "Reading & Saved"
+
+        // Update selectedWord immediately so subsequent taps never see stale isSaved state
+        _selectedWord.value = detail.copy(
+            isSaved = true,
+            savedDeckId = safeDeckId,
+            pinyin = resolvedPinyin,
+            definition = resolvedDef
+        )
+
+        viewModelScope.launch {
+            val cachedTranslation = if (trimmedExample.isNotBlank()) {
+                sentenceTranslator.getCached(trimmedExample).orEmpty()
+            } else {
+                ""
+            }
+            wordbookRepository.saveWord(
+                hanzi = detail.hanzi,
+                pinyin = resolvedPinyin,
+                definition = resolvedDef,
+                hskLevel = detail.hskLevel,
+                contextSentence = trimmedExample,
+                examplePinyin = examplePinyin,
+                exampleTranslation = cachedTranslation,
+                sourceArticleTitle = articleTitle,
+                personalNote = detail.personalNote,
+                deckId = safeDeckId
+            )
+            _notices.tryEmit(ReaderNoticeEvent("Saved \"${detail.hanzi}\" to $deckName"))
+
+            if (trimmedExample.isNotBlank() && cachedTranslation.isBlank()) {
+                sentenceTranslator.translateToEnglish(trimmedExample, kind = "sentence")
+                    .onSuccess { english ->
+                        val clean = english.trim()
+                        if (clean.isNotEmpty()) {
+                            wordbookRepository.updateCardExampleTranslation(
+                                hanzi = detail.hanzi,
+                                trimmedSentence = trimmedExample,
+                                examplePinyin = examplePinyin,
+                                translation = clean
+                            )
+                        }
+                    }
+            }
+        }
+    }
+
+    fun removeSelectedWord() {
+        val detail = _selectedWord.value ?: return
+        _selectedWord.value = detail.copy(
+            isSaved = false,
+            savedDeckId = null
+        )
+        viewModelScope.launch {
+            wordbookRepository.deleteWord(detail.hanzi)
+            _notices.tryEmit(ReaderNoticeEvent("Removed \"${detail.hanzi}\" from flashcards"))
+        }
+    }
+
     fun toggleSaveSelectedWord(customDefinition: String? = null, customPinyin: String? = null) {
         val detail = _selectedWord.value ?: return
-        val articleTitle = uiState.value.article?.title ?: ""
-        viewModelScope.launch {
-            if (detail.isSaved) {
-                wordbookRepository.deleteWord(detail.hanzi)
-            } else {
-                wordbookRepository.saveWord(
-                    hanzi = detail.hanzi,
-                    pinyin = customPinyin?.ifBlank { detail.pinyin } ?: detail.pinyin,
-                    definition = customDefinition?.ifBlank { detail.definition } ?: detail.definition,
-                    hskLevel = detail.hskLevel,
-                    contextSentence = detail.contextSentence,
-                    sourceArticleTitle = articleTitle,
-                    personalNote = detail.personalNote
-                )
-            }
+        val currentlySaved = uiState.value.savedWordsMap.containsKey(detail.hanzi)
+        if (currentlySaved) {
+            removeSelectedWord()
+        } else {
+            saveSelectedWordToDeck(
+                deckId = DeckIds.SAVED,
+                customDefinition = customDefinition,
+                customPinyin = customPinyin
+            )
         }
     }
 
     fun saveWordNote(hanzi: String, note: String, definition: String, pinyin: String) {
         val detail = _selectedWord.value ?: return
         val articleTitle = uiState.value.article?.title ?: ""
+        val existingDeckId = uiState.value.savedWordsMap[hanzi]?.deckId
+            ?.takeIf { DeckIds.isEditableDeckId(it) }
+            ?: DeckIds.SAVED
+        val trimmedExample = if (detail.contextSentence.isNotBlank()) {
+            ClauseDiscourseSplitter.extractConciseExampleClause(
+                sentence = detail.contextSentence,
+                targetToken = hanzi
+            )
+        } else {
+            ""
+        }
+        val examplePinyin = if (trimmedExample.isNotBlank()) {
+            ExampleSentenceProvider.buildSentencePinyin(trimmedExample)
+        } else {
+            ""
+        }
+        val resolvedDef = definition.ifBlank { detail.definition }
+        val resolvedPinyin = pinyin.ifBlank { detail.pinyin }
+        _selectedWord.value = detail.copy(
+            personalNote = note,
+            definition = resolvedDef,
+            pinyin = resolvedPinyin,
+            isSaved = true,
+            savedDeckId = existingDeckId
+        )
         viewModelScope.launch {
+            val cachedTranslation = if (trimmedExample.isNotBlank()) {
+                sentenceTranslator.getCached(trimmedExample).orEmpty()
+            } else {
+                ""
+            }
             wordbookRepository.saveWord(
                 hanzi = hanzi,
-                pinyin = pinyin.ifBlank { detail.pinyin },
-                definition = definition.ifBlank { detail.definition },
+                pinyin = resolvedPinyin,
+                definition = resolvedDef,
                 hskLevel = detail.hskLevel,
-                contextSentence = detail.contextSentence,
+                contextSentence = trimmedExample,
+                examplePinyin = examplePinyin,
+                exampleTranslation = cachedTranslation,
                 sourceArticleTitle = articleTitle,
-                personalNote = note
-            )
-            _selectedWord.value = detail.copy(
                 personalNote = note,
-                definition = definition.ifBlank { detail.definition },
-                pinyin = pinyin.ifBlank { detail.pinyin },
-                isSaved = true
+                deckId = existingDeckId
             )
+            if (trimmedExample.isNotBlank() && cachedTranslation.isBlank()) {
+                sentenceTranslator.translateToEnglish(trimmedExample, kind = "sentence")
+                    .onSuccess { english ->
+                        val clean = english.trim()
+                        if (clean.isNotEmpty()) {
+                            wordbookRepository.updateCardExampleTranslation(
+                                hanzi = hanzi,
+                                trimmedSentence = trimmedExample,
+                                examplePinyin = examplePinyin,
+                                translation = clean
+                            )
+                        }
+                    }
+            }
         }
     }
 

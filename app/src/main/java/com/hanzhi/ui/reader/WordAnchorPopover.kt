@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanzhi.R
+import com.hanzhi.data.local.FlashcardDeckEntity
+import com.hanzhi.ui.components.AddToDeckIconButton
 import com.hanzhi.ui.components.AppIcons
 import com.hanzhi.ui.components.FrequencyBadge
 import com.hanzhi.ui.components.HskBadge
@@ -189,8 +191,10 @@ fun WordAnchorPopover(
     safeBottomPx: Float,
     palette: ReaderPalette,
     useToneColors: Boolean,
+    editableDecks: List<FlashcardDeckEntity>,
     onSpeak: () -> Unit,
-    onToggleSave: () -> Unit,
+    onSaveToDeck: (deckId: String) -> Unit,
+    onRemoveSaved: () -> Unit,
     onEditDetails: () -> Unit,
     onInspectCharacter: (CharacterBreakdownItem) -> Unit = {},
     onReturnToParent: () -> Unit = {},
@@ -294,17 +298,16 @@ fun WordAnchorPopover(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(
-                    onClick = onToggleSave,
-                    modifier = Modifier.testTag("popover_save_button")
-                ) {
-                    Icon(
-                        imageVector = if (word.isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
-                        contentDescription = if (word.isSaved) stringResource(R.string.cd_remove_word) else stringResource(R.string.cd_save_word),
-                        tint = if (word.isSaved) MaterialTheme.colorScheme.primary else palette.secondaryText,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                AddToDeckIconButton(
+                    isSaved = word.isSaved,
+                    savedDeckId = word.savedDeckId,
+                    decks = editableDecks,
+                    onSelectDeck = onSaveToDeck,
+                    onRemove = onRemoveSaved,
+                    unsavedTint = palette.secondaryText,
+                    savedTint = MaterialTheme.colorScheme.primary,
+                    buttonTestTag = "popover_save_button"
+                )
                 IconButton(
                     onClick = onEditDetails,
                     modifier = Modifier.testTag("popover_edit_button")

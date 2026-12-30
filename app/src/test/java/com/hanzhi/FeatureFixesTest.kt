@@ -270,7 +270,11 @@ class FeatureFixesTest {
                 val dictKey = MandarinSyllableTtsTable.canonicalKey(dictEntry.pinyin)
                 val isNeutral = key.endsWith('5')
                 val baseMatches = key.dropLast(1) == dictKey.dropLast(1)
-                if (dictKey != key && !(isNeutral && baseMatches)) {
+                val matchesAlt = bestBySyllable[key] == null &&
+                    Regex("\\[([^\\]]+)\\]").findAll(dictEntry.definition).any { m ->
+                        MandarinSyllableTtsTable.canonicalKey(m.groupValues[1]) == key
+                    }
+                if (dictKey != key && !(isNeutral && baseMatches) && !matchesAlt) {
                     val suggestion = bestBySyllable[key]?.second ?: "NONE"
                     mismatchedEntries.add("$key->$charStr(got:$dictKey,suggest:$suggestion)")
                 }

@@ -1,5 +1,6 @@
 package com.hanzhi.ui.dictionary
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -78,6 +79,7 @@ import com.hanzhi.data.dictionary.ExampleSentence
 import com.hanzhi.data.dictionary.ExampleSentenceProvider
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardDeckEntity
+import com.hanzhi.ui.components.AddToDeckIconButton
 import com.hanzhi.ui.components.AiExplainInlinePanel
 import com.hanzhi.ui.components.AppIcons
 import com.hanzhi.ui.components.FrequencyBadge
@@ -137,6 +139,9 @@ fun DictionaryContent(
 
     if (inSheetMode && uiState.selectedEntry != null) {
         val entry = uiState.selectedEntry!!
+        BackHandler(enabled = uiState.canPopDetailHistory) {
+            viewModel.popDetailHistory()
+        }
         Column(modifier = modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -145,7 +150,13 @@ fun DictionaryContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = viewModel::closeEntryDetail,
+                    onClick = {
+                        if (uiState.canPopDetailHistory) {
+                            viewModel.popDetailHistory()
+                        } else {
+                            viewModel.closeEntryDetail()
+                        }
+                    },
                     modifier = Modifier.testTag("in_reader_dict_detail_back")
                 ) {
                     Icon(
@@ -154,7 +165,7 @@ fun DictionaryContent(
                     )
                 }
                 Text(
-                    text = "Back to search",
+                    text = uiState.parentEntryHanzi?.let { "Back to $it" } ?: "Back to search",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -162,9 +173,11 @@ fun DictionaryContent(
             WordDetailSheetContent(
                 entry = entry,
                 examples = uiState.selectedExamples,
-                breakdown = uiState.selectedBreakdown,
-                decks = uiState.decks,
+                charTiles = uiState.selectedCharTiles,
+                parentEntryHanzi = null,
+                editableDecks = uiState.editableDecks,
                 isSaved = uiState.savedHanziSet.contains(entry.hanzi),
+                savedDeckId = uiState.savedDeckByHanzi[entry.hanzi],
                 isDark = isDark,
                 translatingSentence = uiState.translatingSentence,
                 translatedSentences = uiState.translatedSentences,
@@ -174,11 +187,13 @@ fun DictionaryContent(
                 onTranslate = viewModel::translateExample,
                 onAiExplain = viewModel::explainSelectedEntry,
                 onRetryAiExplain = viewModel::retryAiExplain,
+                onInspectCharacter = viewModel::inspectCharacterFromDetail,
+                onPopHistory = viewModel::popDetailHistory,
                 onAddToDeck = { deckId, ex ->
                     viewModel.addEntryToDeck(entry, deckId, ex)
                 },
                 onRemove = {
-                    viewModel.toggleSave(entry)
+                    viewModel.removeEntry(entry)
                 }
             )
         }
@@ -342,10 +357,15 @@ fun DictionaryContent(
                         DictionaryResultRow(
                             entry = entry,
                             isSaved = uiState.savedHanziSet.contains(entry.hanzi),
+                            savedDeckId = uiState.savedDeckByHanzi[entry.hanzi],
+                            editableDecks = uiState.editableDecks,
                             isDark = isDark,
                             onTap = viewModel::openEntryDetail,
                             onSpeak = viewModel::speak,
-                            onToggleSave = viewModel::toggleSave
+                            onSaveToDeck = { targetEntry, deckId ->
+                                viewModel.addEntryToDeck(targetEntry, deckId, null)
+                            },
+                            onRemoveSaved = viewModel::removeEntry
                         )
                     }
                 }
@@ -356,16 +376,27 @@ fun DictionaryContent(
         uiState.selectedEntry?.let { entry ->
             val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
-                onDismissRequest = viewModel::closeEntryDetail,
+                onDismissRequest = {
+                    if (uiState.canPopDetailHistory) {
+                        viewModel.popDetailHistory()
+                    } else {
+                        viewModel.closeEntryDetail()
+                    }
+                },
                 sheetState = sheetState,
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
+                BackHandler(enabled = uiState.canPopDetailHistory) {
+                    viewModel.popDetailHistory()
+                }
                 WordDetailSheetContent(
                     entry = entry,
                     examples = uiState.selectedExamples,
-                    breakdown = uiState.selectedBreakdown,
-                    decks = uiState.decks,
+                    charTiles = uiState.selectedCharTiles,
+                    parentEntryHanzi = uiState.parentEntryHanzi,
+                    editableDecks = uiState.editableDecks,
                     isSaved = uiState.savedHanziSet.contains(entry.hanzi),
+                    savedDeckId = uiState.savedDeckByHanzi[entry.hanzi],
                     isDark = isDark,
                     translatingSentence = uiState.translatingSentence,
                     translatedSentences = uiState.translatedSentences,
@@ -375,11 +406,13 @@ fun DictionaryContent(
                     onTranslate = viewModel::translateExample,
                     onAiExplain = viewModel::explainSelectedEntry,
                     onRetryAiExplain = viewModel::retryAiExplain,
+                    onInspectCharacter = viewModel::inspectCharacterFromDetail,
+                    onPopHistory = viewModel::popDetailHistory,
                     onAddToDeck = { deckId, ex ->
                         viewModel.addEntryToDeck(entry, deckId, ex)
                     },
                     onRemove = {
-                        viewModel.toggleSave(entry)
+                        viewModel.removeEntry(entry)
                     }
                 )
             }
@@ -392,10 +425,13 @@ fun DictionaryContent(
 private fun DictionaryResultRow(
     entry: DictionaryEntry,
     isSaved: Boolean,
+    savedDeckId: String?,
+    editableDecks: List<FlashcardDeckEntity>,
     isDark: Boolean,
     onTap: (DictionaryEntry) -> Unit,
     onSpeak: (String, String?) -> Unit,
-    onToggleSave: (DictionaryEntry) -> Unit
+    onSaveToDeck: (DictionaryEntry, String) -> Unit,
+    onRemoveSaved: (DictionaryEntry) -> Unit
 ) {
     val snippet = remember(entry.hanzi) {
         ExampleSentenceProvider.quickSnippetFor(entry.hanzi)
@@ -475,14 +511,14 @@ private fun DictionaryResultRow(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            IconButton(onClick = { onToggleSave(entry) }) {
-                Icon(
-                    imageVector = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
-                    contentDescription = if (isSaved) stringResource(R.string.cd_remove_word) else stringResource(R.string.cd_save_word),
-                    tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            AddToDeckIconButton(
+                isSaved = isSaved,
+                savedDeckId = savedDeckId,
+                decks = editableDecks,
+                onSelectDeck = { deckId -> onSaveToDeck(entry, deckId) },
+                onRemove = { onRemoveSaved(entry) },
+                buttonTestTag = "dict_row_save_${entry.hanzi}"
+            )
         }
     }
 }
@@ -491,9 +527,11 @@ private fun DictionaryResultRow(
 private fun WordDetailSheetContent(
     entry: DictionaryEntry,
     examples: List<ExampleSentence>,
-    breakdown: String,
-    decks: List<FlashcardDeckEntity>,
+    charTiles: List<DictionaryCharacterTile>,
+    parentEntryHanzi: String?,
+    editableDecks: List<FlashcardDeckEntity>,
     isSaved: Boolean,
+    savedDeckId: String?,
     isDark: Boolean,
     translatingSentence: String?,
     translatedSentences: Map<String, String>,
@@ -503,11 +541,20 @@ private fun WordDetailSheetContent(
     onTranslate: (String) -> Unit,
     onAiExplain: (AiExplainMode) -> Unit,
     onRetryAiExplain: () -> Unit,
+    onInspectCharacter: (String) -> Unit,
+    onPopHistory: () -> Unit,
     onAddToDeck: (String, ExampleSentence?) -> Unit,
     onRemove: () -> Unit
 ) {
     val context = LocalContext.current
-    var selectedDeckId by remember(decks) { mutableStateOf(decks.firstOrNull()?.id ?: DeckIds.SAVED) }
+    var selectedDeckId by remember(entry.hanzi, savedDeckId, editableDecks) {
+        mutableStateOf(
+            savedDeckId?.takeIf { DeckIds.isEditableDeckId(it) }
+                ?: editableDecks.firstOrNull { it.id == DeckIds.SAVED }?.id
+                ?: editableDecks.firstOrNull()?.id
+                ?: DeckIds.SAVED
+        )
+    }
     val primaryExample = examples.firstOrNull()
 
     Column(
@@ -517,6 +564,22 @@ private fun WordDetailSheetContent(
             .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (!parentEntryHanzi.isNullOrBlank()) {
+            FilterChip(
+                selected = false,
+                onClick = onPopHistory,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to $parentEntryHanzi",
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = { Text("Back to $parentEntryHanzi") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("dict_detail_back_to_parent")
+            )
+        }
         val headwordFontSize = when {
             entry.hanzi.length <= 4 -> 38.sp
             entry.hanzi.length <= 7 -> 30.sp
@@ -605,15 +668,57 @@ private fun WordDetailSheetContent(
             color = MaterialTheme.colorScheme.onSurface
         )
 
-        if (breakdown.isNotBlank()) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Character breakdown", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(breakdown, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (charTiles.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Characters · Tap to inspect",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(
+                        items = charTiles.mapIndexed { idx, tile -> idx to tile },
+                        key = { (idx, tile) -> "${idx}_${tile.char}" }
+                    ) { (_, tile) ->
+                        Surface(
+                            onClick = { onInspectCharacter(tile.char) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .widthIn(min = 78.dp, max = 120.dp)
+                                .testTag("dict_char_tile_${tile.char}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = tile.char,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                ToneColoredPinyinText(
+                                    pinyin = tile.pinyin,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    useToneColors = true,
+                                    isDark = isDark,
+                                    fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = tile.shortGloss,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -697,7 +802,7 @@ private fun WordDetailSheetContent(
 
         Text("Add to Flashcard Deck", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(decks, key = { it.id }) { d ->
+            items(editableDecks, key = { it.id }) { d ->
                 FilterChip(
                     selected = selectedDeckId == d.id,
                     onClick = { selectedDeckId = d.id },

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hanzhi.audio.ChineseTtsManager
 import com.hanzhi.data.dictionary.ChineseDictionary
+import com.hanzhi.data.dictionary.ClauseDiscourseSplitter
 import com.hanzhi.data.dictionary.ExampleSentenceProvider
 import com.hanzhi.data.dictionary.KangxiRadicals
 import com.hanzhi.data.dictionary.PinyinUtils
@@ -21,6 +22,7 @@ import com.hanzhi.data.repository.LibraryRepository
 import com.hanzhi.data.repository.ReviewUndoSnapshot
 import com.hanzhi.data.repository.WordbookRepository
 import com.hanzhi.data.srs.AnkiQueueBuilder
+import com.hanzhi.data.srs.FsrsConfig
 import com.hanzhi.data.srs.FsrsRating
 import com.hanzhi.data.srs.FsrsScheduler
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +79,7 @@ class WordbookViewModel(
     private val _statusBanner = MutableStateFlow<String?>(null)
     private val _session = MutableStateFlow(SessionReviewState())
     private val undoStack = ArrayDeque<ReviewUndoSnapshot>()
+    private val attemptedTranslationBackfills = mutableSetOf<String>()
 
     @Volatile
     private var displayedFrontHanzi: String? = null
@@ -222,9 +225,22 @@ class WordbookViewModel(
 
         val includedDecks = effectiveDecks.filter { it.includeInOverallReview }
         val includedDeckIds = includedDecks.map { it.id }.toSet()
+        val deckById = effectiveDecks.associateBy { it.id }
         val freqProvider: (String) -> Int = { hanzi ->
             ChineseDictionary.lookup(hanzi)?.frequencyTier?.takeIf { it in 1..3 } ?: 99
         }
+
+        // Anki-style parent caps for Study All: combined daily limits across included sub-decks
+        // without ever overwriting individual sub-deck settings.
+        val includedNewDoneToday = includedDecks.sumOf { newTodayByDeck[it.id] ?: 0 }
+        val includedReviewDoneToday = includedDecks.sumOf { reviewTodayByDeck[it.id] ?: 0 }
+        val parentNewRemaining = (settings.flashcardNewCardsPerDay - includedNewDoneToday).coerceAtLeast(0)
+        val parentReviewRemaining = (settings.flashcardMaxReviewsPerDay - includedReviewDoneToday).coerceAtLeast(0)
+
+        val includedSummaries = deckSummaries.filter { it.deck.includeInOverallReview }
+        val studyAllNewDue = includedSummaries.sumOf { it.newDueToday }.coerceAtMost(parentNewRemaining)
+        val studyAllLearnDue = includedSummaries.sumOf { it.learningCount }
+        val studyAllReviewDue = includedSummaries.sumOf { it.reviewDueToday }.coerceAtMost(parentReviewRemaining)
 
         // Build Anki-faithful Recognition study queue with 20-minute Learn-Ahead rotation
         val scopedWords = if (local.activeDeckId == DeckIds.ALL) {
@@ -233,7 +249,7 @@ class WordbookViewModel(
             wordsByDeck[local.activeDeckId].orEmpty()
         }.filter { !it.suspended && it.buriedUntil <= now }
 
-        val activeDeckEntity = effectiveDecks.firstOrNull { it.id == local.activeDeckId }
+        val activeDeckEntity = deckById[local.activeDeckId]
         val activeDeckName = when {
             local.activeDeckId == DeckIds.ALL -> "All Decks"
             activeDeckEntity != null -> activeDeckEntity.name
@@ -272,7 +288,9 @@ class WordbookViewModel(
                 deckSpecs = specs,
                 now = now,
                 lastReviewedHanzi = session.lastReviewedHanzi,
-                frequencyTierProvider = freqProvider
+                frequencyTierProvider = freqProvider,
+                parentNewRemaining = parentNewRemaining,
+                parentReviewRemaining = parentReviewRemaining
             )
         } else {
             val reviewLimit = activeDeckEntity?.maxReviewsPerDay ?: settings.flashcardMaxReviewsPerDay
@@ -307,13 +325,18 @@ class WordbookViewModel(
         }
         val waitMinutes = queueResult.nextWaitMinutes
 
-        val activeRetention = (activeDeckEntity?.desiredRetention ?: settings.fsrsDesiredRetention).toDouble()
         val frontCard = queue.firstOrNull()
         if (local.activeTab == WordbookTab.REVIEW) {
             displayedFrontHanzi = frontCard?.hanzi
         }
         val previews = if (frontCard != null) {
-            FsrsScheduler.previewAll(frontCard, activeRetention, now)
+            val cardDeck = deckById[frontCard.deckId]
+            val cardFsrsConfig = if (cardDeck != null) {
+                FsrsConfig.fromDeck(cardDeck)
+            } else {
+                FsrsConfig.fromSettings(settings)
+            }
+            FsrsScheduler.previewAll(frontCard, cardFsrsConfig, now)
         } else {
             emptyMap()
         }
@@ -372,6 +395,9 @@ class WordbookViewModel(
             queueNewCount = queueResult.newCount,
             queueLearnCount = queueResult.learnCount,
             queueReviewCount = queueResult.reviewCount,
+            studyAllNewDue = studyAllNewDue,
+            studyAllLearnDue = studyAllLearnDue,
+            studyAllReviewDue = studyAllReviewDue,
             currentCardPreviews = previews,
             canUndo = session.canUndo,
             isGrading = session.isGrading,
@@ -397,6 +423,9 @@ class WordbookViewModel(
                     queueNewCount = snap.queueNewCount,
                     queueLearnCount = snap.queueLearnCount,
                     queueReviewCount = snap.queueReviewCount,
+                    studyAllNewDue = snap.queueNewCount,
+                    studyAllLearnDue = snap.queueLearnCount,
+                    studyAllReviewDue = snap.queueReviewCount,
                     stats = snap.stats,
                     settings = cachedSettings
                 )
@@ -591,24 +620,36 @@ class WordbookViewModel(
         hideHanziBeforeReveal: Boolean = settingsStore.current.flashcardHideHanziBeforeReveal,
         includeInOverallReview: Boolean = true,
         cardOrder: DeckCardOrder = DeckCardOrder.SEQUENTIAL,
-        reshuffleNow: Boolean = false
+        reshuffleNow: Boolean = false,
+        learningStepsMinutes: String = FsrsConfig.DEFAULT_LEARNING_STEPS,
+        relearningStepsMinutes: String = FsrsConfig.DEFAULT_RELEARNING_STEPS,
+        maxIntervalDays: Int = FsrsConfig.DEFAULT_MAX_INTERVAL_DAYS,
+        enableFuzz: Boolean = true,
+        leechThreshold: Int = FsrsConfig.DEFAULT_LEECH_THRESHOLD
     ) {
         val safeNew = newPerDay.coerceIn(0, 999)
         val safeReviews = maxReviews.coerceIn(0, 9999)
         val safeRetention = desiredRetention.coerceIn(0.75f, 0.97f)
+        val safeLearning = FsrsConfig.normalizeStepsText(learningStepsMinutes, FsrsConfig.DEFAULT_LEARNING_STEPS)
+        val safeRelearning = FsrsConfig.normalizeStepsText(relearningStepsMinutes, FsrsConfig.DEFAULT_RELEARNING_STEPS)
+        val safeMaxInterval = maxIntervalDays.coerceIn(7, FsrsConfig.DEFAULT_MAX_INTERVAL_DAYS)
+        val safeLeech = leechThreshold.coerceIn(0, 99)
+
         settingsStore.updateFlashcardAutoPlayMode(autoPlayMode)
         settingsStore.updateFlashcardHideHanziBeforeReveal(hideHanziBeforeReveal)
         viewModelScope.launch {
             if (deckId == null || deckId == DeckIds.ALL) {
+                // Anki-style parent caps: Study All stores its own combined daily caps & defaults
+                // without overwriting individual sub-deck configurations.
                 settingsStore.updateFlashcardNewCardsPerDay(safeNew)
                 settingsStore.updateFlashcardMaxReviewsPerDay(safeReviews)
                 settingsStore.updateFsrsDesiredRetention(safeRetention)
-                wordbookRepository.updateAllDecksOptions(
-                    newCardsPerDay = safeNew,
-                    maxReviewsPerDay = safeReviews,
-                    desiredRetention = safeRetention,
-                    cardOrder = cardOrder,
-                    reshuffleNow = reshuffleNow
+                settingsStore.updateFsrsAdvancedDefaults(
+                    learningSteps = safeLearning,
+                    relearningSteps = safeRelearning,
+                    maxIntervalDays = safeMaxInterval,
+                    enableFuzz = enableFuzz,
+                    leechThreshold = safeLeech
                 )
             } else {
                 wordbookRepository.updateDeckOptions(
@@ -618,14 +659,60 @@ class WordbookViewModel(
                     desiredRetention = safeRetention,
                     includeInOverallReview = includeInOverallReview,
                     cardOrder = cardOrder,
-                    reshuffleNow = reshuffleNow
+                    reshuffleNow = reshuffleNow,
+                    learningStepsMinutes = safeLearning,
+                    relearningStepsMinutes = safeRelearning,
+                    maxIntervalDays = safeMaxInterval,
+                    enableFuzz = enableFuzz,
+                    leechThreshold = safeLeech
                 )
             }
-            displayedFrontHanzi = null
+            val shouldKeepCurrentCard = !reshuffleNow && _activeTab.value == WordbookTab.REVIEW
             _session.value = _session.value.copy(
                 tickNow = System.currentTimeMillis(),
-                pinnedCardHanzi = null
+                pinnedCardHanzi = if (shouldKeepCurrentCard) {
+                    _session.value.pinnedCardHanzi ?: displayedFrontHanzi
+                } else {
+                    displayedFrontHanzi = null
+                    null
+                }
             )
+        }
+    }
+
+    /**
+     * Backfills a concise trimmed clause + English translation for existing saved cards
+     * that captured a raw web-novel sentence with no English translation yet.
+     */
+    fun ensureExampleTranslationForCard(word: SavedWordEntity) {
+        val translator = sentenceTranslator ?: return
+        if (word.deckId == DeckIds.RADICALS) return
+        val rawSentence = word.contextSentence.trim()
+        if (rawSentence.isEmpty() || word.exampleTranslation.isNotBlank()) return
+        if (!attemptedTranslationBackfills.add(word.hanzi)) return
+
+        viewModelScope.launch {
+            val trimmed = if (rawSentence.length > 42 && rawSentence.contains(word.hanzi)) {
+                ClauseDiscourseSplitter.extractConciseExampleClause(rawSentence, targetToken = word.hanzi)
+            } else {
+                rawSentence
+            }
+            val updatedPinyin = if (trimmed != rawSentence || word.examplePinyin.isBlank()) {
+                ExampleSentenceProvider.buildSentencePinyin(trimmed)
+            } else {
+                word.examplePinyin
+            }
+            translator.translateToEnglish(trimmed, kind = "sentence").onSuccess { english ->
+                val cleanEnglish = english.trim()
+                if (cleanEnglish.isNotEmpty()) {
+                    wordbookRepository.updateCardExampleTranslation(
+                        hanzi = word.hanzi,
+                        trimmedSentence = trimmed,
+                        examplePinyin = updatedPinyin,
+                        translation = cleanEnglish
+                    )
+                }
+            }
         }
     }
 
@@ -635,8 +722,12 @@ class WordbookViewModel(
 
         val now = System.currentTimeMillis()
         val activeDeck = uiState.value.decks.firstOrNull { it.deck.id == word.deckId }?.deck
-        val retention = (activeDeck?.desiredRetention ?: settingsStore.current.fsrsDesiredRetention).toDouble()
-        val schedule = FsrsScheduler.schedule(word, rating, retention, now)
+        val fsrsConfig = if (activeDeck != null) {
+            FsrsConfig.fromDeck(activeDeck)
+        } else {
+            FsrsConfig.fromSettings(settingsStore.current)
+        }
+        val schedule = FsrsScheduler.schedule(word, rating, fsrsConfig, now, applyFuzz = true)
         val optimisticCard = FsrsScheduler.applySchedule(word, schedule, now)
         val optimisticLog = ReviewLogEntity(
             hanzi = word.hanzi,
@@ -665,9 +756,12 @@ class WordbookViewModel(
 
         viewModelScope.launch {
             try {
-                val snapshot = wordbookRepository.gradeFlashcardFsrs(word, rating, retention, now)
+                val snapshot = wordbookRepository.gradeFlashcardFsrs(word, rating, fsrsConfig, now)
                 undoStack.addLast(snapshot)
                 if (undoStack.size > 20) undoStack.removeFirst()
+                if (snapshot.triggeredLeech) {
+                    _statusBanner.value = "Suspended \"${word.hanzi}\" (reached leech limit)."
+                }
             } finally {
                 val latest = _session.value
                 val remainingOverrides = if (latest.pendingOverrides[word.hanzi]?.lastReviewedAt == now) {

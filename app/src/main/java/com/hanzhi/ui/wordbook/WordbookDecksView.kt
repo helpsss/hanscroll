@@ -72,9 +72,9 @@ fun WordbookDecksView(
 ) {
     val includedDecks = uiState.decks.filter { it.deck.includeInOverallReview }
     val excludedDeckCount = uiState.decks.size - includedDecks.size
-    val totalNew = includedDecks.sumOf { it.newDueToday }
-    val totalLearn = includedDecks.sumOf { it.learningCount }
-    val totalReview = includedDecks.sumOf { it.reviewDueToday }
+    val totalNew = uiState.studyAllNewDue
+    val totalLearn = uiState.studyAllLearnDue
+    val totalReview = uiState.studyAllReviewDue
     val totalDueAll = totalNew + totalLearn + totalReview
 
     Box(

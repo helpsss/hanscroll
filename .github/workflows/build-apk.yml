@@ -91,7 +91,16 @@ jobs:
               -dname "CN=Hanzhi,O=Hanzhi,C=US"
             cp .ci-keystore/my-upload-key.jks my-upload-key.jks
           fi
-          keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload > /dev/null
+          CERT_INFO="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload)"
+          SHA1_FP="$(printf '%s\n' "$CERT_INFO" | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//')"
+          SHA256_FP="$(printf '%s\n' "$CERT_INFO" | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//')"
+          echo "Release signing certificate SHA-1:   $SHA1_FP"
+          echo "Release signing certificate SHA-256: $SHA256_FP"
+          {
+            echo "### Release Signing Certificate Fingerprints"
+            echo "- **SHA-1:** \`$SHA1_FP\`"
+            echo "- **SHA-256:** \`$SHA256_FP\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/my-upload-key.jks" >> "$GITHUB_ENV"
           echo "STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
           echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"

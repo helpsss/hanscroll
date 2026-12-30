@@ -3,6 +3,8 @@ package com.hanzhi.data.srs
 import androidx.compose.runtime.Immutable
 import com.hanzhi.data.local.CardState
 import com.hanzhi.data.local.DeckCardOrder
+import com.hanzhi.data.local.FlashcardDeckEntity
+import com.hanzhi.data.local.ReaderSettings
 import com.hanzhi.data.local.SavedWordEntity
 import java.util.Locale
 import java.util.Random
@@ -23,6 +25,73 @@ enum class FsrsRating(val value: Int, val label: String) {
 }
 
 /**
+ * Per-deck FSRS scheduling configuration.
+ */
+@Immutable
+data class FsrsConfig(
+    val desiredRetention: Double = 0.90,
+    val learningStepsMinutes: String = DEFAULT_LEARNING_STEPS,
+    val relearningStepsMinutes: String = DEFAULT_RELEARNING_STEPS,
+    val maxIntervalDays: Int = DEFAULT_MAX_INTERVAL_DAYS,
+    val enableFuzz: Boolean = true,
+    val leechThreshold: Int = DEFAULT_LEECH_THRESHOLD
+) {
+    fun parsedLearningSteps(): IntArray = parseSteps(learningStepsMinutes, DEFAULT_LEARNING_ARRAY)
+    fun parsedRelearningSteps(): IntArray = parseSteps(relearningStepsMinutes, DEFAULT_RELEARNING_ARRAY)
+    fun clampedMaxIntervalDays(): Int = maxIntervalDays.coerceIn(7, DEFAULT_MAX_INTERVAL_DAYS)
+    fun clampedLeechThreshold(): Int = leechThreshold.coerceIn(0, 99)
+
+    companion object {
+        const val DEFAULT_LEARNING_STEPS = "1 10"
+        const val DEFAULT_RELEARNING_STEPS = "10"
+        const val DEFAULT_MAX_INTERVAL_DAYS = 36500
+        const val DEFAULT_LEECH_THRESHOLD = 8
+        private val DEFAULT_LEARNING_ARRAY = intArrayOf(1, 10)
+        private val DEFAULT_RELEARNING_ARRAY = intArrayOf(10)
+
+        fun parseSteps(raw: String, fallback: IntArray = DEFAULT_LEARNING_ARRAY): IntArray {
+            val parsed = raw
+                .split(Regex("""[\s,;]+"""))
+                .mapNotNull { token ->
+                    val cleaned = token.trim().lowercase().removeSuffix("m")
+                    when {
+                        cleaned.endsWith("h") -> cleaned.removeSuffix("h").toIntOrNull()?.times(60)
+                        cleaned.endsWith("d") -> cleaned.removeSuffix("d").toIntOrNull()?.times(1440)
+                        else -> cleaned.toIntOrNull()
+                    }
+                }
+                .filter { it in 1..4320 }
+                .take(8)
+            return if (parsed.isNotEmpty()) parsed.toIntArray() else fallback
+        }
+
+        fun normalizeStepsText(raw: String, fallback: String): String {
+            val fallbackArr = parseSteps(fallback, DEFAULT_LEARNING_ARRAY)
+            val arr = parseSteps(raw, fallbackArr)
+            return arr.joinToString(" ")
+        }
+
+        fun fromDeck(deck: FlashcardDeckEntity): FsrsConfig = FsrsConfig(
+            desiredRetention = deck.desiredRetention.toDouble().coerceIn(0.75, 0.97),
+            learningStepsMinutes = deck.learningStepsMinutes,
+            relearningStepsMinutes = deck.relearningStepsMinutes,
+            maxIntervalDays = deck.maxIntervalDays,
+            enableFuzz = deck.enableFuzz,
+            leechThreshold = deck.leechThreshold
+        )
+
+        fun fromSettings(settings: ReaderSettings): FsrsConfig = FsrsConfig(
+            desiredRetention = settings.fsrsDesiredRetention.toDouble().coerceIn(0.75, 0.97),
+            learningStepsMinutes = settings.fsrsLearningSteps,
+            relearningStepsMinutes = settings.fsrsRelearningSteps,
+            maxIntervalDays = settings.fsrsMaxIntervalDays,
+            enableFuzz = settings.fsrsEnableFuzz,
+            leechThreshold = settings.fsrsLeechThreshold
+        )
+    }
+}
+
+/**
  * Computed next scheduling state for a single rating button.
  */
 @Immutable
@@ -37,12 +106,14 @@ data class FsrsSchedule(
     val reps: Int,
     val lapses: Int,
     val nextReviewAt: Long,
-    val label: String
+    val label: String,
+    val isLeech: Boolean = false
 )
 
 /**
  * Pure-Kotlin implementation of the FSRS-5 (Free Spaced Repetition Scheduler) algorithm
- * with Anki-style intraday learning/relearning steps and live interval previews.
+ * with customizable Anki-style learning/relearning steps, max interval cap, ±5% interval fuzz,
+ * leech detection, and live interval previews.
  */
 object FsrsScheduler {
 
@@ -74,18 +145,20 @@ object FsrsScheduler {
         0.6621   // w18: short-term stability grade offset
     )
 
-    // Default intraday steps in minutes (matches Anki defaults)
-    private val LEARNING_STEPS_MINUTES = intArrayOf(1, 10)
-    private val RELEARNING_STEPS_MINUTES = intArrayOf(10)
-    private const val MAX_INTERVAL_DAYS = 36500
-
     fun previewAll(
         card: SavedWordEntity,
         desiredRetention: Double = 0.90,
         now: Long = System.currentTimeMillis()
+    ): Map<FsrsRating, FsrsSchedule> =
+        previewAll(card, FsrsConfig(desiredRetention = desiredRetention), now)
+
+    fun previewAll(
+        card: SavedWordEntity,
+        config: FsrsConfig,
+        now: Long = System.currentTimeMillis()
     ): Map<FsrsRating, FsrsSchedule> {
         return FsrsRating.entries.associateWith { rating ->
-            schedule(card, rating, desiredRetention, now)
+            schedule(card, rating, config, now, applyFuzz = false)
         }
     }
 
@@ -94,8 +167,22 @@ object FsrsScheduler {
         rating: FsrsRating,
         desiredRetention: Double = 0.90,
         now: Long = System.currentTimeMillis()
+    ): FsrsSchedule =
+        schedule(card, rating, FsrsConfig(desiredRetention = desiredRetention), now, applyFuzz = false)
+
+    fun schedule(
+        card: SavedWordEntity,
+        rating: FsrsRating,
+        config: FsrsConfig,
+        now: Long = System.currentTimeMillis(),
+        applyFuzz: Boolean = false,
+        fuzzRandom: Random? = null
     ): FsrsSchedule {
-        val retention = desiredRetention.coerceIn(0.70, 0.97)
+        val retention = config.desiredRetention.coerceIn(0.70, 0.97)
+        val maxInterval = config.clampedMaxIntervalDays()
+        val learningSteps = config.parsedLearningSteps()
+        val relearningSteps = config.parsedRelearningSteps()
+        val leechThreshold = config.clampedLeechThreshold()
         val elapsedDays = if (card.lastReviewedAt > 0L) {
             ((now - card.lastReviewedAt).coerceAtLeast(0L) / DAY_MS).toInt()
         } else {
@@ -107,10 +194,19 @@ object FsrsScheduler {
         val prevD = card.fsrsDifficulty.coerceIn(0.0, 10.0)
 
         return when (currentState) {
-            CardState.NEW -> scheduleNew(card, rating, retention, now)
-            CardState.LEARNING -> scheduleLearning(card, rating, retention, elapsedDays, prevS, prevD, now)
-            CardState.RELEARNING -> scheduleRelearning(card, rating, retention, elapsedDays, prevS, prevD, now)
-            else -> scheduleReview(card, rating, retention, elapsedDays, prevS, prevD, now)
+            CardState.NEW -> scheduleNew(card, rating, retention, learningSteps, maxInterval, now)
+            CardState.LEARNING -> scheduleLearning(
+                card, rating, retention, learningSteps, maxInterval, elapsedDays, prevS, prevD, now
+            )
+            CardState.RELEARNING -> scheduleRelearning(
+                card, rating, retention, relearningSteps, maxInterval, leechThreshold, elapsedDays, prevS, prevD, now
+            )
+            else -> scheduleReview(
+                card, rating, retention, relearningSteps, maxInterval, leechThreshold,
+                elapsedDays, prevS, prevD, now,
+                applyFuzz = applyFuzz && config.enableFuzz,
+                fuzzRandom = fuzzRandom
+            )
         }
     }
 
@@ -126,6 +222,8 @@ object FsrsScheduler {
         card: SavedWordEntity,
         rating: FsrsRating,
         retention: Double,
+        learningSteps: IntArray,
+        maxInterval: Int,
         now: Long
     ): FsrsSchedule {
         val s = initStability(rating.value)
@@ -133,19 +231,28 @@ object FsrsScheduler {
 
         return when (rating) {
             FsrsRating.AGAIN -> {
-                val mins = LEARNING_STEPS_MINUTES[0]
+                val mins = learningSteps[0]
                 buildStepSchedule(rating, CardState.LEARNING, s, d, 0, 0, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
             }
             FsrsRating.HARD -> {
-                val mins = ((LEARNING_STEPS_MINUTES[0] + LEARNING_STEPS_MINUTES[1]) / 2.0).roundToInt().coerceAtLeast(5)
+                val mins = if (learningSteps.size >= 2) {
+                    ((learningSteps[0] + learningSteps[1]) / 2.0).roundToInt().coerceAtLeast(learningSteps[0])
+                } else {
+                    (learningSteps[0] * 1.5).roundToInt().coerceAtLeast(learningSteps[0] + 1)
+                }
                 buildStepSchedule(rating, CardState.LEARNING, s, d, 0, 0, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
             }
             FsrsRating.GOOD -> {
-                val mins = LEARNING_STEPS_MINUTES[1]
-                buildStepSchedule(rating, CardState.LEARNING, s, d, 0, 1, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
+                if (learningSteps.size >= 2) {
+                    val mins = learningSteps[1]
+                    buildStepSchedule(rating, CardState.LEARNING, s, d, 0, 1, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
+                } else {
+                    val days = nextIntervalDays(s, retention, maxInterval).coerceAtLeast(1)
+                    buildDaySchedule(rating, CardState.REVIEW, s, d, 0, days, 0, card.repetitions + 1, card.lapses, now + days * DAY_MS)
+                }
             }
             FsrsRating.EASY -> {
-                val days = nextIntervalDays(s, retention).coerceAtLeast(4)
+                val days = nextIntervalDays(s, retention, maxInterval).coerceIn(min(4, maxInterval), maxInterval)
                 buildDaySchedule(rating, CardState.REVIEW, s, d, 0, days, 0, card.repetitions + 1, card.lapses, now + days * DAY_MS)
             }
         }
@@ -155,6 +262,8 @@ object FsrsScheduler {
         card: SavedWordEntity,
         rating: FsrsRating,
         retention: Double,
+        learningSteps: IntArray,
+        maxInterval: Int,
         elapsedDays: Int,
         prevS: Double,
         prevD: Double,
@@ -167,30 +276,30 @@ object FsrsScheduler {
 
         return when (rating) {
             FsrsRating.AGAIN -> {
-                val mins = LEARNING_STEPS_MINUTES[0]
+                val mins = learningSteps[0]
                 buildStepSchedule(rating, CardState.LEARNING, s, d, elapsedDays, 0, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
             }
             FsrsRating.HARD -> {
-                val curStep = card.fsrsStep.coerceIn(0, LEARNING_STEPS_MINUTES.lastIndex)
-                val mins = if (curStep == 0) {
-                    ((LEARNING_STEPS_MINUTES[0] + LEARNING_STEPS_MINUTES[1]) / 2.0).roundToInt()
+                val curStep = card.fsrsStep.coerceIn(0, learningSteps.lastIndex)
+                val mins = if (curStep + 1 < learningSteps.size) {
+                    ((learningSteps[curStep] + learningSteps[curStep + 1]) / 2.0).roundToInt().coerceAtLeast(learningSteps[curStep])
                 } else {
-                    (LEARNING_STEPS_MINUTES[curStep] * 1.5).roundToInt()
+                    (learningSteps[curStep] * 1.5).roundToInt().coerceAtLeast(learningSteps[curStep] + 1)
                 }
                 buildStepSchedule(rating, CardState.LEARNING, s, d, elapsedDays, curStep, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
             }
             FsrsRating.GOOD -> {
                 val nextStep = card.fsrsStep + 1
-                if (nextStep < LEARNING_STEPS_MINUTES.size) {
-                    val mins = LEARNING_STEPS_MINUTES[nextStep]
+                if (nextStep < learningSteps.size) {
+                    val mins = learningSteps[nextStep]
                     buildStepSchedule(rating, CardState.LEARNING, s, d, elapsedDays, nextStep, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
                 } else {
-                    val days = nextIntervalDays(s, retention).coerceAtLeast(1)
+                    val days = nextIntervalDays(s, retention, maxInterval).coerceAtLeast(1)
                     buildDaySchedule(rating, CardState.REVIEW, s, d, elapsedDays, days, 0, card.repetitions + 1, card.lapses, now + days * DAY_MS)
                 }
             }
             FsrsRating.EASY -> {
-                val days = nextIntervalDays(s * 1.25, retention).coerceAtLeast(4)
+                val days = nextIntervalDays(s * 1.25, retention, maxInterval).coerceIn(min(4, maxInterval), maxInterval)
                 buildDaySchedule(rating, CardState.REVIEW, s, d, elapsedDays, days, 0, card.repetitions + 1, card.lapses, now + days * DAY_MS)
             }
         }
@@ -200,6 +309,9 @@ object FsrsScheduler {
         card: SavedWordEntity,
         rating: FsrsRating,
         retention: Double,
+        relearningSteps: IntArray,
+        maxInterval: Int,
+        leechThreshold: Int,
         elapsedDays: Int,
         prevS: Double,
         prevD: Double,
@@ -212,19 +324,36 @@ object FsrsScheduler {
 
         return when (rating) {
             FsrsRating.AGAIN -> {
-                val mins = RELEARNING_STEPS_MINUTES[0]
-                buildStepSchedule(rating, CardState.RELEARNING, s, d, elapsedDays, 0, card.repetitions + 1, card.lapses + 1, now + mins * MINUTE_MS, mins)
+                val mins = relearningSteps[0]
+                val newLapses = card.lapses + 1
+                val hitLeech = leechThreshold > 0 && newLapses >= leechThreshold
+                buildStepSchedule(
+                    rating, CardState.RELEARNING, s, d, elapsedDays, 0,
+                    card.repetitions + 1, newLapses, now + mins * MINUTE_MS, mins,
+                    isLeech = hitLeech
+                )
             }
             FsrsRating.HARD -> {
-                val mins = (RELEARNING_STEPS_MINUTES[0] * 1.5).roundToInt().coerceAtLeast(15)
-                buildStepSchedule(rating, CardState.RELEARNING, s, d, elapsedDays, 0, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
+                val curStep = card.fsrsStep.coerceIn(0, relearningSteps.lastIndex)
+                val mins = if (curStep + 1 < relearningSteps.size) {
+                    ((relearningSteps[curStep] + relearningSteps[curStep + 1]) / 2.0).roundToInt().coerceAtLeast(relearningSteps[curStep])
+                } else {
+                    (relearningSteps[curStep] * 1.5).roundToInt().coerceAtLeast(relearningSteps[curStep] + 1)
+                }
+                buildStepSchedule(rating, CardState.RELEARNING, s, d, elapsedDays, curStep, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
             }
             FsrsRating.GOOD -> {
-                val days = nextIntervalDays(s, retention).coerceAtLeast(1)
-                buildDaySchedule(rating, CardState.REVIEW, s, d, elapsedDays, days, 0, card.repetitions + 1, card.lapses, now + days * DAY_MS)
+                val nextStep = card.fsrsStep + 1
+                if (nextStep < relearningSteps.size) {
+                    val mins = relearningSteps[nextStep]
+                    buildStepSchedule(rating, CardState.RELEARNING, s, d, elapsedDays, nextStep, card.repetitions + 1, card.lapses, now + mins * MINUTE_MS, mins)
+                } else {
+                    val days = nextIntervalDays(s, retention, maxInterval).coerceAtLeast(1)
+                    buildDaySchedule(rating, CardState.REVIEW, s, d, elapsedDays, days, 0, card.repetitions + 1, card.lapses, now + days * DAY_MS)
+                }
             }
             FsrsRating.EASY -> {
-                val days = (nextIntervalDays(s, retention) + 2).coerceAtLeast(3)
+                val days = (nextIntervalDays(s, retention, maxInterval) + 2).coerceIn(min(3, maxInterval), maxInterval)
                 buildDaySchedule(rating, CardState.REVIEW, s, d, elapsedDays, days, 0, card.repetitions + 1, card.lapses, now + days * DAY_MS)
             }
         }
@@ -234,10 +363,15 @@ object FsrsScheduler {
         card: SavedWordEntity,
         rating: FsrsRating,
         retention: Double,
+        relearningSteps: IntArray,
+        maxInterval: Int,
+        leechThreshold: Int,
         elapsedDays: Int,
         prevS: Double,
         prevD: Double,
-        now: Long
+        now: Long,
+        applyFuzz: Boolean,
+        fuzzRandom: Random?
     ): FsrsSchedule {
         val prevInterval = card.fsrsScheduledDays.coerceAtLeast(1)
         val sBase = if (prevS > 0.0) prevS else prevInterval.toDouble()
@@ -247,7 +381,9 @@ object FsrsScheduler {
 
         return if (rating == FsrsRating.AGAIN) {
             val forgetS = nextForgetStability(newD, sBase, r).coerceAtLeast(0.1)
-            val mins = RELEARNING_STEPS_MINUTES[0]
+            val mins = relearningSteps[0]
+            val newLapses = card.lapses + 1
+            val hitLeech = leechThreshold > 0 && newLapses >= leechThreshold
             buildStepSchedule(
                 rating = rating,
                 newState = CardState.RELEARNING,
@@ -256,26 +392,36 @@ object FsrsScheduler {
                 elapsedDays = elapsedDays,
                 step = 0,
                 reps = card.repetitions + 1,
-                lapses = card.lapses + 1,
+                lapses = newLapses,
                 nextReviewAt = now + mins * MINUTE_MS,
-                stepMinutes = mins
+                stepMinutes = mins,
+                isLeech = hitLeech
             )
         } else {
             val recallS = nextRecallStability(newD, sBase, r, rating.value).coerceAtLeast(0.5)
-            val rawDays = nextIntervalDays(recallS, retention)
+            val rawDays = nextIntervalDays(recallS, retention, maxInterval)
 
-            // Guarantee strictly ordered Anki-style intervals: Hard < Good < Easy
+            // Guarantee strictly ordered Anki-style intervals: Hard < Good < Easy (clamped to maxInterval)
             val hardS = nextRecallStability(nextDifficulty(dBase, FsrsRating.HARD.value), sBase, r, FsrsRating.HARD.value)
             val goodS = nextRecallStability(nextDifficulty(dBase, FsrsRating.GOOD.value), sBase, r, FsrsRating.GOOD.value)
-            val hardDays = min(nextIntervalDays(hardS, retention), max(1, (prevInterval * 1.2).roundToInt()))
-            val goodDays = max(nextIntervalDays(goodS, retention), hardDays + 1)
-            val easyDays = max(rawDays, goodDays + 1)
+            val hardDays = min(nextIntervalDays(hardS, retention, maxInterval), max(1, (prevInterval * 1.2).roundToInt())).coerceIn(1, maxInterval)
+            val goodDays = max(nextIntervalDays(goodS, retention, maxInterval), min(hardDays + 1, maxInterval)).coerceIn(1, maxInterval)
+            val easyDays = max(rawDays, min(goodDays + 1, maxInterval)).coerceIn(1, maxInterval)
 
-            val days = when (rating) {
-                FsrsRating.HARD -> hardDays.coerceIn(1, MAX_INTERVAL_DAYS)
-                FsrsRating.GOOD -> goodDays.coerceIn(1, MAX_INTERVAL_DAYS)
-                FsrsRating.EASY -> easyDays.coerceIn(1, MAX_INTERVAL_DAYS)
+            val baseDays = when (rating) {
+                FsrsRating.HARD -> hardDays
+                FsrsRating.GOOD -> goodDays
+                FsrsRating.EASY -> easyDays
                 FsrsRating.AGAIN -> 1
+            }
+            val finalDays = if (applyFuzz && baseDays >= 3) {
+                applyIntervalFuzz(
+                    days = baseDays,
+                    maxInterval = maxInterval,
+                    rng = fuzzRandom ?: Random(now xor (card.hanzi.hashCode().toLong() * 31L))
+                )
+            } else {
+                baseDays
             }
 
             buildDaySchedule(
@@ -284,13 +430,22 @@ object FsrsScheduler {
                 s = recallS,
                 d = newD,
                 elapsedDays = elapsedDays,
-                days = days,
+                days = finalDays,
                 step = 0,
                 reps = card.repetitions + 1,
                 lapses = card.lapses,
-                nextReviewAt = now + days * DAY_MS
+                nextReviewAt = now + finalDays * DAY_MS
             )
         }
+    }
+
+    internal fun applyIntervalFuzz(days: Int, maxInterval: Int, rng: Random): Int {
+        if (days < 3) return days.coerceIn(1, maxInterval)
+        val delta = max(1, (days * 0.05).roundToInt())
+        val low = max(2, days - delta)
+        val high = min(maxInterval, days + delta)
+        if (high <= low) return low.coerceIn(1, maxInterval)
+        return (low + rng.nextInt(high - low + 1)).coerceIn(1, maxInterval)
     }
 
     private fun buildStepSchedule(
@@ -303,7 +458,8 @@ object FsrsScheduler {
         reps: Int,
         lapses: Int,
         nextReviewAt: Long,
-        stepMinutes: Int
+        stepMinutes: Int,
+        isLeech: Boolean = false
     ): FsrsSchedule {
         return FsrsSchedule(
             rating = rating,
@@ -316,7 +472,8 @@ object FsrsScheduler {
             reps = reps,
             lapses = lapses,
             nextReviewAt = nextReviewAt,
-            label = formatMinutes(stepMinutes)
+            label = formatMinutes(stepMinutes),
+            isLeech = isLeech
         )
     }
 
@@ -361,6 +518,7 @@ object FsrsScheduler {
             fsrsStep = schedule.step,
             repetitions = schedule.reps,
             lapses = schedule.lapses,
+            suspended = if (schedule.isLeech) true else card.suspended,
             nextReviewAt = schedule.nextReviewAt,
             lastReviewedAt = now,
             buriedUntil = 0L
@@ -417,9 +575,13 @@ object FsrsScheduler {
         )
     }
 
-    private fun nextIntervalDays(stability: Double, desiredRetention: Double): Int {
+    private fun nextIntervalDays(
+        stability: Double,
+        desiredRetention: Double,
+        maxIntervalDays: Int = FsrsConfig.DEFAULT_MAX_INTERVAL_DAYS
+    ): Int {
         val raw = stability / FACTOR * (desiredRetention.pow(1.0 / DECAY) - 1.0)
-        return raw.roundToInt().coerceIn(1, MAX_INTERVAL_DAYS)
+        return raw.roundToInt().coerceIn(1, maxIntervalDays.coerceAtLeast(1))
     }
 
     fun formatMinutes(minutes: Int): String = when {
@@ -602,15 +764,19 @@ object AnkiQueueBuilder {
     )
 
     /**
-     * Builds an aggregated multi-deck queue where each deck enforces its own daily
-     * new-card and review-card limits and card ordering, then interleaves due reviews
-     * and new cards round-robin across included decks so "Study All" mixes decks smoothly.
+     * Builds an Anki-style parent Study All queue:
+     * - Each included sub-deck enforces its own daily limits and card ordering independently.
+     * - Due reviews and new cards are interleaved round-robin across sub-decks.
+     * - Optional [parentNewRemaining] and [parentReviewRemaining] enforce Study All's combined
+     *   daily parent caps without mutating any sub-deck's settings.
      */
     fun buildMultiDeck(
         deckSpecs: List<DeckQueueSpec>,
         now: Long,
         lastReviewedHanzi: String? = null,
-        frequencyTierProvider: (String) -> Int = { 99 }
+        frequencyTierProvider: (String) -> Int = { 99 },
+        parentNewRemaining: Int? = null,
+        parentReviewRemaining: Int? = null
     ): AnkiQueueResult {
         val learnAheadCutoff = now + LEARN_AHEAD_MS
 
@@ -661,8 +827,18 @@ object AnkiQueueBuilder {
 
         dueLearnNow.sortBy { it.nextReviewAt }
         learnAhead.sortBy { it.nextReviewAt }
-        val dueReviews = interleaveRoundRobin(reviewBuckets)
-        val newCards = interleaveRoundRobin(newBuckets)
+        val interleavedReviews = interleaveRoundRobin(reviewBuckets)
+        val interleavedNew = interleaveRoundRobin(newBuckets)
+        val dueReviews = if (parentReviewRemaining != null) {
+            interleavedReviews.take(parentReviewRemaining.coerceAtLeast(0))
+        } else {
+            interleavedReviews
+        }
+        val newCards = if (parentNewRemaining != null) {
+            interleavedNew.take(parentNewRemaining.coerceAtLeast(0))
+        } else {
+            interleavedNew
+        }
 
         val combined = ArrayList<SavedWordEntity>(
             dueLearnNow.size + dueReviews.size + newCards.size + learnAhead.size

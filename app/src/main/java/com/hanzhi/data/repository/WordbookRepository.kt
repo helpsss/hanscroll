@@ -13,6 +13,7 @@ import com.hanzhi.data.local.ReviewLogDao
 import com.hanzhi.data.local.ReviewLogEntity
 import com.hanzhi.data.local.SavedWordDao
 import com.hanzhi.data.local.SavedWordEntity
+import com.hanzhi.data.srs.FsrsConfig
 import com.hanzhi.data.srs.FsrsRating
 import com.hanzhi.data.srs.FsrsScheduler
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,8 @@ import java.util.Calendar
 
 data class ReviewUndoSnapshot(
     val previousCard: SavedWordEntity,
-    val reviewLogId: Long
+    val reviewLogId: Long,
+    val triggeredLeech: Boolean = false
 )
 
 class WordbookRepository(
@@ -60,6 +62,66 @@ class WordbookRepository(
 
     suspend fun getAllSavedWordsSnapshot(): List<SavedWordEntity> = withContext(Dispatchers.IO) {
         savedWordDao.getAllSnapshot()
+    }
+
+    /**
+     * One-time non-destructive HSK 3.0 upgrade pass for already-installed premade HSK decks
+     * and saved words with stale HSK 2.0 single-sense glosses (e.g. 花 missing "flower").
+     * Preserves all FSRS progress, personal notes, and custom examples.
+     */
+    suspend fun refreshHsk30InstalledCards(): Int = withContext(Dispatchers.Default) {
+        val allCards = savedWordDao.getAllSnapshot()
+        if (allCards.isEmpty()) return@withContext 0
+        val toUpdate = ArrayList<SavedWordEntity>()
+        val staleTagRegex = Regex("""\s*\((?:[\u4e00-\u9fff][0-9]?|used with /)\)""")
+        for (card in allCards) {
+            if (card.deckId == DeckIds.RADICALS) continue
+            val entry = ChineseDictionary.lookup(card.hanzi) ?: continue
+            val newPrimaryDef = entry.primaryDefinition.ifBlank { entry.definition }.trim()
+            if (newPrimaryDef.isBlank()) continue
+            val isPremadeHsk = card.deckId.startsWith("hsk_")
+            val hasStaleTag = staleTagRegex.containsMatchIn(card.definition)
+            val isStaleHua = card.hanzi == "花" && !card.definition.contains("flower", ignoreCase = true)
+            val isStaleMian = card.hanzi == "面" && !card.definition.contains("face", ignoreCase = true)
+            val isStaleBen = card.hanzi == "本" && !card.definition.contains("root", ignoreCase = true)
+            val isStaleMei = card.hanzi == "没" && card.pinyin.trim().equals("mò", ignoreCase = true)
+            val shouldRefreshGloss = isPremadeHsk || hasStaleTag || isStaleHua || isStaleMian || isStaleBen || isStaleMei
+            val hskChanged = card.hskLevel != entry.hskLevel
+
+            if (shouldRefreshGloss || hskChanged) {
+                val updated = card.copy(
+                    pinyin = if (shouldRefreshGloss) entry.pinyin else card.pinyin,
+                    pinyinPlain = if (shouldRefreshGloss) entry.pinyinPlain else card.pinyinPlain,
+                    definition = if (shouldRefreshGloss) newPrimaryDef else card.definition,
+                    hskLevel = entry.hskLevel
+                )
+                if (updated != card) {
+                    toUpdate.add(updated)
+                }
+            }
+        }
+        toUpdate.chunked(400).forEach { batch ->
+            savedWordDao.upsertAll(batch)
+        }
+        toUpdate.size
+    }
+
+    suspend fun updateCardExampleTranslation(
+        hanzi: String,
+        trimmedSentence: String? = null,
+        examplePinyin: String? = null,
+        translation: String
+    ) {
+        val cleanTr = translation.trim()
+        if (cleanTr.isEmpty()) return
+        val existing = savedWordDao.getByHanzi(hanzi) ?: return
+        savedWordDao.upsert(
+            existing.copy(
+                contextSentence = trimmedSentence?.takeIf { it.isNotBlank() } ?: existing.contextSentence,
+                examplePinyin = examplePinyin?.takeIf { it.isNotBlank() } ?: existing.examplePinyin,
+                exampleTranslation = cleanTr
+            )
+        )
     }
 
     suspend fun addHskDeck(level: Int, newCardsPerDay: Int = 20): Int = withContext(Dispatchers.Default) {
@@ -208,7 +270,12 @@ class WordbookRepository(
         desiredRetention: Float,
         includeInOverallReview: Boolean? = null,
         cardOrder: DeckCardOrder? = null,
-        reshuffleNow: Boolean = false
+        reshuffleNow: Boolean = false,
+        learningStepsMinutes: String? = null,
+        relearningStepsMinutes: String? = null,
+        maxIntervalDays: Int? = null,
+        enableFuzz: Boolean? = null,
+        leechThreshold: Int? = null
     ) {
         val existing = deckDao.getById(deckId) ?: return
         val nextOrder = cardOrder ?: existing.resolvedCardOrder
@@ -220,24 +287,17 @@ class WordbookRepository(
                 desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f),
                 includeInOverallReview = includeInOverallReview ?: existing.includeInOverallReview,
                 cardOrder = nextOrder.name,
-                shuffleNonce = if (bumpNonce) existing.shuffleNonce + 1 else existing.shuffleNonce
+                shuffleNonce = if (bumpNonce) existing.shuffleNonce + 1 else existing.shuffleNonce,
+                learningStepsMinutes = learningStepsMinutes?.let {
+                    FsrsConfig.normalizeStepsText(it, existing.learningStepsMinutes)
+                } ?: existing.learningStepsMinutes,
+                relearningStepsMinutes = relearningStepsMinutes?.let {
+                    FsrsConfig.normalizeStepsText(it, existing.relearningStepsMinutes)
+                } ?: existing.relearningStepsMinutes,
+                maxIntervalDays = maxIntervalDays?.coerceIn(7, FsrsConfig.DEFAULT_MAX_INTERVAL_DAYS) ?: existing.maxIntervalDays,
+                enableFuzz = enableFuzz ?: existing.enableFuzz,
+                leechThreshold = leechThreshold?.coerceIn(0, 99) ?: existing.leechThreshold
             )
-        )
-    }
-
-    suspend fun updateAllDecksOptions(
-        newCardsPerDay: Int,
-        maxReviewsPerDay: Int,
-        desiredRetention: Float,
-        cardOrder: DeckCardOrder = DeckCardOrder.SEQUENTIAL,
-        reshuffleNow: Boolean = false
-    ) {
-        deckDao.updateAllOptions(
-            newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
-            maxReviewsPerDay = maxReviewsPerDay.coerceIn(0, 9999),
-            desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f),
-            cardOrder = cardOrder.name,
-            nonceDelta = if (reshuffleNow) 1 else 0
         )
     }
 
@@ -281,7 +341,7 @@ class WordbookRepository(
                     exampleTranslation = exampleTranslation.ifBlank { existing.exampleTranslation.ifBlank { resolvedExample?.english.orEmpty() } },
                     sourceArticleTitle = sourceArticleTitle.ifBlank { existing.sourceArticleTitle },
                     personalNote = personalNote.ifBlank { existing.personalNote },
-                    deckId = if (deckId != DeckIds.SAVED) deckId else existing.deckId
+                    deckId = if (DeckIds.isEditableDeckId(deckId)) deckId else existing.deckId
                 )
             )
         } else {
@@ -382,10 +442,10 @@ class WordbookRepository(
     suspend fun gradeFlashcardFsrs(
         word: SavedWordEntity,
         rating: FsrsRating,
-        desiredRetention: Double = 0.90,
+        config: FsrsConfig = FsrsConfig(),
         now: Long = System.currentTimeMillis()
     ): ReviewUndoSnapshot {
-        val schedule = FsrsScheduler.schedule(word, rating, desiredRetention, now)
+        val schedule = FsrsScheduler.schedule(word, rating, config, now, applyFuzz = true)
         val updated = FsrsScheduler.applySchedule(word, schedule, now)
         savedWordDao.upsert(updated)
         val logId = reviewLogDao.insert(
@@ -403,7 +463,11 @@ class WordbookRepository(
             )
         )
         statsTracker.incrementToday(reviewsCompleted = 1)
-        return ReviewUndoSnapshot(previousCard = word, reviewLogId = logId)
+        return ReviewUndoSnapshot(
+            previousCard = word,
+            reviewLogId = logId,
+            triggeredLeech = schedule.isLeech
+        )
     }
 
     suspend fun undoReview(snapshot: ReviewUndoSnapshot) {

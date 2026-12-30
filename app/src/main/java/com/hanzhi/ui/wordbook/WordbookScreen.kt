@@ -87,6 +87,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun WordbookScreen(
     viewModel: WordbookViewModel,
+    isScreenVisible: Boolean = true,
     onOpenDictionary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -252,6 +253,13 @@ fun WordbookScreen(
                         }
 
                         WordbookTab.REVIEW -> {
+                            val isReviewVisible by remember(isScreenVisible, tabPagerState) {
+                                derivedStateOf {
+                                    isScreenVisible &&
+                                        tabPagerState.currentPage == WordbookTab.REVIEW.ordinal &&
+                                        !tabPagerState.isScrollInProgress
+                                }
+                            }
                             FlashcardReviewView(
                                 deckName = uiState.activeDeckName,
                                 dueWords = uiState.studyQueue,
@@ -263,6 +271,7 @@ fun WordbookScreen(
                                 reviewedThisSession = uiState.reviewedThisSession,
                                 canUndo = uiState.canUndo,
                                 isGrading = uiState.isGrading,
+                                isReviewVisible = isReviewVisible,
                                 autoPlayMode = uiState.settings.flashcardAutoPlayMode,
                                 hideHanziBeforeReveal = uiState.settings.flashcardAutoPlayMode == com.hanzhi.data.local.FlashcardAutoPlayMode.BEFORE_REVEAL &&
                                     uiState.settings.flashcardHideHanziBeforeReveal,
@@ -279,6 +288,7 @@ fun WordbookScreen(
                                 onDeleteCard = { viewModel.deleteWord(it.hanzi) },
                                 onBackToDecks = { selectTab(WordbookTab.DECKS) },
                                 onPinCard = viewModel::pinActiveCard,
+                                onEnsureExampleTranslation = viewModel::ensureExampleTranslationForCard,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -478,12 +488,12 @@ fun WordbookScreen(
             ?: DeckCardOrder.SEQUENTIAL
         DeckOptionsDialog(
             activeDeckId = targetDeckId,
-            activeDeckName = deckObj?.name ?: "All Decks",
+            activeDeckName = deckObj?.name ?: "Study All",
             settings = uiState.settings,
             currentDeck = deckObj,
             defaultCardOrder = defaultOrder,
             onDismiss = { optionsDeckId = null },
-            onSave = { newPerDay, maxReviews, retention, autoAudioMode, hideHanzi, includeInAll, cardOrder, reshuffleNow ->
+            onSave = { newPerDay, maxReviews, retention, autoAudioMode, hideHanzi, includeInAll, cardOrder, reshuffleNow, learningSteps, relearningSteps, maxIntervalDays, enableFuzz, leechThreshold ->
                 viewModel.updateDeckAndFsrsOptions(
                     deckId = targetDeckId,
                     newPerDay = newPerDay,
@@ -493,7 +503,12 @@ fun WordbookScreen(
                     hideHanziBeforeReveal = hideHanzi,
                     includeInOverallReview = includeInAll,
                     cardOrder = cardOrder,
-                    reshuffleNow = reshuffleNow
+                    reshuffleNow = reshuffleNow,
+                    learningStepsMinutes = learningSteps,
+                    relearningStepsMinutes = relearningSteps,
+                    maxIntervalDays = maxIntervalDays,
+                    enableFuzz = enableFuzz,
+                    leechThreshold = leechThreshold
                 )
                 optionsDeckId = null
             }

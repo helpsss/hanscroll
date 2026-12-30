@@ -74,6 +74,17 @@ class AppContainer private constructor(context: Context) {
         }
 
         appScope.launch {
+            if (settingsStore.getHsk30SyncVersion() < CURRENT_HSK30_SYNC_VERSION) {
+                ChineseDictionary.readyVersion.collect { version ->
+                    if (version > 0 && settingsStore.getHsk30SyncVersion() < CURRENT_HSK30_SYNC_VERSION) {
+                        wordbookRepository.refreshHsk30InstalledCards()
+                        settingsStore.setHsk30SyncVersion(CURRENT_HSK30_SYNC_VERSION)
+                    }
+                }
+            }
+        }
+
+        appScope.launch {
             ttsManager.ensureInitialized()
             settingsStore.settings.collect { s ->
                 ttsManager.applySettings(
@@ -100,6 +111,8 @@ class AppContainer private constructor(context: Context) {
     }
 
     companion object {
+        private const val CURRENT_HSK30_SYNC_VERSION = 1
+
         @Volatile
         private var instance: AppContainer? = null
 

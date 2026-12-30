@@ -147,6 +147,13 @@ object DeckIds {
     const val ALL = "all"
     const val RADICALS = "radicals_214"
     fun hsk(level: Int) = "hsk_$level"
+
+    fun isPremadeDeckId(deckId: String): Boolean =
+        deckId == RADICALS || deckId.startsWith("hsk_")
+
+    /** True for Reading & Saved and user-created custom decks; false for premade HSK/Radicals decks. */
+    fun isEditableDeckId(deckId: String): Boolean =
+        deckId == SAVED || (deckId != ALL && !isPremadeDeckId(deckId))
 }
 
 object CardState {
@@ -182,10 +189,18 @@ data class FlashcardDeckEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val includeInOverallReview: Boolean = true,
     val cardOrder: String = DeckCardOrder.SEQUENTIAL.name,
-    val shuffleNonce: Int = 0
+    val shuffleNonce: Int = 0,
+    val learningStepsMinutes: String = "1 10",
+    val relearningStepsMinutes: String = "10",
+    val maxIntervalDays: Int = 36500,
+    val enableFuzz: Boolean = true,
+    val leechThreshold: Int = 8
 ) {
     val resolvedCardOrder: DeckCardOrder
         get() = DeckCardOrder.fromStored(cardOrder)
+
+    val isEditableDeck: Boolean
+        get() = DeckIds.isEditableDeckId(id)
 }
 
 @Immutable

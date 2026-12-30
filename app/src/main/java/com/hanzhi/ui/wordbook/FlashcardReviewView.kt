@@ -41,10 +41,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -85,6 +87,7 @@ fun FlashcardReviewView(
     reviewedThisSession: Int,
     canUndo: Boolean,
     isGrading: Boolean = false,
+    isReviewVisible: Boolean = true,
     autoPlayMode: FlashcardAutoPlayMode,
     hideHanziBeforeReveal: Boolean = false,
     useToneColors: Boolean = true,
@@ -100,7 +103,8 @@ fun FlashcardReviewView(
     onDeleteCard: (SavedWordEntity) -> Unit,
     onBackToDecks: () -> Unit,
     modifier: Modifier = Modifier,
-    onPinCard: (String) -> Unit = {}
+    onPinCard: (String) -> Unit = {},
+    onEnsureExampleTranslation: (SavedWordEntity) -> Unit = {}
 ) {
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
     val currentCard = dueWords.firstOrNull()
@@ -110,17 +114,52 @@ fun FlashcardReviewView(
     var showHintExample by remember(currentCard?.hanzi, reviewedThisSession) { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(currentCard?.hanzi, reviewedThisSession, autoPlayMode) {
-        if (currentCard != null && autoPlayMode == FlashcardAutoPlayMode.BEFORE_REVEAL) {
-            onSpeak(currentCard.hanzi, currentCard.pinyin)
+    // Gate auto-play strictly on actual visibility transitions and card advances.
+    // Never key on autoPlayMode so saving Deck Options cannot unexpectedly speak the active card,
+    // and never speak on cold-start offscreen pager warm-up.
+    val latestAutoPlayMode by rememberUpdatedState(autoPlayMode)
+    val latestOnSpeak by rememberUpdatedState(onSpeak)
+    val latestOnEnsureTranslation by rememberUpdatedState(onEnsureExampleTranslation)
+    var hasHydratedVisibility by remember { mutableStateOf(false) }
+    var wasReviewVisible by remember { mutableStateOf(isReviewVisible) }
+    var lastFrontCardKey by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isReviewVisible, currentCard?.hanzi, reviewedThisSession) {
+        if (!isReviewVisible) {
+            wasReviewVisible = false
+            hasHydratedVisibility = true
+            return@LaunchedEffect
+        }
+        val card = currentCard ?: run {
+            wasReviewVisible = true
+            hasHydratedVisibility = true
+            return@LaunchedEffect
+        }
+        val cardKey = "${card.hanzi}|$reviewedThisSession"
+        val isColdInitialFrame = !hasHydratedVisibility && wasReviewVisible
+        val enteredFromHidden = !wasReviewVisible
+        val isNewCard = lastFrontCardKey != cardKey
+        wasReviewVisible = true
+        hasHydratedVisibility = true
+        lastFrontCardKey = cardKey
+
+        if (!isColdInitialFrame &&
+            !isRevealed &&
+            latestAutoPlayMode == FlashcardAutoPlayMode.BEFORE_REVEAL &&
+            (enteredFromHidden || isNewCard)
+        ) {
+            latestOnSpeak(card.hanzi, card.pinyin)
         }
     }
 
-    LaunchedEffect(currentCard?.hanzi, reviewedThisSession, isRevealed, autoPlayMode) {
-        if (currentCard != null && isRevealed) {
+    LaunchedEffect(isReviewVisible, currentCard?.hanzi, reviewedThisSession, isRevealed) {
+        if (isReviewVisible && currentCard != null && isRevealed) {
             onPinCard(currentCard.hanzi)
-            if (autoPlayMode == FlashcardAutoPlayMode.AFTER_REVEAL) {
-                onSpeak(currentCard.hanzi, currentCard.pinyin)
+            if (latestAutoPlayMode == FlashcardAutoPlayMode.AFTER_REVEAL) {
+                latestOnSpeak(currentCard.hanzi, currentCard.pinyin)
+            }
+            if (currentCard.contextSentence.isNotBlank() && currentCard.exampleTranslation.isBlank()) {
+                latestOnEnsureTranslation(currentCard)
             }
         }
     }
@@ -343,9 +382,9 @@ fun FlashcardReviewView(
                 ) {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
                             .verticalScroll(cardScrollState)
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Spacer(Modifier.height(34.dp))
@@ -513,9 +552,7 @@ fun FlashcardReviewView(
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
+                                textAlign = TextAlign.Center
                             )
 
                             if (example != null) {
@@ -528,7 +565,7 @@ fun FlashcardReviewView(
                                             shape = RoundedCornerShape(14.dp)
                                         )
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -557,16 +594,14 @@ fun FlashcardReviewView(
                                             useToneColors = useToneColors,
                                             isDark = isDark,
                                             fallbackColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2
+                                            maxLines = Int.MAX_VALUE
                                         )
                                     }
                                     if (example.english.isNotBlank()) {
                                         Text(
                                             text = example.english,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -581,6 +616,31 @@ fun FlashcardReviewView(
                                     textAlign = TextAlign.Center
                                 )
                             }
+                        }
+                    }
+
+                    if (cardScrollState.canScrollForward) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(34.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            MaterialTheme.colorScheme.surfaceContainerLowest
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            Text(
+                                text = "Scroll for more",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
                         }
                     }
 

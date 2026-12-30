@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,7 +46,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hanzhi.R
+import com.hanzhi.data.local.FlashcardDeckEntity
 import com.hanzhi.ui.components.AppIcons
+import com.hanzhi.ui.components.DeckPickerPopup
 import com.hanzhi.ui.components.FrequencyBadge
 import com.hanzhi.ui.components.HskBadge
 import com.hanzhi.ui.components.ToneColoredPinyinText
@@ -54,14 +59,17 @@ import com.hanzhi.util.PlecoLauncher
 fun WordLookupSheet(
     word: SelectedWordDetail,
     useToneColors: Boolean,
+    editableDecks: List<FlashcardDeckEntity>,
     onSpeak: () -> Unit,
-    onToggleSave: () -> Unit,
+    onSaveToDeck: (deckId: String) -> Unit,
+    onRemoveSaved: () -> Unit,
     onSaveNote: (hanzi: String, note: String, definition: String, pinyin: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNoteEditor by remember(word.hanzi) { mutableStateOf(false) }
+    var showDeckPicker by remember(word.hanzi) { mutableStateOf(false) }
     var noteDraft by remember(word.hanzi, word.personalNote) { mutableStateOf(word.personalNote) }
     var defDraft by remember(word.hanzi, word.definition) { mutableStateOf(word.definition) }
     var pinyinDraft by remember(word.hanzi, word.pinyin) { mutableStateOf(word.pinyin) }
@@ -265,25 +273,44 @@ fun WordLookupSheet(
                     Text(if (showNoteEditor) "Cancel" else "Edit / Note")
                 }
 
-                Button(
-                    onClick = onToggleSave,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (word.isSaved) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                        contentColor = if (word.isSaved) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .height(48.dp)
-                        .testTag("lookup_save_word_button")
-                ) {
-                    Icon(
-                        imageVector = if (word.isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (word.isSaved) "Saved" else "Save Word")
+                Box(modifier = Modifier.weight(1.2f)) {
+                    Button(
+                        onClick = { showDeckPicker = !showDeckPicker },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (word.isSaved) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            contentColor = if (word.isSaved) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("lookup_save_word_button")
+                    ) {
+                        Icon(
+                            imageVector = if (word.isSaved) Icons.Filled.Check else Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (word.isSaved) "Saved" else "Add to Deck")
+                    }
+
+                    if (showDeckPicker) {
+                        DeckPickerPopup(
+                            isSaved = word.isSaved,
+                            savedDeckId = word.savedDeckId,
+                            decks = editableDecks,
+                            onSelectDeck = { deckId ->
+                                showDeckPicker = false
+                                onSaveToDeck(deckId)
+                            },
+                            onRemove = {
+                                showDeckPicker = false
+                                onRemoveSaved()
+                            },
+                            onDismiss = { showDeckPicker = false }
+                        )
+                    }
                 }
             }
         }

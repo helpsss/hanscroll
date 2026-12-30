@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ArticleSegmentCacheEntity::class,
         SeriesNameEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class HanzhiDatabase : RoomDatabase() {
@@ -71,13 +71,33 @@ abstract class HanzhiDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `flashcard_decks` ADD COLUMN `learningStepsMinutes` TEXT NOT NULL DEFAULT '1 10'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `flashcard_decks` ADD COLUMN `relearningStepsMinutes` TEXT NOT NULL DEFAULT '10'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `flashcard_decks` ADD COLUMN `maxIntervalDays` INTEGER NOT NULL DEFAULT 36500"
+                )
+                db.execSQL(
+                    "ALTER TABLE `flashcard_decks` ADD COLUMN `enableFuzz` INTEGER NOT NULL DEFAULT 1"
+                )
+                db.execSQL(
+                    "ALTER TABLE `flashcard_decks` ADD COLUMN `leechThreshold` INTEGER NOT NULL DEFAULT 8"
+                )
+            }
+        }
+
         fun build(context: Context): HanzhiDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 HanzhiDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

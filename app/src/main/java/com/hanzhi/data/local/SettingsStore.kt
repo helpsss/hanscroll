@@ -70,6 +70,11 @@ data class ReaderSettings(
     val ttsSystemVoiceName: String = "",
     val appDarkMode: AppDarkMode = AppDarkMode.SYSTEM,
     val fsrsDesiredRetention: Float = 0.90f,
+    val fsrsLearningSteps: String = "1 10",
+    val fsrsRelearningSteps: String = "10",
+    val fsrsMaxIntervalDays: Int = 36500,
+    val fsrsEnableFuzz: Boolean = true,
+    val fsrsLeechThreshold: Int = 8,
     val flashcardAutoPlayMode: FlashcardAutoPlayMode = FlashcardAutoPlayMode.NEVER,
     val flashcardHideHanziBeforeReveal: Boolean = false,
     val flashcardNewCardsPerDay: Int = 20,
@@ -186,6 +191,39 @@ class SettingsStore(context: Context) {
         _settings.value = _settings.value.copy(fsrsDesiredRetention = clamped)
     }
 
+    fun updateFsrsAdvancedDefaults(
+        learningSteps: String,
+        relearningSteps: String,
+        maxIntervalDays: Int,
+        enableFuzz: Boolean,
+        leechThreshold: Int
+    ) {
+        val safeLearning = learningSteps.trim().ifBlank { "1 10" }
+        val safeRelearning = relearningSteps.trim().ifBlank { "10" }
+        val safeMax = maxIntervalDays.coerceIn(7, 36500)
+        val safeLeech = leechThreshold.coerceIn(0, 99)
+        prefs.edit()
+            .putString(KEY_FSRS_LEARNING_STEPS, safeLearning)
+            .putString(KEY_FSRS_RELEARNING_STEPS, safeRelearning)
+            .putInt(KEY_FSRS_MAX_INTERVAL, safeMax)
+            .putBoolean(KEY_FSRS_ENABLE_FUZZ, enableFuzz)
+            .putInt(KEY_FSRS_LEECH_THRESHOLD, safeLeech)
+            .apply()
+        _settings.value = _settings.value.copy(
+            fsrsLearningSteps = safeLearning,
+            fsrsRelearningSteps = safeRelearning,
+            fsrsMaxIntervalDays = safeMax,
+            fsrsEnableFuzz = enableFuzz,
+            fsrsLeechThreshold = safeLeech
+        )
+    }
+
+    fun getHsk30SyncVersion(): Int = prefs.getInt(KEY_HSK30_SYNC_VERSION, 0)
+
+    fun setHsk30SyncVersion(version: Int) {
+        prefs.edit().putInt(KEY_HSK30_SYNC_VERSION, version).apply()
+    }
+
     fun updateFlashcardAutoPlayMode(mode: FlashcardAutoPlayMode) {
         prefs.edit().putString(KEY_FC_AUTO_AUDIO_MODE, mode.name).apply()
         _settings.value = _settings.value.copy(flashcardAutoPlayMode = mode)
@@ -285,6 +323,11 @@ class SettingsStore(context: Context) {
             ttsSystemVoiceName = prefs.getString(KEY_TTS_SYSTEM_VOICE, "") ?: "",
             appDarkMode = darkMode,
             fsrsDesiredRetention = prefs.getFloat(KEY_FSRS_RETENTION, 0.90f).coerceIn(0.75f, 0.97f),
+            fsrsLearningSteps = prefs.getString(KEY_FSRS_LEARNING_STEPS, "1 10")?.takeIf { it.isNotBlank() } ?: "1 10",
+            fsrsRelearningSteps = prefs.getString(KEY_FSRS_RELEARNING_STEPS, "10")?.takeIf { it.isNotBlank() } ?: "10",
+            fsrsMaxIntervalDays = prefs.getInt(KEY_FSRS_MAX_INTERVAL, 36500).coerceIn(7, 36500),
+            fsrsEnableFuzz = prefs.getBoolean(KEY_FSRS_ENABLE_FUZZ, true),
+            fsrsLeechThreshold = prefs.getInt(KEY_FSRS_LEECH_THRESHOLD, 8).coerceIn(0, 99),
             flashcardAutoPlayMode = autoPlayMode,
             flashcardHideHanziBeforeReveal = prefs.getBoolean(KEY_FC_HIDE_HANZI_BEFORE_REVEAL, false),
             flashcardNewCardsPerDay = prefs.getInt(KEY_FC_NEW_PER_DAY, 20).coerceIn(0, 999),
@@ -308,6 +351,12 @@ class SettingsStore(context: Context) {
         private const val KEY_TTS_SYSTEM_VOICE = "tts_system_voice"
         private const val KEY_APP_DARK_MODE = "app_dark_mode"
         private const val KEY_FSRS_RETENTION = "fsrs_retention"
+        private const val KEY_FSRS_LEARNING_STEPS = "fsrs_learning_steps"
+        private const val KEY_FSRS_RELEARNING_STEPS = "fsrs_relearning_steps"
+        private const val KEY_FSRS_MAX_INTERVAL = "fsrs_max_interval"
+        private const val KEY_FSRS_ENABLE_FUZZ = "fsrs_enable_fuzz"
+        private const val KEY_FSRS_LEECH_THRESHOLD = "fsrs_leech_threshold"
+        private const val KEY_HSK30_SYNC_VERSION = "hsk30_sync_version"
         private const val KEY_FC_AUTO_AUDIO_MODE = "fc_auto_audio_mode"
         private const val KEY_FC_HIDE_HANZI_BEFORE_REVEAL = "fc_hide_hanzi_before_reveal"
         private const val KEY_FC_NEW_PER_DAY = "fc_new_per_day"

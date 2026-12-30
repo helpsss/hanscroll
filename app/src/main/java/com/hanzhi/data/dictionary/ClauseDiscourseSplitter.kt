@@ -75,6 +75,65 @@ object ClauseDiscourseSplitter {
         return ClauseSplitResult(sentence, clauses, activeIdx)
     }
 
+    /**
+     * Extracts a natural, concise example clause containing [targetToken] from a potentially
+     * very long web-novel sentence so saved flashcards stay readable and translate reliably.
+     */
+    fun extractConciseExampleClause(
+        sentence: String,
+        targetToken: String = "",
+        maxChars: Int = 46
+    ): String {
+        val clean = sentence.trim().replace(Regex("\\s+"), " ")
+        if (clean.length <= maxChars) return clean
+
+        val split = splitAndLocate(clean, targetToken = targetToken)
+        var candidate = split.activeClause.text.trim()
+        if (targetToken.isNotEmpty() && !candidate.contains(targetToken)) {
+            candidate = clean
+        }
+
+        if (candidate.length > maxChars + 6) {
+            // Split further on commas/semicolons for ultra-long quoted dialogue
+            val rawParts = candidate.split(Regex("(?<=[，,；;：:])"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (rawParts.size > 1) {
+                val hitIdx = if (targetToken.isNotEmpty()) {
+                    rawParts.indexOfFirst { it.contains(targetToken) }.coerceAtLeast(0)
+                } else 0
+                val sb = StringBuilder(rawParts[hitIdx])
+                // If the single comma-clause is very short, pull one neighboring clause if it fits
+                if (sb.length < 14 && hitIdx + 1 < rawParts.size && sb.length + rawParts[hitIdx + 1].length <= maxChars) {
+                    sb.append(rawParts[hitIdx + 1])
+                } else if (sb.length < 14 && hitIdx - 1 >= 0 && rawParts[hitIdx - 1].length + sb.length <= maxChars) {
+                    sb.insert(0, rawParts[hitIdx - 1])
+                }
+                candidate = sb.toString().trim()
+            }
+        }
+
+        // Clean trailing comma/semicolon from clipped clause
+        candidate = candidate.trimEnd('，', ',', '、', '；', ';', '：', ':').trim()
+
+        // Final fallback if a single unpunctuated clause is still extremely long
+        if (candidate.length > maxChars + 10) {
+            val tokenIdx = if (targetToken.isNotEmpty()) candidate.indexOf(targetToken) else -1
+            if (tokenIdx >= 0) {
+                val halfWindow = ((maxChars - targetToken.length) / 2).coerceAtLeast(10)
+                val start = (tokenIdx - halfWindow).coerceAtLeast(0)
+                val end = (start + maxChars).coerceAtMost(candidate.length)
+                val prefix = if (start > 0) "…" else ""
+                val suffix = if (end < candidate.length) "…" else ""
+                candidate = prefix + candidate.substring(start, end).trim() + suffix
+            } else {
+                candidate = candidate.take(maxChars).trimEnd() + "…"
+            }
+        }
+
+        return candidate.ifBlank { clean.take(maxChars) }
+    }
+
     fun split(sentence: String): List<DiscourseClause> {
         if (sentence.isBlank()) {
             return listOf(DiscourseClause(0, sentence, 0, sentence.length))

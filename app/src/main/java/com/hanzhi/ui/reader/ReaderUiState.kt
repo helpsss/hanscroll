@@ -7,6 +7,7 @@ import com.hanzhi.ai.AiExplainState
 import com.hanzhi.audio.TtsState
 import com.hanzhi.data.dictionary.DiscourseClause
 import com.hanzhi.data.local.ArticleEntity
+import com.hanzhi.data.local.FlashcardDeckEntity
 import com.hanzhi.data.local.GroupedChapterItem
 import com.hanzhi.data.local.ReaderSettings
 import com.hanzhi.data.local.SavedWordEntity
@@ -32,6 +33,7 @@ data class SelectedWordDetail(
     val frequencyTier: Int = 0,
     val contextSentence: String,
     val isSaved: Boolean,
+    val savedDeckId: String? = null,
     val personalNote: String,
     val sentenceIndex: Int = -1,
     val anchorRect: Rect? = null,
@@ -99,6 +101,7 @@ data class ReaderUiState(
     val settings: ReaderSettings = ReaderSettings(),
     val savedWordsMap: Map<String, SavedWordEntity> = emptyMap(),
     val savedHanziSet: Set<String> = emptySet(),
+    val editableDecks: List<FlashcardDeckEntity> = emptyList(),
     val ttsState: TtsState = TtsState(),
     val selectedWord: SelectedWordDetail? = null,
     val selectedSentence: SelectedSentenceDetail? = null,

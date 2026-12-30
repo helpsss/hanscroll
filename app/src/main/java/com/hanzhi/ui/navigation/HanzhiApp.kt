@@ -321,6 +321,14 @@ fun HanzhiApp(container: AppContainer) {
                                 snapPositionalThreshold = 0.25f
                             )
 
+                            val isWordbookActive by remember(pagerState, showTopLevelNav) {
+                                derivedStateOf {
+                                    showTopLevelNav &&
+                                        pagerState.currentPage == PAGE_WORDBOOK &&
+                                        !pagerState.isScrollInProgress
+                                }
+                            }
+
                             HorizontalPager(
                                 state = pagerState,
                                 userScrollEnabled = canSwipeMainPager,
@@ -348,6 +356,7 @@ fun HanzhiApp(container: AppContainer) {
                                     )
                                     PAGE_WORDBOOK -> WordbookScreen(
                                         viewModel = wordbookVm,
+                                        isScreenVisible = isWordbookActive,
                                         onOpenDictionary = { navigateToPage(PAGE_DICTIONARY) }
                                     )
                                     PAGE_SETTINGS -> SettingsScreen(viewModel = settingsVm)

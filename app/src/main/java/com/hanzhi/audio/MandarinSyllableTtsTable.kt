@@ -239,7 +239,7 @@ object MandarinSyllableTtsTable {
         "niao3" to "鸟", "niao4" to "尿",
         "nie1" to "捏", "nie2" to "苶", "nie4" to "镊",
         "nin2" to "您",
-        "ning2" to "凝", "ning4" to "佞",
+        "ning2" to "凝", "ning3" to "拧", "ning4" to "佞",
         "niu1" to "妞", "niu2" to "牛", "niu3" to "纽",
         "nong2" to "农", "nong4" to "弄",
         "nou4" to "耨",
@@ -304,7 +304,7 @@ object MandarinSyllableTtsTable {
         "kan1" to "刊", "kan3" to "砍", "kan4" to "看",
         "kang1" to "康", "kang2" to "扛", "kang4" to "抗",
         "kao1" to "尻", "kao3" to "考", "kao4" to "靠",
-        "ke1" to "科", "ke2" to "壳", "ke3" to "可", "ke4" to "客",
+        "ke1" to "科", "ke2" to "咳", "ke3" to "可", "ke4" to "客",
         "kei1" to "剋",
         "ken3" to "肯", "ken4" to "掯",
         "keng1" to "坑",
@@ -339,7 +339,7 @@ object MandarinSyllableTtsTable {
         "huang1" to "荒", "huang2" to "黄", "huang3" to "谎",
         "hui1" to "灰", "hui2" to "回", "hui3" to "毁", "hui4" to "惠",
         "hun1" to "婚", "hun2" to "魂", "hun4" to "混",
-        "huo1" to "豁", "huo2" to "活", "huo3" to "火", "huo4" to "货",
+        "huo1" to "攉", "huo2" to "活", "huo3" to "火", "huo4" to "货",
 
         // === j ===
         "ji1" to "机", "ji2" to "级", "ji3" to "己", "ji4" to "记",

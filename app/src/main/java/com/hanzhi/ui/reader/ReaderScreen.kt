@@ -158,10 +158,11 @@ fun ReaderScreen(
         when {
             uiState.aiExplainRequest != null -> viewModel.dismissAiExplain()
             showDictionarySheet -> {
-                if (dictionaryViewModel.uiState.value.selectedEntry != null) {
-                    dictionaryViewModel.closeEntryDetail()
-                } else {
-                    showDictionarySheet = false
+                val dictState = dictionaryViewModel.uiState.value
+                when {
+                    dictState.canPopDetailHistory -> dictionaryViewModel.popDetailHistory()
+                    dictState.selectedEntry != null -> dictionaryViewModel.closeEntryDetail()
+                    else -> showDictionarySheet = false
                 }
             }
             showSeriesNamesSheet -> showSeriesNamesSheet = false
@@ -630,8 +631,10 @@ fun ReaderScreen(
                     safeBottomPx = safeBottomPx,
                     palette = palette,
                     useToneColors = uiState.settings.toneColorPinyin,
+                    editableDecks = uiState.editableDecks,
                     onSpeak = { viewModel.speakWord(selectedWord.hanzi, selectedWord.pinyin) },
-                    onToggleSave = { viewModel.toggleSaveSelectedWord() },
+                    onSaveToDeck = { deckId -> viewModel.saveSelectedWordToDeck(deckId) },
+                    onRemoveSaved = viewModel::removeSelectedWord,
                     onEditDetails = { showFullEditSheet = true },
                     onInspectCharacter = viewModel::inspectCharacter,
                     onReturnToParent = viewModel::returnToParentWord,
@@ -682,8 +685,10 @@ fun ReaderScreen(
         WordLookupSheet(
             word = editWord,
             useToneColors = uiState.settings.toneColorPinyin,
+            editableDecks = uiState.editableDecks,
             onSpeak = { viewModel.speakWord(editWord.hanzi, editWord.pinyin) },
-            onToggleSave = { viewModel.toggleSaveSelectedWord() },
+            onSaveToDeck = { deckId -> viewModel.saveSelectedWordToDeck(deckId) },
+            onRemoveSaved = viewModel::removeSelectedWord,
             onSaveNote = viewModel::saveWordNote,
             onDismiss = { showFullEditSheet = false }
         )
