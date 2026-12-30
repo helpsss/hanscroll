@@ -10,6 +10,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -136,3 +138,21 @@ jobs:
           name: Hanzhi-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION_NUM=$((2 + GITHUB_RUN_NUMBER))
+          TAG="v1.${VERSION_NUM}"
+          APK_OUT="Hanzhi-${TAG}.apk"
+          cp "app/build/outputs/apk/release/app-release.apk" "$APK_OUT"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_OUT" --clobber
+          else
+            gh release create "$TAG" "$APK_OUT" \
+              --title "Hánzhì ${TAG}" \
+              --generate-notes \
+              --latest
+          fi
