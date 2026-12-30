@@ -111,7 +111,7 @@ class AppContainer private constructor(context: Context) {
     }
 
     companion object {
-        private const val CURRENT_HSK30_SYNC_VERSION = 1
+        private const val CURRENT_HSK30_SYNC_VERSION = 2
 
         @Volatile
         private var instance: AppContainer? = null

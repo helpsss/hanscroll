@@ -165,6 +165,27 @@ class HanzhiUpgradeFeaturesTest {
         assertEquals("花 must be HSK 1 in HSK 3.0", 1, hua!!.hskLevel)
         assertTrue("花 must include 'flower' meaning: ${hua.definition}", hua.definition.contains("flower", ignoreCase = true))
         assertTrue("花 must also include 'spend' meaning: ${hua.definition}", hua.definition.contains("spend", ignoreCase = true))
+        assertFalse("花 must not include 'fancy pattern': ${hua.definition}", hua.definition.contains("fancy pattern", ignoreCase = true))
+
+        val cuo = CcCedictStore.lookup("错")
+        assertNotNull(cuo)
+        assertEquals("错 must be HSK 1", 1, cuo!!.hskLevel)
+        assertTrue("错 must include 'wrong': ${cuo.definition}", cuo.definition.contains("wrong", ignoreCase = true))
+        assertFalse("错 must not include 'interlocking': ${cuo.definition}", cuo.definition.contains("interlocking", ignoreCase = true))
+        assertFalse("错 must not include 'to grind': ${cuo.definition}", cuo.definition.contains("to grind", ignoreCase = true))
+
+        val daxue = CcCedictStore.lookup("大学")!!
+        assertEquals("dà xué", daxue.pinyin)
+        assertTrue(daxue.definition.contains("university", ignoreCase = true))
+        assertFalse(daxue.definition.contains("Great Learning", ignoreCase = true))
+
+        val bi = CcCedictStore.lookup("比")!!
+        assertEquals("bǐ", bi.pinyin)
+        assertTrue(bi.definition.contains("compare", ignoreCase = true))
+        assertFalse(bi.definition.contains("Belgium", ignoreCase = true))
+
+        val dai = CcCedictStore.lookup("带")!!
+        assertTrue(dai.definition.contains("bring", ignoreCase = true))
 
         val mian = CcCedictStore.lookup("面")
         assertNotNull(mian)

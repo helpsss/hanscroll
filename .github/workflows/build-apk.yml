@@ -63,14 +63,7 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;37.0.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
 
-      - name: Restore cached persistent signing keystore
-        id: keystore-cache
-        uses: actions/cache@v4
-        with:
-          path: .ci-keystore
-          key: hanzhi-persistent-release-keystore-v2
-
-      - name: Ensure persistent release keystore exists
+      - name: Prepare signing keystore (Firebase-registered key by default)
         shell: bash
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -78,18 +71,23 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.STORE_PASSWORD || 'hanzhi-release-key' }}
         run: |
           set -euo pipefail
-          mkdir -p .ci-keystore
+          rm -f my-upload-key.jks
           if [ -n "$RELEASE_KEYSTORE_B64" ]; then
             printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
-          elif [ -s .ci-keystore/my-upload-key.jks ]; then
-            cp .ci-keystore/my-upload-key.jks my-upload-key.jks
+          elif [ -f debug.keystore.base64 ]; then
+            # Reuse the exact keypair registered in Firebase during provisioning (aliased as "upload")
+            # so Firebase App Check / reCAPTCHA Enterprise recognizes the APK signing certificate.
+            base64 -d debug.keystore.base64 > /tmp/ci-registered.keystore
+            keytool -importkeystore -noprompt \
+              -srckeystore /tmp/ci-registered.keystore -srcstorepass android -srcalias androiddebugkey -srckeypass android \
+              -destkeystore my-upload-key.jks -deststoretype PKCS12 -deststorepass "$STORE_PASSWORD" -destalias upload -destkeypass "$KEY_PASSWORD"
+            rm -f /tmp/ci-registered.keystore
           else
             keytool -genkeypair -v -storetype PKCS12 \
-              -keystore .ci-keystore/my-upload-key.jks \
+              -keystore my-upload-key.jks \
               -storepass "$STORE_PASSWORD" -alias upload -keypass "$KEY_PASSWORD" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Hanzhi,O=Hanzhi,C=US"
-            cp .ci-keystore/my-upload-key.jks my-upload-key.jks
           fi
           CERT_INFO="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload)"
           SHA1_FP="$(printf '%s\n' "$CERT_INFO" | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//')"
