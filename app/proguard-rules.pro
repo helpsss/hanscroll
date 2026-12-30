@@ -17,3 +17,13 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Firebase App Check, reCAPTCHA Enterprise, Play Integrity, and Firebase AI Logic
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-keep class com.google.android.play.core.integrity.** { *; }
+-dontwarn com.google.firebase.appcheck.**
+-dontwarn com.google.android.recaptcha.**
+-dontwarn com.google.android.play.core.integrity.**
+

@@ -134,6 +134,48 @@ class HanzhiAiService(context: Context) {
         } catch (t: Throwable) {
             if (t is CancellationException && t !is TimeoutCancellationException) throw t
 
+            if (isAppCheckError(t)) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "AI call hit App Check error; attempting forced App Check token refresh", t)
+                val refreshResult = try {
+                    withTimeout(APP_CHECK_REFRESH_TIMEOUT_MS) {
+                        fetchAppCheckToken(forceRefresh = true)
+                    }
+                } catch (refreshErr: Throwable) {
+                    if (refreshErr is CancellationException && refreshErr !is TimeoutCancellationException) {
+                        throw refreshErr
+                    }
+                    Result.failure(refreshErr)
+                }
+
+                if (refreshResult.isSuccess) {
+                    try {
+                        val retriedText = streamWithModel(primaryModel, PRIMARY_TIMEOUT_MS, prompt) { partial ->
+                            emit(AiExplainState.Streaming(partial))
+                        }
+                        if (retriedText.isNotBlank()) {
+                            synchronized(cacheLock) { responseCache[cacheKey] = retriedText }
+                            emit(AiExplainState.Success(retriedText))
+                        } else {
+                            emit(AiExplainState.Error("No explanation was returned. Tap Retry to try again."))
+                        }
+                        return@flow
+                    } catch (retryErr: Throwable) {
+                        if (retryErr is CancellationException && retryErr !is TimeoutCancellationException) {
+                            throw retryErr
+                        }
+                        Log.e(TAG, "AI retry after App Check token refresh failed", retryErr)
+                        emit(AiExplainState.Error(appCheckDiagnosticMessage(retryErr, null)))
+                        return@flow
+                    }
+                } else {
+                    val underlying = refreshResult.exceptionOrNull()
+                    Log.e(TAG, "Forced App Check token refresh failed", underlying ?: t)
+                    emit(AiExplainState.Error(appCheckDiagnosticMessage(t, underlying)))
+                    return@flow
+                }
+            }
+
             if (isTransientFailoverError(t)) {
                 currentCoroutineContext().ensureActive()
                 Log.w(TAG, "Primary AI model hit transient failure; falling back to $FALLBACK_MODEL", t)
@@ -180,6 +222,24 @@ class HanzhiAiService(context: Context) {
             }
         }
         return buffer.toString().trim()
+    }
+
+    private fun isAppCheckError(t: Throwable): Boolean {
+        val msg = t.message.orEmpty().lowercase()
+        val causeMsg = t.cause?.message.orEmpty().lowercase()
+        return "app check" in msg || "app check" in causeMsg || "attestation" in msg
+    }
+
+    private fun appCheckDiagnosticMessage(primaryErr: Throwable, tokenErr: Throwable?): String {
+        val initStatus = appCheckStatusMessage
+        val detail = tokenErr?.localizedMessage?.takeIf { it.isNotBlank() }
+            ?: initStatus
+            ?: primaryErr.localizedMessage?.takeIf { it.isNotBlank() }
+        return if (!detail.isNullOrBlank() && !detail.equals(primaryErr.localizedMessage, ignoreCase = true)) {
+            "App Check verification failed ($detail). If this APK was sideloaded from GitHub, check reCAPTCHA/App Check settings for com.hanzhi.app."
+        } else {
+            "App Check verification failed (${detail ?: "invalid token"}). Check your device clock/network, or verify reCAPTCHA/App Check allows non-Play-Store installs for com.hanzhi.app."
+        }
     }
 
     private fun isTransientFailoverError(t: Throwable): Boolean {
@@ -296,5 +356,6 @@ class HanzhiAiService(context: Context) {
         private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
         private const val PRIMARY_TIMEOUT_MS = 25_000L
         private const val FALLBACK_TIMEOUT_MS = 35_000L
+        private const val APP_CHECK_REFRESH_TIMEOUT_MS = 12_000L
     }
 }
