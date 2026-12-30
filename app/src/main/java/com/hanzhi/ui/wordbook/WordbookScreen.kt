@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hanzhi.R
 import com.hanzhi.data.local.CardState
+import com.hanzhi.data.local.DeckCardOrder
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.SavedWordEntity
 import com.hanzhi.data.srs.FsrsScheduler
@@ -472,20 +473,27 @@ fun WordbookScreen(
 
     optionsDeckId?.let { targetDeckId ->
         val deckObj = uiState.decks.firstOrNull { it.deck.id == targetDeckId }?.deck
+        val defaultOrder = deckObj?.resolvedCardOrder
+            ?: uiState.decks.firstOrNull { it.deck.includeInOverallReview }?.deck?.resolvedCardOrder
+            ?: DeckCardOrder.SEQUENTIAL
         DeckOptionsDialog(
             activeDeckId = targetDeckId,
             activeDeckName = deckObj?.name ?: "All Decks",
             settings = uiState.settings,
             currentDeck = deckObj,
+            defaultCardOrder = defaultOrder,
             onDismiss = { optionsDeckId = null },
-            onSave = { newPerDay, maxReviews, retention, autoAudioMode, hideHanzi ->
+            onSave = { newPerDay, maxReviews, retention, autoAudioMode, hideHanzi, includeInAll, cardOrder, reshuffleNow ->
                 viewModel.updateDeckAndFsrsOptions(
                     deckId = targetDeckId,
                     newPerDay = newPerDay,
                     maxReviews = maxReviews,
                     desiredRetention = retention,
                     autoPlayMode = autoAudioMode,
-                    hideHanziBeforeReveal = hideHanzi
+                    hideHanziBeforeReveal = hideHanzi,
+                    includeInOverallReview = includeInAll,
+                    cardOrder = cardOrder,
+                    reshuffleNow = reshuffleNow
                 )
                 optionsDeckId = null
             }

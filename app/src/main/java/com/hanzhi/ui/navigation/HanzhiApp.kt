@@ -34,6 +34,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -161,16 +162,24 @@ fun HanzhiApp(container: AppContainer) {
         )
     }
 
+    var dictionarySearchFocusTrigger by remember { mutableIntStateOf(0) }
+
     val navigateToPage: (Int) -> Unit = remember(navController, scope, pagerState, smoothSpring) {
         { targetPage ->
-            if (navController.currentDestination?.route != HanzhiRoutes.MAIN_TABS) {
-                navController.popBackStack(HanzhiRoutes.MAIN_TABS, inclusive = false)
-            }
-            scope.launch {
-                pagerState.animateScrollToPage(
-                    page = targetPage.coerceIn(0, TOTAL_MAIN_PAGES - 1),
-                    animationSpec = smoothSpring
-                )
+            val clamped = targetPage.coerceIn(0, TOTAL_MAIN_PAGES - 1)
+            val onMainTabs = navController.currentDestination?.route == HanzhiRoutes.MAIN_TABS
+            if (onMainTabs && clamped == PAGE_DICTIONARY && pagerState.currentPage == PAGE_DICTIONARY) {
+                dictionarySearchFocusTrigger += 1
+            } else {
+                if (!onMainTabs) {
+                    navController.popBackStack(HanzhiRoutes.MAIN_TABS, inclusive = false)
+                }
+                scope.launch {
+                    pagerState.animateScrollToPage(
+                        page = clamped,
+                        animationSpec = smoothSpring
+                    )
+                }
             }
         }
     }
@@ -333,7 +342,10 @@ fun HanzhiApp(container: AppContainer) {
                                         onConsumePendingUrl = container::consumeBrowserUrl,
                                         onOpenReader = { id -> navController.navigate(HanzhiRoutes.reader(id)) }
                                     )
-                                    PAGE_DICTIONARY -> DictionaryScreen(viewModel = dictionaryVm)
+                                    PAGE_DICTIONARY -> DictionaryScreen(
+                                        viewModel = dictionaryVm,
+                                        focusSearchTrigger = dictionarySearchFocusTrigger
+                                    )
                                     PAGE_WORDBOOK -> WordbookScreen(
                                         viewModel = wordbookVm,
                                         onOpenDictionary = { navigateToPage(PAGE_DICTIONARY) }

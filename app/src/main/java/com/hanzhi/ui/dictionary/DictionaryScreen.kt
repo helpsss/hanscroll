@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,13 +51,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +88,7 @@ import com.hanzhi.util.PlecoLauncher
 @Composable
 fun DictionaryScreen(
     viewModel: DictionaryViewModel,
+    focusSearchTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -92,6 +99,7 @@ fun DictionaryScreen(
             viewModel = viewModel,
             showHeader = true,
             inSheetMode = false,
+            focusSearchTrigger = focusSearchTrigger,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -105,11 +113,27 @@ fun DictionaryContent(
     viewModel: DictionaryViewModel,
     showHeader: Boolean = true,
     inSheetMode: Boolean = false,
+    focusSearchTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val queryText by viewModel.query.collectAsStateWithLifecycle()
     val isDark = MaterialTheme.colorScheme.background.red < 0.3f
+    val listState = rememberLazyListState()
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(focusSearchTrigger) {
+        if (focusSearchTrigger > 0) {
+            if (uiState.selectedEntry != null) {
+                viewModel.closeEntryDetail()
+            }
+            listState.scrollToItem(0)
+            withFrameNanos { }
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     if (inSheetMode && uiState.selectedEntry != null) {
         val entry = uiState.selectedEntry!!
@@ -166,6 +190,7 @@ fun DictionaryContent(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
@@ -257,6 +282,7 @@ fun DictionaryContent(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(searchFocusRequester)
                             .testTag("dictionary_search_input")
                     )
                 }

@@ -8,6 +8,7 @@ import com.hanzhi.data.dictionary.ExampleSentenceProvider
 import com.hanzhi.data.dictionary.KangxiRadicals
 import com.hanzhi.data.dictionary.PinyinUtils
 import com.hanzhi.data.local.CardState
+import com.hanzhi.data.local.DeckCardOrder
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardAutoPlayMode
 import com.hanzhi.data.local.FlashcardDeckEntity
@@ -219,9 +220,15 @@ class WordbookViewModel(
             masteredCount = radicalWords.count { it.isMature }
         )
 
+        val includedDecks = effectiveDecks.filter { it.includeInOverallReview }
+        val includedDeckIds = includedDecks.map { it.id }.toSet()
+        val freqProvider: (String) -> Int = { hanzi ->
+            ChineseDictionary.lookup(hanzi)?.frequencyTier?.takeIf { it in 1..3 } ?: 99
+        }
+
         // Build Anki-faithful Recognition study queue with 20-minute Learn-Ahead rotation
         val scopedWords = if (local.activeDeckId == DeckIds.ALL) {
-            words
+            words.filter { it.deckId in includedDeckIds || it.deckId !in deckIdSet }
         } else {
             wordsByDeck[local.activeDeckId].orEmpty()
         }.filter { !it.suspended && it.buriedUntil <= now }
@@ -234,8 +241,8 @@ class WordbookViewModel(
         }
 
         val queueResult = if (local.activeDeckId == DeckIds.ALL) {
-            val specs = ArrayList<AnkiQueueBuilder.DeckQueueSpec>(effectiveDecks.size + 1)
-            for (deck in effectiveDecks) {
+            val specs = ArrayList<AnkiQueueBuilder.DeckQueueSpec>(includedDecks.size + 1)
+            for (deck in includedDecks) {
                 val deckActiveWords = wordsByDeck[deck.id].orEmpty().filter { !it.suspended && it.buriedUntil <= now }
                 val newDoneForDeck = newTodayByDeck[deck.id] ?: 0
                 val reviewDoneForDeck = reviewTodayByDeck[deck.id] ?: 0
@@ -243,7 +250,9 @@ class WordbookViewModel(
                     AnkiQueueBuilder.DeckQueueSpec(
                         words = deckActiveWords,
                         newRemaining = (deck.newCardsPerDay - newDoneForDeck).coerceAtLeast(0),
-                        reviewRemaining = (deck.maxReviewsPerDay - reviewDoneForDeck).coerceAtLeast(0)
+                        reviewRemaining = (deck.maxReviewsPerDay - reviewDoneForDeck).coerceAtLeast(0),
+                        cardOrder = deck.resolvedCardOrder,
+                        shuffleSeed = dailyDeckSeed(deck.id, startOfToday, deck.shuffleNonce)
                     )
                 )
             }
@@ -253,26 +262,34 @@ class WordbookViewModel(
                     AnkiQueueBuilder.DeckQueueSpec(
                         words = orphanWords,
                         newRemaining = settings.flashcardNewCardsPerDay,
-                        reviewRemaining = settings.flashcardMaxReviewsPerDay
+                        reviewRemaining = settings.flashcardMaxReviewsPerDay,
+                        cardOrder = DeckCardOrder.SEQUENTIAL,
+                        shuffleSeed = dailyDeckSeed("orphan", startOfToday, 0)
                     )
                 )
             }
             AnkiQueueBuilder.buildMultiDeck(
                 deckSpecs = specs,
                 now = now,
-                lastReviewedHanzi = session.lastReviewedHanzi
+                lastReviewedHanzi = session.lastReviewedHanzi,
+                frequencyTierProvider = freqProvider
             )
         } else {
             val reviewLimit = activeDeckEntity?.maxReviewsPerDay ?: settings.flashcardMaxReviewsPerDay
             val reviewDone = reviewTodayByDeck[local.activeDeckId] ?: 0
             val newLimit = activeDeckEntity?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
             val newDone = newTodayByDeck[local.activeDeckId] ?: 0
+            val deckOrder = activeDeckEntity?.resolvedCardOrder ?: DeckCardOrder.SEQUENTIAL
+            val deckSeed = dailyDeckSeed(local.activeDeckId, startOfToday, activeDeckEntity?.shuffleNonce ?: 0)
             AnkiQueueBuilder.build(
                 scopedWords = scopedWords,
                 now = now,
                 newRemaining = (newLimit - newDone).coerceAtLeast(0),
                 reviewRemaining = (reviewLimit - reviewDone).coerceAtLeast(0),
-                lastReviewedHanzi = session.lastReviewedHanzi
+                lastReviewedHanzi = session.lastReviewedHanzi,
+                cardOrder = deckOrder,
+                shuffleSeed = deckSeed,
+                frequencyTierProvider = freqProvider
             )
         }
         val rawQueue = queueResult.queue
@@ -325,7 +342,8 @@ class WordbookViewModel(
             matchesDeck && matchesFilter && matchesQuery
         }
 
-        val stats = buildStudyStats(words, logs, logsToday.size, startOfToday)
+        val forecastWords = words.filter { it.deckId in includedDeckIds || it.deckId !in deckIdSet }
+        val stats = buildStudyStats(forecastWords, logs, logsToday.size, startOfToday)
         startupCache?.saveWordbookSnapshot(
             decks = deckSummaries,
             hskPacks = hskPacks,
@@ -395,6 +413,11 @@ class WordbookViewModel(
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
+    }
+
+    private fun dailyDeckSeed(deckId: String, startOfToday: Long, shuffleNonce: Int): Long {
+        val dayIndex = startOfToday / 86_400_000L
+        return (deckId.hashCode().toLong() shl 24) xor (dayIndex * 31L) xor (shuffleNonce.toLong() * 0x4F1BBCDCBFA53E0BL)
     }
 
     private fun buildStudyStats(
@@ -565,7 +588,10 @@ class WordbookViewModel(
         maxReviews: Int,
         desiredRetention: Float,
         autoPlayMode: FlashcardAutoPlayMode,
-        hideHanziBeforeReveal: Boolean = settingsStore.current.flashcardHideHanziBeforeReveal
+        hideHanziBeforeReveal: Boolean = settingsStore.current.flashcardHideHanziBeforeReveal,
+        includeInOverallReview: Boolean = true,
+        cardOrder: DeckCardOrder = DeckCardOrder.SEQUENTIAL,
+        reshuffleNow: Boolean = false
     ) {
         val safeNew = newPerDay.coerceIn(0, 999)
         val safeReviews = maxReviews.coerceIn(0, 9999)
@@ -577,11 +603,29 @@ class WordbookViewModel(
                 settingsStore.updateFlashcardNewCardsPerDay(safeNew)
                 settingsStore.updateFlashcardMaxReviewsPerDay(safeReviews)
                 settingsStore.updateFsrsDesiredRetention(safeRetention)
-                wordbookRepository.updateAllDecksOptions(safeNew, safeReviews, safeRetention)
+                wordbookRepository.updateAllDecksOptions(
+                    newCardsPerDay = safeNew,
+                    maxReviewsPerDay = safeReviews,
+                    desiredRetention = safeRetention,
+                    cardOrder = cardOrder,
+                    reshuffleNow = reshuffleNow
+                )
             } else {
-                wordbookRepository.updateDeckOptions(deckId, safeNew, safeReviews, safeRetention)
+                wordbookRepository.updateDeckOptions(
+                    deckId = deckId,
+                    newCardsPerDay = safeNew,
+                    maxReviewsPerDay = safeReviews,
+                    desiredRetention = safeRetention,
+                    includeInOverallReview = includeInOverallReview,
+                    cardOrder = cardOrder,
+                    reshuffleNow = reshuffleNow
+                )
             }
-            _session.value = _session.value.copy(tickNow = System.currentTimeMillis())
+            displayedFrontHanzi = null
+            _session.value = _session.value.copy(
+                tickNow = System.currentTimeMillis(),
+                pinnedCardHanzi = null
+            )
         }
     }
 

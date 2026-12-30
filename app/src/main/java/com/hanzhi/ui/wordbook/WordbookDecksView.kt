@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hanzhi.data.local.DeckCardOrder
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.ui.components.AppIcons
 import com.hanzhi.ui.components.HskBadge
@@ -69,9 +70,11 @@ fun WordbookDecksView(
     onOpenDictionary: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val totalNew = uiState.decks.sumOf { it.newDueToday }
-    val totalLearn = uiState.decks.sumOf { it.learningCount }
-    val totalReview = uiState.decks.sumOf { it.reviewDueToday }
+    val includedDecks = uiState.decks.filter { it.deck.includeInOverallReview }
+    val excludedDeckCount = uiState.decks.size - includedDecks.size
+    val totalNew = includedDecks.sumOf { it.newDueToday }
+    val totalLearn = includedDecks.sumOf { it.learningCount }
+    val totalReview = includedDecks.sumOf { it.reviewDueToday }
     val totalDueAll = totalNew + totalLearn + totalReview
 
     Box(
@@ -113,6 +116,13 @@ fun WordbookDecksView(
                                     style = MaterialTheme.typography.headlineSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                if (excludedDeckCount > 0) {
+                                    Text(
+                                        text = "$excludedDeckCount ${if (excludedDeckCount == 1) "deck" else "decks"} studied separately",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = { onOpenDeckOptions(DeckIds.ALL) },
@@ -406,24 +416,50 @@ private fun DeckCard(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = summary.deck.name,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (summary.deck.hskLevel in 1..7) {
                             HskBadge(level = summary.deck.hskLevel, compact = true)
                         } else if (summary.deck.id == DeckIds.RADICALS) {
                             RadicalsBadge(compact = true)
                         }
+                        if (!summary.deck.includeInOverallReview) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.testTag("deck_separate_badge_${summary.deck.id}")
+                            ) {
+                                Text(
+                                    text = "Separate",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    val orderSuffix = when (summary.deck.resolvedCardOrder) {
+                        DeckCardOrder.RANDOM -> " · Random"
+                        DeckCardOrder.FREQUENCY -> " · Common first"
+                        DeckCardOrder.SEQUENTIAL -> ""
                     }
                     Text(
-                        text = "${summary.totalCount} cards · ${summary.masteredCount} mature",
+                        text = "${summary.totalCount} cards · ${summary.masteredCount} mature$orderSuffix",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -437,7 +473,10 @@ private fun DeckCard(
                     Text("${summary.reviewDueToday}", style = MaterialTheme.typography.labelLarge, color = Hsk1Color)
                 }
 
-                IconButton(onClick = onOptions) {
+                IconButton(
+                    onClick = onOptions,
+                    modifier = Modifier.testTag("deck_options_${summary.deck.id}")
+                ) {
                     Icon(
                         AppIcons.Tune,
                         contentDescription = "Deck options",

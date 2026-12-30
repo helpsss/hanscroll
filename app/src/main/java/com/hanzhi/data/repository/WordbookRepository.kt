@@ -5,6 +5,7 @@ import com.hanzhi.data.dictionary.ExampleSentenceProvider
 import com.hanzhi.data.dictionary.KangxiRadicals
 import com.hanzhi.data.dictionary.PinyinUtils
 import com.hanzhi.data.local.CardState
+import com.hanzhi.data.local.DeckCardOrder
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardDeckDao
 import com.hanzhi.data.local.FlashcardDeckEntity
@@ -204,14 +205,22 @@ class WordbookRepository(
         deckId: String,
         newCardsPerDay: Int,
         maxReviewsPerDay: Int,
-        desiredRetention: Float
+        desiredRetention: Float,
+        includeInOverallReview: Boolean? = null,
+        cardOrder: DeckCardOrder? = null,
+        reshuffleNow: Boolean = false
     ) {
         val existing = deckDao.getById(deckId) ?: return
+        val nextOrder = cardOrder ?: existing.resolvedCardOrder
+        val bumpNonce = reshuffleNow || (nextOrder == DeckCardOrder.RANDOM && existing.resolvedCardOrder != DeckCardOrder.RANDOM)
         deckDao.upsert(
             existing.copy(
                 newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
                 maxReviewsPerDay = maxReviewsPerDay.coerceIn(0, 9999),
-                desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f)
+                desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f),
+                includeInOverallReview = includeInOverallReview ?: existing.includeInOverallReview,
+                cardOrder = nextOrder.name,
+                shuffleNonce = if (bumpNonce) existing.shuffleNonce + 1 else existing.shuffleNonce
             )
         )
     }
@@ -219,12 +228,16 @@ class WordbookRepository(
     suspend fun updateAllDecksOptions(
         newCardsPerDay: Int,
         maxReviewsPerDay: Int,
-        desiredRetention: Float
+        desiredRetention: Float,
+        cardOrder: DeckCardOrder = DeckCardOrder.SEQUENTIAL,
+        reshuffleNow: Boolean = false
     ) {
         deckDao.updateAllOptions(
             newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
             maxReviewsPerDay = maxReviewsPerDay.coerceIn(0, 9999),
-            desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f)
+            desiredRetention = desiredRetention.coerceIn(0.75f, 0.97f),
+            cardOrder = cardOrder.name,
+            nonceDelta = if (reshuffleNow) 1 else 0
         )
     }
 

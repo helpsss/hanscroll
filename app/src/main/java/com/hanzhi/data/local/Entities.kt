@@ -156,6 +156,17 @@ object CardState {
     const val RELEARNING = 3
 }
 
+enum class DeckCardOrder(val label: String, val shortLabel: String) {
+    SEQUENTIAL("In order", "Order"),
+    RANDOM("Random", "Random"),
+    FREQUENCY("Most common", "Freq");
+
+    companion object {
+        fun fromStored(value: String?): DeckCardOrder =
+            entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: SEQUENTIAL
+    }
+}
+
 @Immutable
 @Entity(tableName = "flashcard_decks")
 data class FlashcardDeckEntity(
@@ -168,8 +179,14 @@ data class FlashcardDeckEntity(
     val desiredRetention: Float = 0.90f,
     val isInstalled: Boolean = true,
     val sortOrder: Int = 0,
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    val includeInOverallReview: Boolean = true,
+    val cardOrder: String = DeckCardOrder.SEQUENTIAL.name,
+    val shuffleNonce: Int = 0
+) {
+    val resolvedCardOrder: DeckCardOrder
+        get() = DeckCardOrder.fromStored(cardOrder)
+}
 
 @Immutable
 @Entity(

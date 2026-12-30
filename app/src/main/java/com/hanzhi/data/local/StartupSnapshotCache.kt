@@ -219,7 +219,10 @@ class StartupSnapshotCache(context: Context) {
                     desiredRetention = o.optDouble("desiredRetention", 0.90).toFloat(),
                     isInstalled = o.optBoolean("isInstalled", true),
                     sortOrder = o.optInt("sortOrder", 0),
-                    createdAt = o.optLong("createdAt", 0L)
+                    createdAt = o.optLong("createdAt", 0L),
+                    includeInOverallReview = o.optBoolean("includeInOverallReview", true),
+                    cardOrder = o.optString("cardOrder", DeckCardOrder.SEQUENTIAL.name),
+                    shuffleNonce = o.optInt("shuffleNonce", 0)
                 )
                 decks.add(
                     DeckSummary(
@@ -343,7 +346,9 @@ class StartupSnapshotCache(context: Context) {
         var fp = queueNewCount * 31 + queueLearnCount * 17 + queueReviewCount * 13 + stats.reviewedToday +
             (if (radicalsPack.isInstalled) 997 else 0) + radicalsPack.dueCount * 11
         for (d in decks) {
-            fp = fp * 31 + d.deck.id.hashCode() + d.totalCount * 7 + d.totalDueNow
+            fp = fp * 31 + d.deck.id.hashCode() + d.totalCount * 7 + d.totalDueNow +
+                (if (d.deck.includeInOverallReview) 1 else 0) * 13 +
+                d.deck.cardOrder.hashCode() + d.deck.shuffleNonce * 5
         }
         for (c in topCards) {
             fp = fp * 31 + c.hanzi.hashCode() + c.lastReviewedAt.hashCode()
@@ -372,6 +377,9 @@ class StartupSnapshotCache(context: Context) {
                         put("isInstalled", d.deck.isInstalled)
                         put("sortOrder", d.deck.sortOrder)
                         put("createdAt", d.deck.createdAt)
+                        put("includeInOverallReview", d.deck.includeInOverallReview)
+                        put("cardOrder", d.deck.cardOrder)
+                        put("shuffleNonce", d.deck.shuffleNonce)
                         put("totalCount", d.totalCount)
                         put("newCount", d.newCount)
                         put("learningCount", d.learningCount)

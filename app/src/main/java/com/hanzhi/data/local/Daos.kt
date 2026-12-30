@@ -182,10 +182,20 @@ interface FlashcardDeckDao {
     @Query(
         """
         UPDATE flashcard_decks
-        SET newCardsPerDay = :newCardsPerDay, maxReviewsPerDay = :maxReviewsPerDay, desiredRetention = :desiredRetention
+        SET newCardsPerDay = :newCardsPerDay,
+            maxReviewsPerDay = :maxReviewsPerDay,
+            desiredRetention = :desiredRetention,
+            cardOrder = :cardOrder,
+            shuffleNonce = shuffleNonce + :nonceDelta
         """
     )
-    suspend fun updateAllOptions(newCardsPerDay: Int, maxReviewsPerDay: Int, desiredRetention: Float)
+    suspend fun updateAllOptions(
+        newCardsPerDay: Int,
+        maxReviewsPerDay: Int,
+        desiredRetention: Float,
+        cardOrder: String,
+        nonceDelta: Int = 0
+    )
 
     @Query("DELETE FROM flashcard_decks WHERE id = :id")
     suspend fun deleteById(id: String)

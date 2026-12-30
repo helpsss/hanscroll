@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ArticleSegmentCacheEntity::class,
         SeriesNameEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class HanzhiDatabase : RoomDatabase() {
@@ -57,13 +57,27 @@ abstract class HanzhiDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `flashcard_decks` ADD COLUMN `includeInOverallReview` INTEGER NOT NULL DEFAULT 1"
+                )
+                db.execSQL(
+                    "ALTER TABLE `flashcard_decks` ADD COLUMN `cardOrder` TEXT NOT NULL DEFAULT 'SEQUENTIAL'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `flashcard_decks` ADD COLUMN `shuffleNonce` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         fun build(context: Context): HanzhiDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 HanzhiDatabase::class.java,
                 DB_NAME
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }

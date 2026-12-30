@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.local.CardState
+import com.hanzhi.data.local.DeckCardOrder
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardAutoPlayMode
 import com.hanzhi.data.local.FlashcardDeckEntity
@@ -61,18 +62,25 @@ fun DeckOptionsDialog(
     activeDeckName: String,
     settings: ReaderSettings,
     currentDeck: FlashcardDeckEntity?,
+    defaultCardOrder: DeckCardOrder = currentDeck?.resolvedCardOrder ?: DeckCardOrder.SEQUENTIAL,
     onDismiss: () -> Unit,
     onSave: (
         newPerDay: Int,
         maxReviews: Int,
         retention: Float,
         autoPlayMode: FlashcardAutoPlayMode,
-        hideHanziBeforeReveal: Boolean
+        hideHanziBeforeReveal: Boolean,
+        includeInOverallReview: Boolean,
+        cardOrder: DeckCardOrder,
+        reshuffleNow: Boolean
     ) -> Unit
 ) {
     val initialNew = currentDeck?.newCardsPerDay ?: settings.flashcardNewCardsPerDay
     val initialMax = currentDeck?.maxReviewsPerDay ?: settings.flashcardMaxReviewsPerDay
     val initialRetention = currentDeck?.desiredRetention ?: settings.fsrsDesiredRetention
+    val initialIncludeInAll = currentDeck?.includeInOverallReview ?: true
+    val initialCardOrder = currentDeck?.resolvedCardOrder ?: defaultCardOrder
+    val isSingleDeck = activeDeckId != DeckIds.ALL
 
     var newPerDayText by remember(activeDeckId, initialNew) { mutableStateOf(initialNew.toString()) }
     var maxReviewsText by remember(activeDeckId, initialMax) { mutableStateOf(initialMax.toString()) }
@@ -81,6 +89,13 @@ fun DeckOptionsDialog(
     var hideHanziBeforeReveal by remember(settings.flashcardHideHanziBeforeReveal) {
         mutableStateOf(settings.flashcardHideHanziBeforeReveal)
     }
+    var includeInOverallReview by remember(activeDeckId, initialIncludeInAll) {
+        mutableStateOf(initialIncludeInAll)
+    }
+    var cardOrder by remember(activeDeckId, initialCardOrder) {
+        mutableStateOf(initialCardOrder)
+    }
+    var reshuffleNow by remember(activeDeckId) { mutableStateOf(false) }
 
     val parsedNew = newPerDayText.toIntOrNull()
     val parsedMax = maxReviewsText.toIntOrNull()
@@ -159,6 +174,83 @@ fun DeckOptionsDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("New card order", style = MaterialTheme.typography.bodyMedium)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        DeckCardOrder.entries.forEachIndexed { idx, order ->
+                            SegmentedButton(
+                                selected = cardOrder == order,
+                                onClick = {
+                                    cardOrder = order
+                                    if (order != DeckCardOrder.RANDOM) reshuffleNow = false
+                                },
+                                icon = {},
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = idx,
+                                    count = DeckCardOrder.entries.size
+                                ),
+                                modifier = Modifier.testTag("deck_order_${order.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = order.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = when (cardOrder) {
+                            DeckCardOrder.SEQUENTIAL -> "Shows new cards in their original deck order."
+                            DeckCardOrder.RANDOM -> "Shuffles new cards daily so decks aren't studied A–Z."
+                            DeckCardOrder.FREQUENCY -> "Prioritizes the most common everyday words first."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (cardOrder == DeckCardOrder.RANDOM) {
+                        FilterChip(
+                            selected = reshuffleNow,
+                            onClick = { reshuffleNow = !reshuffleNow },
+                            label = {
+                                Text(if (reshuffleNow) "Will reshuffle on save" else "Reshuffle card order")
+                            },
+                            modifier = Modifier.testTag("deck_reshuffle_chip")
+                        )
+                    }
+                }
+
+                if (isSingleDeck) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Include in Study All",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Turn off to study this deck separately from your combined daily review.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = includeInOverallReview,
+                            onCheckedChange = { includeInOverallReview = it },
+                            modifier = Modifier.testTag("deck_include_overall_switch")
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Auto-play audio", style = MaterialTheme.typography.bodyMedium)
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         FlashcardAutoPlayMode.entries.forEachIndexed { idx, mode ->
@@ -229,7 +321,16 @@ fun DeckOptionsDialog(
                 onClick = {
                     val finalNew = (newPerDayText.toIntOrNull() ?: initialNew).coerceIn(0, 999)
                     val finalMax = (maxReviewsText.toIntOrNull() ?: initialMax).coerceIn(0, 9999)
-                    onSave(finalNew, finalMax, retention, autoAudioMode, hideHanziBeforeReveal)
+                    onSave(
+                        finalNew,
+                        finalMax,
+                        retention,
+                        autoAudioMode,
+                        hideHanziBeforeReveal,
+                        includeInOverallReview,
+                        cardOrder,
+                        reshuffleNow
+                    )
                 },
                 modifier = Modifier.testTag("fsrs_options_save_button")
             ) { Text("Save") }

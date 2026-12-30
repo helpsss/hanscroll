@@ -2,8 +2,10 @@ package com.hanzhi.data.srs
 
 import androidx.compose.runtime.Immutable
 import com.hanzhi.data.local.CardState
+import com.hanzhi.data.local.DeckCardOrder
 import com.hanzhi.data.local.SavedWordEntity
 import java.util.Locale
+import java.util.Random
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -473,12 +475,69 @@ object AnkiQueueBuilder {
     fun isReview(word: SavedWordEntity): Boolean =
         word.cardState == CardState.REVIEW
 
+    fun orderNewCards(
+        cards: List<SavedWordEntity>,
+        cardOrder: DeckCardOrder,
+        shuffleSeed: Long,
+        frequencyTierProvider: (String) -> Int = { 99 }
+    ): List<SavedWordEntity> {
+        if (cards.size <= 1) return cards
+        return when (cardOrder) {
+            DeckCardOrder.SEQUENTIAL -> cards.sortedBy { it.nextReviewAt }
+            DeckCardOrder.RANDOM -> {
+                val stable = cards.sortedWith(compareBy<SavedWordEntity> { it.nextReviewAt }.thenBy { it.hanzi })
+                val mutable = ArrayList(stable)
+                val rng = Random(shuffleSeed)
+                for (i in mutable.lastIndex downTo 1) {
+                    val j = rng.nextInt(i + 1)
+                    val tmp = mutable[i]
+                    mutable[i] = mutable[j]
+                    mutable[j] = tmp
+                }
+                mutable
+            }
+            DeckCardOrder.FREQUENCY -> {
+                cards.sortedWith(
+                    compareBy<SavedWordEntity> { card ->
+                        val raw = frequencyTierProvider(card.hanzi)
+                        if (raw in 1..3) raw else 99
+                    }.thenBy { it.hanzi.length }
+                        .thenBy { (it.hanzi.hashCode().toLong() * 2654435761L) xor shuffleSeed }
+                )
+            }
+        }
+    }
+
+    private fun <T> interleaveRoundRobin(buckets: List<List<T>>): List<T> {
+        val nonEmpty = buckets.filter { it.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return emptyList()
+        if (nonEmpty.size == 1) return nonEmpty[0]
+        val total = nonEmpty.sumOf { it.size }
+        val out = ArrayList<T>(total)
+        var index = 0
+        var added = true
+        while (added) {
+            added = false
+            for (bucket in nonEmpty) {
+                if (index < bucket.size) {
+                    out.add(bucket[index])
+                    added = true
+                }
+            }
+            index++
+        }
+        return out
+    }
+
     fun build(
         scopedWords: List<SavedWordEntity>,
         now: Long,
         newRemaining: Int,
         reviewRemaining: Int,
-        lastReviewedHanzi: String? = null
+        lastReviewedHanzi: String? = null,
+        cardOrder: DeckCardOrder = DeckCardOrder.SEQUENTIAL,
+        shuffleSeed: Long = 0L,
+        frequencyTierProvider: (String) -> Int = { 99 }
     ): AnkiQueueResult {
         val learnAheadCutoff = now + LEARN_AHEAD_MS
 
@@ -495,10 +554,12 @@ object AnkiQueueBuilder {
             .sortedBy { it.nextReviewAt }
             .take(reviewRemaining.coerceAtLeast(0))
 
-        val newCards = scopedWords
-            .filter { isNew(it) }
-            .sortedBy { it.nextReviewAt }
-            .take(newRemaining.coerceAtLeast(0))
+        val newCards = orderNewCards(
+            cards = scopedWords.filter { isNew(it) },
+            cardOrder = cardOrder,
+            shuffleSeed = shuffleSeed,
+            frequencyTierProvider = frequencyTierProvider
+        ).take(newRemaining.coerceAtLeast(0))
 
         val combined = ArrayList<SavedWordEntity>(
             dueLearnNow.size + dueReviews.size + newCards.size + learnAhead.size
@@ -535,24 +596,28 @@ object AnkiQueueBuilder {
     data class DeckQueueSpec(
         val words: List<SavedWordEntity>,
         val newRemaining: Int,
-        val reviewRemaining: Int
+        val reviewRemaining: Int,
+        val cardOrder: DeckCardOrder = DeckCardOrder.SEQUENTIAL,
+        val shuffleSeed: Long = 0L
     )
 
     /**
      * Builds an aggregated multi-deck queue where each deck enforces its own daily
-     * new-card and review-card limits, ensuring "All Decks" matches the sum of deck caps.
+     * new-card and review-card limits and card ordering, then interleaves due reviews
+     * and new cards round-robin across included decks so "Study All" mixes decks smoothly.
      */
     fun buildMultiDeck(
         deckSpecs: List<DeckQueueSpec>,
         now: Long,
-        lastReviewedHanzi: String? = null
+        lastReviewedHanzi: String? = null,
+        frequencyTierProvider: (String) -> Int = { 99 }
     ): AnkiQueueResult {
         val learnAheadCutoff = now + LEARN_AHEAD_MS
 
         val dueLearnNow = ArrayList<SavedWordEntity>()
         val learnAhead = ArrayList<SavedWordEntity>()
-        val dueReviews = ArrayList<SavedWordEntity>()
-        val newCards = ArrayList<SavedWordEntity>()
+        val reviewBuckets = ArrayList<List<SavedWordEntity>>(deckSpecs.size)
+        val newBuckets = ArrayList<List<SavedWordEntity>>(deckSpecs.size)
         var farLearningMs: Long? = null
 
         for (spec in deckSpecs) {
@@ -564,20 +629,26 @@ object AnkiQueueBuilder {
 
             val revCap = spec.reviewRemaining.coerceAtLeast(0)
             if (revCap > 0) {
-                dueReviews.addAll(
-                    words.filter { isReview(it) && it.nextReviewAt <= now }
-                        .sortedBy { it.nextReviewAt }
-                        .take(revCap)
-                )
+                val deckReviews = words
+                    .filter { isReview(it) && it.nextReviewAt <= now }
+                    .sortedBy { it.nextReviewAt }
+                    .take(revCap)
+                if (deckReviews.isNotEmpty()) {
+                    reviewBuckets.add(deckReviews)
+                }
             }
 
             val newCap = spec.newRemaining.coerceAtLeast(0)
             if (newCap > 0) {
-                newCards.addAll(
-                    words.filter { isNew(it) }
-                        .sortedBy { it.nextReviewAt }
-                        .take(newCap)
-                )
+                val deckNew = orderNewCards(
+                    cards = words.filter { isNew(it) },
+                    cardOrder = spec.cardOrder,
+                    shuffleSeed = spec.shuffleSeed,
+                    frequencyTierProvider = frequencyTierProvider
+                ).take(newCap)
+                if (deckNew.isNotEmpty()) {
+                    newBuckets.add(deckNew)
+                }
             }
 
             val deckFar = words
@@ -589,8 +660,9 @@ object AnkiQueueBuilder {
         }
 
         dueLearnNow.sortBy { it.nextReviewAt }
-        dueReviews.sortBy { it.nextReviewAt }
         learnAhead.sortBy { it.nextReviewAt }
+        val dueReviews = interleaveRoundRobin(reviewBuckets)
+        val newCards = interleaveRoundRobin(newBuckets)
 
         val combined = ArrayList<SavedWordEntity>(
             dueLearnNow.size + dueReviews.size + newCards.size + learnAhead.size
