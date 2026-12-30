@@ -22,6 +22,7 @@
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
 -keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.appcheck.debug.** { *; }
 -keep class com.google.firebase.appcheck.recaptcha.** { *; }
 -keep class com.google.firebase.ai.** { *; }
 -keep class com.google.android.gms.tasks.** { *; }

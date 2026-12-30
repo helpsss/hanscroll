@@ -65,6 +65,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val appCheckTestState by viewModel.appCheckTestState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -380,6 +381,13 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                item(key = "appcheck_card") {
+                    AppCheckSettingsCard(
+                        testState = appCheckTestState,
+                        onTestConnection = viewModel::testAppCheckConnection
+                    )
                 }
 
                 item(key = "export_card") {

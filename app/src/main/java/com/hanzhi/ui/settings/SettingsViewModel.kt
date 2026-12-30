@@ -3,6 +3,8 @@ package com.hanzhi.ui.settings
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hanzhi.ai.formatAppCheckDiagnosticMessage
+import com.hanzhi.ai.testAppCheckConnection as runAppCheckConnectionTest
 import com.hanzhi.audio.ChineseTtsManager
 import com.hanzhi.audio.SystemVoiceInfo
 import com.hanzhi.audio.TtsState
@@ -13,15 +15,26 @@ import com.hanzhi.data.local.SettingsStore
 import com.hanzhi.data.repository.LibraryRepository
 import com.hanzhi.data.repository.WordbookRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+@Immutable
+sealed interface AppCheckTestState {
+    data object Idle : AppCheckTestState
+    data object Testing : AppCheckTestState
+    data object Success : AppCheckTestState
+    data class Error(val message: String) : AppCheckTestState
+}
 
 @Immutable
 data class SettingsUiState(
@@ -41,6 +54,9 @@ class SettingsViewModel(
     private val settingsStore: SettingsStore,
     private val ttsManager: ChineseTtsManager
 ) : ViewModel() {
+
+    private val _appCheckTestState = MutableStateFlow<AppCheckTestState>(AppCheckTestState.Idle)
+    val appCheckTestState: StateFlow<AppCheckTestState> = _appCheckTestState.asStateFlow()
 
     private val voiceBundleFlow = combine(
         ttsManager.state,
@@ -80,6 +96,21 @@ class SettingsViewModel(
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = SettingsUiState(settings = settingsStore.current)
     )
+
+    fun testAppCheckConnection() {
+        if (_appCheckTestState.value is AppCheckTestState.Testing) return
+        _appCheckTestState.value = AppCheckTestState.Testing
+        viewModelScope.launch {
+            val result = runAppCheckConnectionTest()
+            _appCheckTestState.value = if (result.isSuccess) {
+                AppCheckTestState.Success
+            } else {
+                val err = result.exceptionOrNull()
+                    ?: IllegalStateException("App Check attestation failed.")
+                AppCheckTestState.Error(formatAppCheckDiagnosticMessage(err, err))
+            }
+        }
+    }
 
     fun setAppDarkMode(mode: AppDarkMode) = settingsStore.updateAppDarkMode(mode)
 

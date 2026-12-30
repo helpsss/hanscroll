@@ -1,5 +1,7 @@
 package com.hanzhi
 
+import com.hanzhi.ai.isValidAppCheckDebugTokenUuid
+import com.hanzhi.ai.resolveReleaseDebugToken
 import com.hanzhi.data.dictionary.CcCedictStore
 import com.hanzhi.data.dictionary.ClauseDiscourseSplitter
 import com.hanzhi.data.local.CardState
@@ -14,6 +16,7 @@ import com.hanzhi.ui.components.orderEditableDecksForPopup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -209,5 +212,27 @@ class HanzhiUpgradeFeaturesTest {
             }
         }
         assertEquals("Corrupted dictionary tags must be 0", 0, badCount)
+    }
+
+    @Test
+    fun sideloadAppCheckTokenValidationAndPriorityWorkCorrectly() {
+        val ciUuid = "11111111-2222-4333-8444-555555555555"
+        val deviceUuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+        assertTrue(isValidAppCheckDebugTokenUuid(ciUuid))
+        assertTrue(isValidAppCheckDebugTokenUuid("  ${deviceUuid.uppercase()}  "))
+        assertFalse(isValidAppCheckDebugTokenUuid(""))
+        assertFalse(isValidAppCheckDebugTokenUuid("not-a-uuid"))
+        assertFalse(isValidAppCheckDebugTokenUuid("11111111-2222-4333-8444-55555555555g"))
+
+        // Device-saved token takes precedence over CI build token
+        assertEquals(deviceUuid, resolveReleaseDebugToken(ciToken = ciUuid, deviceToken = deviceUuid))
+        // Falls back to CI token when no device override is saved
+        assertEquals(ciUuid, resolveReleaseDebugToken(ciToken = ciUuid, deviceToken = ""))
+        // Ignores malformed tokens cleanly
+        assertEquals(ciUuid, resolveReleaseDebugToken(ciToken = ciUuid, deviceToken = "invalid"))
+        // Returns null when neither is configured (standard Play/reCAPTCHA release)
+        assertNull(resolveReleaseDebugToken(ciToken = "", deviceToken = ""))
+        assertNull(resolveReleaseDebugToken(ciToken = "bad-token", deviceToken = "also-bad"))
     }
 }

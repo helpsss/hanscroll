@@ -20,6 +20,12 @@ android {
     versionCode = 2 + ciRun
     versionName = "1.${2 + ciRun}"
 
+    val sideloadDebugToken = (System.getenv("APPCHECK_DEBUG_TOKEN") ?: "")
+      .trim()
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+    buildConfigField("String", "SIDELOAD_APPCHECK_DEBUG_TOKEN", "\"$sideloadDebugToken\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -62,8 +68,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
-      isShrinkResources = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

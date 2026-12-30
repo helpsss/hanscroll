@@ -215,24 +215,8 @@ class HanzhiAiService(context: Context) {
         return "app check" in msg || "app check" in causeMsg || "attestation" in msg
     }
 
-    private fun appCheckDiagnosticMessage(primaryErr: Throwable, tokenErr: Throwable?): String {
-        val initStatus = appCheckStatusMessage
-        val rawDetail = tokenErr?.localizedMessage?.takeIf { it.isNotBlank() }
-            ?: initStatus
-            ?: primaryErr.localizedMessage?.takeIf { it.isNotBlank() }
-            ?: "attestation failed"
-        val lower = rawDetail.lowercase()
-        return when {
-            "too many attempts" in lower ->
-                "App Check temporarily paused requests after a failed attestation ($rawDetail). " +
-                    "Wait a bit or verify your APK's signing SHA-1/SHA-256 is registered in Firebase for com.hanzhi.app."
-            "403" in lower || "app attestation failed" in lower || "invalid" in lower || "certificate" in lower ->
-                "App Check rejected this build ($rawDetail). " +
-                    "If installed from GitHub Releases, register the release keystore SHA-1/SHA-256 (printed in the GitHub Actions log) in Firebase Project Settings."
-            else ->
-                "App Check verification failed ($rawDetail). Check your connection and device clock, then tap Retry."
-        }
-    }
+    private fun appCheckDiagnosticMessage(primaryErr: Throwable, tokenErr: Throwable?): String =
+        formatAppCheckDiagnosticMessage(primaryErr = primaryErr, tokenErr = tokenErr)
 
     private fun isTransientFailoverError(t: Throwable): Boolean {
         if (t is TimeoutCancellationException || t is RequestTimeoutException || t is QuotaExceededException) {
