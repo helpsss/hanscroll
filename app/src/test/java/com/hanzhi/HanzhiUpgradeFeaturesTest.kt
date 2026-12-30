@@ -165,14 +165,14 @@ class HanzhiUpgradeFeaturesTest {
 
         val hua = CcCedictStore.lookup("花")
         assertNotNull(hua)
-        assertEquals("花 must be HSK 1 in HSK 3.0", 1, hua!!.hskLevel)
+        assertEquals("花 must be HSK 2 in official 2025/2026 HSK 3.0", 2, hua!!.hskLevel)
         assertTrue("花 must include 'flower' meaning: ${hua.definition}", hua.definition.contains("flower", ignoreCase = true))
         assertTrue("花 must also include 'spend' meaning: ${hua.definition}", hua.definition.contains("spend", ignoreCase = true))
         assertFalse("花 must not include 'fancy pattern': ${hua.definition}", hua.definition.contains("fancy pattern", ignoreCase = true))
 
         val cuo = CcCedictStore.lookup("错")
         assertNotNull(cuo)
-        assertEquals("错 must be HSK 1", 1, cuo!!.hskLevel)
+        assertEquals("错 must be HSK 2 in official 2025/2026 HSK 3.0", 2, cuo!!.hskLevel)
         assertTrue("错 must include 'wrong': ${cuo.definition}", cuo.definition.contains("wrong", ignoreCase = true))
         assertFalse("错 must not include 'interlocking': ${cuo.definition}", cuo.definition.contains("interlocking", ignoreCase = true))
         assertFalse("错 must not include 'to grind': ${cuo.definition}", cuo.definition.contains("to grind", ignoreCase = true))
@@ -197,8 +197,10 @@ class HanzhiUpgradeFeaturesTest {
 
         val mei = CcCedictStore.lookup("没")
         assertNotNull(mei)
-        assertEquals("没 must be HSK 1", 1, mei!!.hskLevel)
-        assertEquals("没 primary pinyin must be méi", "méi", mei.pinyin)
+        assertEquals("没 primary pinyin must be méi", "méi", mei!!.pinyin)
+        val meiyou = CcCedictStore.lookup("没有")
+        assertNotNull(meiyou)
+        assertEquals("没有 must be HSK 1 in official 2025/2026 HSK 3.0", 1, meiyou!!.hskLevel)
 
         // Ensure zero corrupted parenthetical tags remain in the entire lexicon
         var badCount = 0

@@ -103,54 +103,36 @@ class WordbookRepository(
         toUpdate.chunked(400).forEach { batch ->
             savedWordDao.upsertAll(batch)
         }
+
+        // Reconcile installed premade HSK decks if syllabus level assignments changed:
+        // remove purely untouched cards that no longer belong to the deck's level and add missing ones.
+        val installedHskLevels = (1..7).filter { lvl -> deckDao.getById(DeckIds.hsk(lvl)) != null }
+        if (installedHskLevels.isNotEmpty()) {
+            val installedSet = installedHskLevels.toSet()
+            for (card in allCards) {
+                if (!card.deckId.startsWith("hsk_")) continue
+                val deckLevel = card.deckId.removePrefix("hsk_").toIntOrNull() ?: continue
+                if (deckLevel !in installedSet) continue
+                val currentLevel = ChineseDictionary.lookup(card.hanzi)?.hskLevel ?: 0
+                val isUntouched = card.cardState == CardState.NEW &&
+                    card.repetitions == 0 &&
+                    card.lastReviewedAt == 0L &&
+                    card.personalNote.isBlank()
+                if (currentLevel != deckLevel && isUntouched) {
+                    savedWordDao.deleteByHanzi(card.hanzi)
+                }
+            }
+            for (lvl in installedHskLevels) {
+                insertHskDeckCards(lvl)
+            }
+        }
         toUpdate.size
     }
 
-    suspend fun updateCardExampleTranslation(
-        hanzi: String,
-        trimmedSentence: String? = null,
-        examplePinyin: String? = null,
-        translation: String
-    ) {
-        val cleanTr = translation.trim()
-        if (cleanTr.isEmpty()) return
-        val existing = savedWordDao.getByHanzi(hanzi) ?: return
-        savedWordDao.upsert(
-            existing.copy(
-                contextSentence = trimmedSentence?.takeIf { it.isNotBlank() } ?: existing.contextSentence,
-                examplePinyin = examplePinyin?.takeIf { it.isNotBlank() } ?: existing.examplePinyin,
-                exampleTranslation = cleanTr
-            )
-        )
-    }
-
-    suspend fun addHskDeck(level: Int, newCardsPerDay: Int = 20): Int = withContext(Dispatchers.Default) {
-        val safeLevel = level.coerceIn(1, 7)
+    private suspend fun insertHskDeckCards(safeLevel: Int): Int {
         val deckId = DeckIds.hsk(safeLevel)
         val deckTitle = if (safeLevel == 7) "HSK 7–9" else "HSK $safeLevel"
         val entries = ChineseDictionary.entriesByHsk(safeLevel)
-        val descriptions = mapOf(
-            1 to "Essential everyday foundation words (HSK 3.0)",
-            2 to "Daily conversation & core reading verbs (HSK 3.0)",
-            3 to "Intermediate stories & expressions (HSK 3.0)",
-            4 to "Fluency vocabulary for web novels & news (HSK 3.0)",
-            5 to "Advanced literary & narrative terms (HSK 3.0)",
-            6 to "Mastery vocabulary & formal idioms (HSK 3.0)",
-            7 to "Advanced literary, academic & idiomatic band (HSK 3.0 Band 7–9)"
-        )
-        deckDao.upsert(
-            FlashcardDeckEntity(
-                id = deckId,
-                name = deckTitle,
-                description = descriptions[safeLevel] ?: "$deckTitle vocabulary",
-                hskLevel = safeLevel,
-                newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
-                maxReviewsPerDay = 150,
-                desiredRetention = 0.90f,
-                isInstalled = true,
-                sortOrder = safeLevel
-            )
-        )
         val now = System.currentTimeMillis()
         val cards = entries.mapIndexed { idx, entry ->
             val primaryDef = entry.primaryDefinition.ifBlank { entry.definition }
@@ -179,7 +161,54 @@ class WordbookRepository(
         cards.chunked(500).forEach { batch ->
             savedWordDao.insertIgnoreAll(batch)
         }
-        cards.size
+        return cards.size
+    }
+
+    suspend fun updateCardExampleTranslation(
+        hanzi: String,
+        trimmedSentence: String? = null,
+        examplePinyin: String? = null,
+        translation: String
+    ) {
+        val cleanTr = translation.trim()
+        if (cleanTr.isEmpty()) return
+        val existing = savedWordDao.getByHanzi(hanzi) ?: return
+        savedWordDao.upsert(
+            existing.copy(
+                contextSentence = trimmedSentence?.takeIf { it.isNotBlank() } ?: existing.contextSentence,
+                examplePinyin = examplePinyin?.takeIf { it.isNotBlank() } ?: existing.examplePinyin,
+                exampleTranslation = cleanTr
+            )
+        )
+    }
+
+    suspend fun addHskDeck(level: Int, newCardsPerDay: Int = 20): Int = withContext(Dispatchers.Default) {
+        val safeLevel = level.coerceIn(1, 7)
+        val deckId = DeckIds.hsk(safeLevel)
+        val deckTitle = if (safeLevel == 7) "HSK 7–9" else "HSK $safeLevel"
+        val descriptions = mapOf(
+            1 to "Essential everyday foundation words (HSK 3.0)",
+            2 to "Daily conversation & core reading verbs (HSK 3.0)",
+            3 to "Intermediate stories & expressions (HSK 3.0)",
+            4 to "Fluency vocabulary for web novels & news (HSK 3.0)",
+            5 to "Advanced literary & narrative terms (HSK 3.0)",
+            6 to "Mastery vocabulary & formal idioms (HSK 3.0)",
+            7 to "Advanced literary, academic & idiomatic band (HSK 3.0 Band 7–9)"
+        )
+        deckDao.upsert(
+            FlashcardDeckEntity(
+                id = deckId,
+                name = deckTitle,
+                description = descriptions[safeLevel] ?: "$deckTitle vocabulary",
+                hskLevel = safeLevel,
+                newCardsPerDay = newCardsPerDay.coerceIn(0, 999),
+                maxReviewsPerDay = 150,
+                desiredRetention = 0.90f,
+                isInstalled = true,
+                sortOrder = safeLevel
+            )
+        )
+        insertHskDeckCards(safeLevel)
     }
 
     suspend fun removeHskDeck(level: Int, deleteAllCards: Boolean = false) {
