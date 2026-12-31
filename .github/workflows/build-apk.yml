@@ -14,10 +14,10 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -75,8 +75,21 @@ jobs:
           PINNED_DEFAULT_SHA256="74:A9:11:8E:0E:19:90:63:32:31:84:DD:74:0E:86:2C:51:90:4B:51:3C:FD:EF:66:83:B9:2F:3F:06:4D:3B:66"
           rm -f my-upload-key.jks
           if [ -n "$RELEASE_KEYSTORE_B64" ]; then
-            printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
-            EXPECTED_SHA256="${RELEASE_KEYSTORE_SHA256:-}"
+            printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > /tmp/secret.keystore
+            if keytool -list -keystore /tmp/secret.keystore -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+              mv /tmp/secret.keystore my-upload-key.jks
+              EXPECTED_SHA256="${RELEASE_KEYSTORE_SHA256:-}"
+            elif keytool -list -keystore /tmp/secret.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1; then
+              keytool -importkeystore -noprompt \
+                -srckeystore /tmp/secret.keystore -srcstorepass android -srcalias androiddebugkey -srckeypass android \
+                -destkeystore my-upload-key.jks -deststoretype PKCS12 -deststorepass "$STORE_PASSWORD" -destalias upload -destkeypass "$KEY_PASSWORD"
+              rm -f /tmp/secret.keystore
+              EXPECTED_SHA256="${RELEASE_KEYSTORE_SHA256:-$PINNED_DEFAULT_SHA256}"
+            else
+              rm -f /tmp/secret.keystore
+              echo "::error::RELEASE_KEYSTORE_BASE64 could not be opened as an 'upload' keystore or an 'androiddebugkey' keystore. Check your RELEASE_KEYSTORE_BASE64 and STORE_PASSWORD secrets."
+              exit 1
+            fi
           elif [ -f debug.keystore.base64 ]; then
             # Deterministically reuse the committed signing keystore so every GitHub Actions APK
             # updates cleanly in place without ever forcing an uninstall or wiping user data.
@@ -87,7 +100,7 @@ jobs:
             rm -f /tmp/ci-registered.keystore
             EXPECTED_SHA256="${RELEASE_KEYSTORE_SHA256:-$PINNED_DEFAULT_SHA256}"
           else
-            echo "::error::No signing keystore found (neither RELEASE_KEYSTORE_BASE64 secret nor committed debug.keystore.base64). Refusing to mint a throwaway key that would break in-place updates."
+            echo "::error::No signing keystore found. Add the contents of debug.keystore.base64 from AI Studio as a GitHub Actions repository secret named RELEASE_KEYSTORE_BASE64 (Settings -> Secrets and variables -> Actions)."
             exit 1
           fi
           CERT_INFO="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload)"
