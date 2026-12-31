@@ -63,39 +63,48 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37" || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;37.0.0" || "$SDKMANAGER" --sdk_root="$SDK_ROOT" "build-tools;36.0.0" || true
 
-      - name: Prepare signing keystore (Firebase-registered key by default)
+      - name: Prepare and verify permanent signing keystore
         shell: bash
         env:
           RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_SHA256: ${{ secrets.RELEASE_KEYSTORE_SHA256 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || 'hanzhi-release-key' }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.STORE_PASSWORD || 'hanzhi-release-key' }}
         run: |
           set -euo pipefail
+          PINNED_DEFAULT_SHA256="74:A9:11:8E:0E:19:90:63:32:31:84:DD:74:0E:86:2C:51:90:4B:51:3C:FD:EF:66:83:B9:2F:3F:06:4D:3B:66"
           rm -f my-upload-key.jks
           if [ -n "$RELEASE_KEYSTORE_B64" ]; then
             printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
+            EXPECTED_SHA256="${RELEASE_KEYSTORE_SHA256:-}"
           elif [ -f debug.keystore.base64 ]; then
-            # Reuse the exact keypair registered in Firebase during provisioning (aliased as "upload")
-            # so Firebase App Check / reCAPTCHA Enterprise recognizes the APK signing certificate.
+            # Deterministically reuse the committed signing keystore so every GitHub Actions APK
+            # updates cleanly in place without ever forcing an uninstall or wiping user data.
             base64 -d debug.keystore.base64 > /tmp/ci-registered.keystore
             keytool -importkeystore -noprompt \
               -srckeystore /tmp/ci-registered.keystore -srcstorepass android -srcalias androiddebugkey -srckeypass android \
               -destkeystore my-upload-key.jks -deststoretype PKCS12 -deststorepass "$STORE_PASSWORD" -destalias upload -destkeypass "$KEY_PASSWORD"
             rm -f /tmp/ci-registered.keystore
+            EXPECTED_SHA256="${RELEASE_KEYSTORE_SHA256:-$PINNED_DEFAULT_SHA256}"
           else
-            keytool -genkeypair -v -storetype PKCS12 \
-              -keystore my-upload-key.jks \
-              -storepass "$STORE_PASSWORD" -alias upload -keypass "$KEY_PASSWORD" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Hanzhi,O=Hanzhi,C=US"
+            echo "::error::No signing keystore found (neither RELEASE_KEYSTORE_BASE64 secret nor committed debug.keystore.base64). Refusing to mint a throwaway key that would break in-place updates."
+            exit 1
           fi
           CERT_INFO="$(keytool -list -v -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload)"
-          SHA1_FP="$(printf '%s\n' "$CERT_INFO" | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//')"
-          SHA256_FP="$(printf '%s\n' "$CERT_INFO" | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//')"
+          SHA1_FP="$(printf '%s\n' "$CERT_INFO" | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//' | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+          SHA256_FP="$(printf '%s\n' "$CERT_INFO" | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//' | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+          if [ -n "${EXPECTED_SHA256:-}" ]; then
+            NORM_EXPECTED="$(printf '%s' "$EXPECTED_SHA256" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')"
+            if [ "$SHA256_FP" != "$NORM_EXPECTED" ]; then
+              echo "::error::Signing certificate SHA-256 mismatch! Expected $NORM_EXPECTED but got $SHA256_FP. Aborting build to protect in-place update compatibility."
+              exit 1
+            fi
+            echo "Verified pinned signing certificate SHA-256: $SHA256_FP"
+          fi
           echo "Release signing certificate SHA-1:   $SHA1_FP"
           echo "Release signing certificate SHA-256: $SHA256_FP"
           {
-            echo "### Release Signing Certificate Fingerprints"
+            echo "### Release Signing Certificate Fingerprints (Pinned)"
             echo "- **SHA-1:** \`$SHA1_FP\`"
             echo "- **SHA-256:** \`$SHA256_FP\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -131,16 +140,7 @@ jobs:
 
       - name: Build Release APK
         shell: bash
-        env:
-          APPCHECK_DEBUG_TOKEN: ${{ secrets.APPCHECK_DEBUG_TOKEN }}
         run: |
-          if [ -n "$APPCHECK_DEBUG_TOKEN" ]; then
-            echo "Firebase App Check sideload debug token secret detected (length: ${#APPCHECK_DEBUG_TOKEN})."
-            echo "- **App Check Sideload Debug Token:** Configured via \`APPCHECK_DEBUG_TOKEN\` secret" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No APPCHECK_DEBUG_TOKEN secret set; release APK defaults to reCAPTCHA Enterprise (can also configure a debug token in Settings -> AI Explanations)."
-            echo "- **App Check Sideload Debug Token:** Not set (configure in app Settings or add \`APPCHECK_DEBUG_TOKEN\` secret)" >> "$GITHUB_STEP_SUMMARY"
-          fi
           if [ -f ./gradlew ]; then
             chmod +x gradlew
             ./gradlew :app:assembleRelease --no-daemon --stacktrace

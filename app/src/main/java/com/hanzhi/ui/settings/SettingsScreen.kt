@@ -2,6 +2,8 @@ package com.hanzhi.ui.settings
 
 import android.content.Intent
 import android.speech.tts.TextToSpeech
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,6 +39,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,6 +61,8 @@ import com.hanzhi.ui.components.AppIcons
 import com.hanzhi.ui.components.HskUnderlineLevelSelector
 import com.hanzhi.ui.components.PinyinColorPickerSection
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -65,9 +72,77 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val appCheckTestState by viewModel.appCheckTestState.collectAsStateWithLifecycle()
+    val backupState by viewModel.backupState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.createBackupToUri(context.contentResolver, uri)
+        }
+    }
+
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.inspectBackupFromUri(context.contentResolver, uri)
+        }
+    }
+
+    val pendingRestore = backupState as? BackupOperationState.ConfirmRestore
+    if (pendingRestore != null) {
+        val summary = pendingRestore.parsed.summary
+        val formattedDate = if (summary.createdAtMs > 0L) {
+            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                .format(Date(summary.createdAtMs))
+        } else {
+            stringResource(R.string.settings_backup_unknown_date)
+        }
+        AlertDialog(
+            onDismissRequest = viewModel::dismissBackupState,
+            title = { Text(stringResource(R.string.settings_backup_restore_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_backup_restore_dialog_warning),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.settings_backup_restore_dialog_details,
+                            formattedDate,
+                            summary.savedWordCount,
+                            summary.deckCount,
+                            summary.reviewLogCount,
+                            summary.articleCount,
+                            summary.seriesCount
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::confirmPendingRestore,
+                    modifier = Modifier.testTag("settings_backup_confirm_restore_button")
+                ) {
+                    Text(stringResource(R.string.settings_backup_restore_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissBackupState,
+                    modifier = Modifier.testTag("settings_backup_cancel_restore_button")
+                ) {
+                    Text(stringResource(R.string.settings_backup_cancel))
+                }
+            }
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -383,21 +458,108 @@ fun SettingsScreen(
                     }
                 }
 
-                item(key = "appcheck_card") {
-                    AppCheckSettingsCard(
-                        testState = appCheckTestState,
-                        onTestConnection = viewModel::testAppCheckConnection
-                    )
-                }
-
                 item(key = "export_card") {
-                    SettingsCard(title = "Backup & Export") {
+                    val isBackupBusy = backupState is BackupOperationState.Working
+                    SettingsCard(title = stringResource(R.string.settings_backup_title)) {
                         Text(
-                            text = "Export saved vocabulary as Anki TSV.",
+                            text = stringResource(R.string.settings_backup_description),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    createBackupLauncher.launch(viewModel.suggestedBackupFileName())
+                                },
+                                enabled = !isBackupBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_backup_create_button")
+                            ) {
+                                Text(stringResource(R.string.settings_backup_create), maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    openBackupLauncher.launch(arrayOf("*/*"))
+                                },
+                                enabled = !isBackupBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_backup_restore_button")
+                            ) {
+                                Text(stringResource(R.string.settings_backup_restore), maxLines = 1)
+                            }
+                        }
+
+                        when (val state = backupState) {
+                            is BackupOperationState.Working -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.testTag("settings_backup_status")
+                                ) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            is BackupOperationState.Success -> {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_backup_status")
+                                ) {
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                            is BackupOperationState.Error -> {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_backup_status")
+                                ) {
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                            BackupOperationState.Idle,
+                            is BackupOperationState.ConfirmRestore -> Unit
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Text(
+                            text = stringResource(R.string.settings_export_anki_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
                             onClick = {
                                 scope.launch {
                                     val exportText = viewModel.exportVocabularyText()

@@ -38,7 +38,7 @@ abstract class HanzhiDatabase : RoomDatabase() {
     companion object {
         private const val DB_NAME = "hanzhi.db"
 
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -98,7 +98,6 @@ abstract class HanzhiDatabase : RoomDatabase() {
                 DB_NAME
             )
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
-                .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
         }
     }

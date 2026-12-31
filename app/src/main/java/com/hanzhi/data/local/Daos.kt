@@ -81,8 +81,14 @@ interface ArticleDao {
     @Query("DELETE FROM articles WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
 
+    @Query("SELECT * FROM articles ORDER BY id ASC")
+    suspend fun getAllSnapshot(): List<ArticleEntity>
+
     @Query("DELETE FROM articles WHERE seriesId = :seriesId")
     suspend fun deleteBySeriesId(seriesId: Long)
+
+    @Query("DELETE FROM articles")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -105,8 +111,17 @@ interface SeriesDao {
     @Update
     suspend fun update(series: SeriesEntity)
 
+    @Query("SELECT * FROM series ORDER BY id ASC")
+    suspend fun getAllSnapshot(): List<SeriesEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(series: List<SeriesEntity>)
+
     @Query("DELETE FROM series WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM series")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -158,8 +173,14 @@ interface SeriesChapterDao {
     @Query("UPDATE series_chapters SET isVipLocked = 1 WHERE id = :chapterId")
     suspend fun markVipLocked(chapterId: Long)
 
+    @Query("SELECT * FROM series_chapters ORDER BY id ASC")
+    suspend fun getAllSnapshot(): List<SeriesChapterEntity>
+
     @Query("DELETE FROM series_chapters WHERE seriesId = :seriesId")
     suspend fun deleteForSeries(seriesId: Long)
+
+    @Query("DELETE FROM series_chapters")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -197,8 +218,17 @@ interface FlashcardDeckDao {
         nonceDelta: Int = 0
     )
 
+    @Query("SELECT * FROM flashcard_decks ORDER BY sortOrder ASC, createdAt ASC")
+    suspend fun getAllSnapshot(): List<FlashcardDeckEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(decks: List<FlashcardDeckEntity>)
+
     @Query("DELETE FROM flashcard_decks WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM flashcard_decks")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -256,6 +286,9 @@ interface SavedWordDao {
 
     @Query("DELETE FROM saved_words WHERE deckId = :deckId")
     suspend fun deleteAllInDeck(deckId: String)
+
+    @Query("DELETE FROM saved_words")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -263,11 +296,20 @@ interface ReviewLogDao {
     @Query("SELECT * FROM review_logs WHERE reviewedAt >= :since ORDER BY reviewedAt DESC")
     fun observeSince(since: Long): Flow<List<ReviewLogEntity>>
 
+    @Query("SELECT * FROM review_logs ORDER BY id ASC")
+    suspend fun getAllSnapshot(): List<ReviewLogEntity>
+
     @Insert
     suspend fun insert(log: ReviewLogEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(logs: List<ReviewLogEntity>)
+
     @Query("DELETE FROM review_logs WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM review_logs")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -275,11 +317,20 @@ interface DailyStatsDao {
     @Query("SELECT * FROM daily_stats ORDER BY dayKey DESC LIMIT 30")
     fun observeRecent(): Flow<List<DailyStatsEntity>>
 
+    @Query("SELECT * FROM daily_stats ORDER BY dayKey ASC")
+    suspend fun getAllSnapshot(): List<DailyStatsEntity>
+
     @Query("SELECT * FROM daily_stats WHERE dayKey = :dayKey")
     suspend fun getDay(dayKey: String): DailyStatsEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(stats: DailyStatsEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(stats: List<DailyStatsEntity>)
+
+    @Query("DELETE FROM daily_stats")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -287,11 +338,20 @@ interface TranslationCacheDao {
     @Query("SELECT * FROM translation_cache WHERE sourceText = :sourceText LIMIT 1")
     suspend fun get(sourceText: String): TranslationCacheEntity?
 
+    @Query("SELECT * FROM translation_cache ORDER BY updatedAt ASC")
+    suspend fun getAllSnapshot(): List<TranslationCacheEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: TranslationCacheEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<TranslationCacheEntity>)
+
     @Query("SELECT COUNT(*) FROM translation_cache")
     suspend fun count(): Int
+
+    @Query("DELETE FROM translation_cache")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -307,6 +367,9 @@ interface ArticleSegmentCacheDao {
 
     @Query("DELETE FROM article_segment_cache WHERE articleId IN (:ids)")
     suspend fun deleteByArticleIds(ids: List<Long>)
+
+    @Query("DELETE FROM article_segment_cache")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -317,10 +380,19 @@ interface SeriesNameDao {
     @Query("SELECT * FROM series_character_names WHERE seriesKey = :seriesKey ORDER BY createdAt ASC")
     suspend fun getForSeries(seriesKey: String): List<SeriesNameEntity>
 
+    @Query("SELECT * FROM series_character_names ORDER BY seriesKey ASC, createdAt ASC")
+    suspend fun getAllSnapshot(): List<SeriesNameEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: SeriesNameEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<SeriesNameEntity>)
+
     @Query("DELETE FROM series_character_names WHERE seriesKey = :seriesKey AND name = :name")
     suspend fun delete(seriesKey: String, name: String)
+
+    @Query("DELETE FROM series_character_names")
+    suspend fun deleteAll()
 }
 

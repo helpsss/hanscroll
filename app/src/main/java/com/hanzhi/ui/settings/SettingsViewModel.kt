@@ -1,13 +1,15 @@
 package com.hanzhi.ui.settings
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.hanzhi.ai.formatAppCheckDiagnosticMessage
-import com.hanzhi.ai.testAppCheckConnection as runAppCheckConnectionTest
 import com.hanzhi.audio.ChineseTtsManager
 import com.hanzhi.audio.SystemVoiceInfo
 import com.hanzhi.audio.TtsState
+import com.hanzhi.data.backup.HanzhiBackupManager
+import com.hanzhi.data.backup.ParsedBackup
 import com.hanzhi.data.local.AppDarkMode
 import com.hanzhi.data.local.PinyinMode
 import com.hanzhi.data.local.ReaderSettings
@@ -29,11 +31,12 @@ import java.util.Date
 import java.util.Locale
 
 @Immutable
-sealed interface AppCheckTestState {
-    data object Idle : AppCheckTestState
-    data object Testing : AppCheckTestState
-    data object Success : AppCheckTestState
-    data class Error(val message: String) : AppCheckTestState
+sealed interface BackupOperationState {
+    data object Idle : BackupOperationState
+    data class Working(val message: String) : BackupOperationState
+    data class ConfirmRestore(val parsed: ParsedBackup) : BackupOperationState
+    data class Success(val message: String) : BackupOperationState
+    data class Error(val message: String) : BackupOperationState
 }
 
 @Immutable
@@ -52,11 +55,12 @@ class SettingsViewModel(
     private val libraryRepository: LibraryRepository,
     private val wordbookRepository: WordbookRepository,
     private val settingsStore: SettingsStore,
-    private val ttsManager: ChineseTtsManager
+    private val ttsManager: ChineseTtsManager,
+    private val backupManager: HanzhiBackupManager
 ) : ViewModel() {
 
-    private val _appCheckTestState = MutableStateFlow<AppCheckTestState>(AppCheckTestState.Idle)
-    val appCheckTestState: StateFlow<AppCheckTestState> = _appCheckTestState.asStateFlow()
+    private val _backupState = MutableStateFlow<BackupOperationState>(BackupOperationState.Idle)
+    val backupState: StateFlow<BackupOperationState> = _backupState.asStateFlow()
 
     private val voiceBundleFlow = combine(
         ttsManager.state,
@@ -97,18 +101,72 @@ class SettingsViewModel(
         initialValue = SettingsUiState(settings = settingsStore.current)
     )
 
-    fun testAppCheckConnection() {
-        if (_appCheckTestState.value is AppCheckTestState.Testing) return
-        _appCheckTestState.value = AppCheckTestState.Testing
+    fun suggestedBackupFileName(): String = backupManager.suggestedBackupFileName()
+
+    fun createBackupToUri(contentResolver: ContentResolver, uri: Uri) {
+        if (_backupState.value is BackupOperationState.Working) return
+        _backupState.value = BackupOperationState.Working("Creating backup…")
         viewModelScope.launch {
-            val result = runAppCheckConnectionTest()
-            _appCheckTestState.value = if (result.isSuccess) {
-                AppCheckTestState.Success
-            } else {
-                val err = result.exceptionOrNull()
-                    ?: IllegalStateException("App Check attestation failed.")
-                AppCheckTestState.Error(formatAppCheckDiagnosticMessage(err, err))
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    val outputStream = contentResolver.openOutputStream(uri, "wt")
+                        ?: throw IllegalStateException("Could not open destination file for writing.")
+                    outputStream.use { stream ->
+                        backupManager.exportBackupToStream(stream)
+                    }
+                }
+                _backupState.value = BackupOperationState.Success(
+                    "Backup saved (${summary.savedWordCount} cards, ${summary.deckCount} decks, ${summary.articleCount} texts)."
+                )
+            } catch (e: Throwable) {
+                _backupState.value = BackupOperationState.Error(
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Backup failed. Please try another location."
+                )
             }
+        }
+    }
+
+    fun inspectBackupFromUri(contentResolver: ContentResolver, uri: Uri) {
+        if (_backupState.value is BackupOperationState.Working) return
+        _backupState.value = BackupOperationState.Working("Reading backup file…")
+        viewModelScope.launch {
+            try {
+                val parsed = withContext(Dispatchers.IO) {
+                    val inputStream = contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Could not open selected backup file.")
+                    inputStream.use { stream ->
+                        backupManager.inspectBackupStream(stream)
+                    }
+                }
+                _backupState.value = BackupOperationState.ConfirmRestore(parsed)
+            } catch (e: Throwable) {
+                _backupState.value = BackupOperationState.Error(
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Could not read backup file."
+                )
+            }
+        }
+    }
+
+    fun confirmPendingRestore() {
+        val pending = _backupState.value as? BackupOperationState.ConfirmRestore ?: return
+        _backupState.value = BackupOperationState.Working("Restoring data…")
+        viewModelScope.launch {
+            try {
+                val summary = backupManager.restoreParsedBackup(pending.parsed)
+                _backupState.value = BackupOperationState.Success(
+                    "Restored ${summary.savedWordCount} cards, ${summary.deckCount} decks, ${summary.reviewLogCount} reviews, and ${summary.articleCount} texts."
+                )
+            } catch (e: Throwable) {
+                _backupState.value = BackupOperationState.Error(
+                    e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Restore failed. Existing data was kept unchanged."
+                )
+            }
+        }
+    }
+
+    fun dismissBackupState() {
+        if (_backupState.value !is BackupOperationState.Working) {
+            _backupState.value = BackupOperationState.Idle
         }
     }
 

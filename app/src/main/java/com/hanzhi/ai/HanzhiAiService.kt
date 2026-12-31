@@ -120,26 +120,6 @@ class HanzhiAiService(context: Context) {
 
         emit(AiExplainState.Loading)
 
-        // Verify App Check once (cached automatically by Firebase SDK; zero extra network calls when valid).
-        // Avoids blind forceRefresh retries that trip RetryManager's 24h 'Too many attempts.' lockout.
-        val tokenResult = try {
-            withTimeout(APP_CHECK_TOKEN_TIMEOUT_MS) {
-                ensureAppCheckToken(allowRetryDuringCooldown = forceRefresh)
-            }
-        } catch (tokenErr: Throwable) {
-            if (tokenErr is CancellationException && tokenErr !is TimeoutCancellationException) {
-                throw tokenErr
-            }
-            Result.failure(tokenErr)
-        }
-        if (tokenResult.isFailure) {
-            val tokenErr = tokenResult.exceptionOrNull()
-                ?: IllegalStateException("App Check attestation failed.")
-            Log.e(TAG, "App Check token check failed before AI request", tokenErr)
-            emit(AiExplainState.Error(appCheckDiagnosticMessage(tokenErr, tokenErr)))
-            return@flow
-        }
-
         val prompt = buildPrompt(request)
 
         try {
@@ -157,7 +137,7 @@ class HanzhiAiService(context: Context) {
 
             if (isAppCheckError(t)) {
                 Log.e(TAG, "AI call rejected by App Check", t)
-                emit(AiExplainState.Error(appCheckDiagnosticMessage(t, null)))
+                emit(AiExplainState.Error(appCheckErrorMessage()))
                 return@flow
             }
 
@@ -215,8 +195,9 @@ class HanzhiAiService(context: Context) {
         return "app check" in msg || "app check" in causeMsg || "attestation" in msg
     }
 
-    private fun appCheckDiagnosticMessage(primaryErr: Throwable, tokenErr: Throwable?): String =
-        formatAppCheckDiagnosticMessage(primaryErr = primaryErr, tokenErr = tokenErr)
+    private fun appCheckErrorMessage(): String =
+        "Firebase App Check is currently enforced for AI requests on this project. " +
+            "In Firebase Console → App Check → APIs → Firebase AI Logic, set enforcement to Unenforced, then tap Retry."
 
     private fun isTransientFailoverError(t: Throwable): Boolean {
         if (t is TimeoutCancellationException || t is RequestTimeoutException || t is QuotaExceededException) {
@@ -332,6 +313,5 @@ class HanzhiAiService(context: Context) {
         private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
         private const val PRIMARY_TIMEOUT_MS = 25_000L
         private const val FALLBACK_TIMEOUT_MS = 35_000L
-        private const val APP_CHECK_TOKEN_TIMEOUT_MS = 12_000L
     }
 }

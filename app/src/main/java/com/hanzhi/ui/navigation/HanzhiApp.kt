@@ -285,7 +285,8 @@ fun HanzhiApp(container: AppContainer) {
                                             libraryRepository = container.libraryRepository,
                                             wordbookRepository = container.wordbookRepository,
                                             settingsStore = container.settingsStore,
-                                            ttsManager = container.ttsManager
+                                            ttsManager = container.ttsManager,
+                                            backupManager = container.backupManager
                                         )
                                     }
                                 }

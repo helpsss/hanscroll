@@ -463,6 +463,12 @@ class StartupSnapshotCache(context: Context) {
         }
     }
 
+    fun clear() {
+        lastLibraryFingerprint = 0
+        lastWordbookFingerprint = 0
+        prefs.edit().clear().apply()
+    }
+
     companion object {
         private const val SNAPSHOT_VERSION = 1
         private const val KEY_LIBRARY = "library_snapshot_json"

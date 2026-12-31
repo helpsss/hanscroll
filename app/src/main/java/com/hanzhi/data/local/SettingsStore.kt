@@ -85,6 +85,13 @@ data class ReaderSettings(
     }
 }
 
+@Immutable
+data class SettingsBackupSnapshot(
+    val settings: ReaderSettings,
+    val hasBookmarkedOnline: Boolean = false,
+    val hsk30SyncVersion: Int = 0
+)
+
 /**
  * Single source of truth for user preferences.
  * Reads synchronously on Frame 1 (<1 ms) and exposes a reactive [StateFlow] without DataStore
@@ -282,6 +289,52 @@ class SettingsStore(context: Context) {
             .remove(KEY_PINYIN_TONE5_ARGB)
             .apply()
         _settings.value = _settings.value.copy(pinyinColors = PinyinColorConfig())
+    }
+
+    fun exportSnapshot(): SettingsBackupSnapshot = SettingsBackupSnapshot(
+        settings = readAll(),
+        hasBookmarkedOnline = getHasBookmarkedOnline(),
+        hsk30SyncVersion = getHsk30SyncVersion()
+    )
+
+    fun restoreSnapshot(snapshot: SettingsBackupSnapshot) {
+        val s = snapshot.settings
+        val safeLevels = s.underlineHskLevels.filter { it in 1..7 }.sorted().joinToString(",")
+        prefs.edit()
+            .clear()
+            .putString(KEY_READER_THEME, s.readerThemeId.ifBlank { "FOLLOW_APP" })
+            .putFloat(KEY_FONT_SIZE_SP, s.fontSizeSp.coerceIn(16f, 34f))
+            .putFloat(KEY_LINE_SPACING, s.lineSpacingMultiplier.coerceIn(1.3f, 2.2f))
+            .putString(KEY_PINYIN_MODE, s.pinyinMode.name)
+            .putBoolean(KEY_SHOW_HSK_UNDERLINES, s.showHskUnderlines)
+            .putString(KEY_UNDERLINE_HSK_LEVELS, safeLevels)
+            .putBoolean(KEY_SHOW_COMMON_FREQ_UNDERLINES, s.showCommonFreqUnderlines)
+            .putBoolean(KEY_TONE_COLOR_PINYIN, s.toneColorPinyin)
+            .putLong(KEY_PINYIN_SOLID_ARGB, s.pinyinColors.solidColorArgb)
+            .putLong(KEY_PINYIN_TONE1_ARGB, s.pinyinColors.tone1Argb)
+            .putLong(KEY_PINYIN_TONE2_ARGB, s.pinyinColors.tone2Argb)
+            .putLong(KEY_PINYIN_TONE3_ARGB, s.pinyinColors.tone3Argb)
+            .putLong(KEY_PINYIN_TONE4_ARGB, s.pinyinColors.tone4Argb)
+            .putLong(KEY_PINYIN_TONE5_ARGB, s.pinyinColors.tone5Argb)
+            .putFloat(KEY_WORD_SPACING_DP, s.wordSpacingDp.coerceIn(0f, 10f))
+            .putFloat(KEY_TTS_SPEECH_RATE, s.ttsSpeechRate.coerceIn(0.55f, 1.8f))
+            .putFloat(KEY_TTS_PITCH, s.ttsPitch.coerceIn(0.7f, 1.3f))
+            .putString(KEY_TTS_SYSTEM_VOICE, s.ttsSystemVoiceName)
+            .putString(KEY_APP_DARK_MODE, s.appDarkMode.name)
+            .putFloat(KEY_FSRS_RETENTION, s.fsrsDesiredRetention.coerceIn(0.75f, 0.97f))
+            .putString(KEY_FSRS_LEARNING_STEPS, s.fsrsLearningSteps.trim().ifBlank { "1 10" })
+            .putString(KEY_FSRS_RELEARNING_STEPS, s.fsrsRelearningSteps.trim().ifBlank { "10" })
+            .putInt(KEY_FSRS_MAX_INTERVAL, s.fsrsMaxIntervalDays.coerceIn(7, 36500))
+            .putBoolean(KEY_FSRS_ENABLE_FUZZ, s.fsrsEnableFuzz)
+            .putInt(KEY_FSRS_LEECH_THRESHOLD, s.fsrsLeechThreshold.coerceIn(0, 99))
+            .putString(KEY_FC_AUTO_AUDIO_MODE, s.flashcardAutoPlayMode.name)
+            .putBoolean(KEY_FC_HIDE_HANZI_BEFORE_REVEAL, s.flashcardHideHanziBeforeReveal)
+            .putInt(KEY_FC_NEW_PER_DAY, s.flashcardNewCardsPerDay.coerceIn(0, 999))
+            .putInt(KEY_FC_MAX_REVIEWS, s.flashcardMaxReviewsPerDay.coerceIn(0, 9999))
+            .putBoolean(KEY_HAS_BOOKMARKED_ONLINE, snapshot.hasBookmarkedOnline)
+            .putInt(KEY_HSK30_SYNC_VERSION, snapshot.hsk30SyncVersion.coerceAtLeast(0))
+            .commit()
+        _settings.value = readAll()
     }
 
     private fun readAll(): ReaderSettings {

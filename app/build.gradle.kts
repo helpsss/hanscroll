@@ -20,12 +20,6 @@ android {
     versionCode = 2 + ciRun
     versionName = "1.${2 + ciRun}"
 
-    val sideloadDebugToken = (System.getenv("APPCHECK_DEBUG_TOKEN") ?: "")
-      .trim()
-      .replace("\\", "\\\\")
-      .replace("\"", "\\\"")
-    buildConfigField("String", "SIDELOAD_APPCHECK_DEBUG_TOKEN", "\"$sideloadDebugToken\"")
-
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
