@@ -62,7 +62,8 @@ class AppContainer private constructor(context: Context) {
         savedWordDao = database.savedWordDao(),
         deckDao = database.flashcardDeckDao(),
         reviewLogDao = database.reviewLogDao(),
-        statsTracker = statsTracker
+        statsTracker = statsTracker,
+        database = database
     )
 
     val seriesDownloader = SeriesDownloader(
@@ -117,7 +118,7 @@ class AppContainer private constructor(context: Context) {
     }
 
     companion object {
-        private const val CURRENT_HSK30_SYNC_VERSION = 3
+        private const val CURRENT_HSK30_SYNC_VERSION = 4
 
         @Volatile
         private var instance: AppContainer? = null

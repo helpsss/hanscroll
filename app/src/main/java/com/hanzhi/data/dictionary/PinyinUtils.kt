@@ -16,7 +16,9 @@ object PinyinUtils {
         'Ō' to ('O' to 1), 'Ó' to ('O' to 2), 'Ǒ' to ('O' to 3), 'Ò' to ('O' to 4),
         'Ū' to ('U' to 1), 'Ú' to ('U' to 2), 'Ǔ' to ('U' to 3), 'Ù' to ('U' to 4),
         'Ǖ' to ('v' to 1), 'Ǘ' to ('v' to 2), 'Ǚ' to ('v' to 3), 'Ǜ' to ('v' to 4),
-        'Ü' to ('v' to 5)
+        'Ü' to ('v' to 5),
+        'ń' to ('n' to 2), 'ň' to ('n' to 3), 'ǹ' to ('n' to 4), 'ḿ' to ('m' to 2),
+        'Ń' to ('N' to 2), 'Ň' to ('N' to 3), 'Ǹ' to ('N' to 4), 'Ḿ' to ('M' to 2)
     )
 
     fun stripTones(pinyin: String): String {

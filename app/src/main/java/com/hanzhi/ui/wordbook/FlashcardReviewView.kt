@@ -152,11 +152,17 @@ fun FlashcardReviewView(
         }
     }
 
+    var lastAfterRevealHandledKey by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(isReviewVisible, currentCard?.hanzi, reviewedThisSession, isRevealed) {
         if (isReviewVisible && currentCard != null && isRevealed) {
+            val cardKey = "${currentCard.hanzi}|$reviewedThisSession"
             onPinCard(currentCard.hanzi)
-            if (latestAutoPlayMode == FlashcardAutoPlayMode.AFTER_REVEAL) {
-                latestOnSpeak(currentCard.hanzi, currentCard.pinyin)
+            if (lastAfterRevealHandledKey != cardKey) {
+                lastAfterRevealHandledKey = cardKey
+                if (latestAutoPlayMode == FlashcardAutoPlayMode.AFTER_REVEAL) {
+                    latestOnSpeak(currentCard.hanzi, currentCard.pinyin)
+                }
             }
             if (currentCard.contextSentence.isNotBlank() && currentCard.exampleTranslation.isBlank()) {
                 latestOnEnsureTranslation(currentCard)

@@ -1,5 +1,6 @@
 package com.hanzhi.data.repository
 
+import androidx.room.withTransaction
 import com.hanzhi.data.dictionary.ChineseDictionary
 import com.hanzhi.data.dictionary.ExampleSentenceProvider
 import com.hanzhi.data.dictionary.KangxiRadicals
@@ -9,6 +10,7 @@ import com.hanzhi.data.local.DeckCardOrder
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardDeckDao
 import com.hanzhi.data.local.FlashcardDeckEntity
+import com.hanzhi.data.local.HanzhiDatabase
 import com.hanzhi.data.local.ReviewLogDao
 import com.hanzhi.data.local.ReviewLogEntity
 import com.hanzhi.data.local.SavedWordDao
@@ -31,7 +33,8 @@ class WordbookRepository(
     private val savedWordDao: SavedWordDao,
     private val deckDao: FlashcardDeckDao,
     private val reviewLogDao: ReviewLogDao,
-    private val statsTracker: DailyStatsTracker
+    private val statsTracker: DailyStatsTracker,
+    private val database: HanzhiDatabase? = null
 ) {
     val savedWords: Flow<List<SavedWordEntity>> = savedWordDao.observeAll()
     val savedWordCount: Flow<Int> = savedWordDao.observeCount()
@@ -85,13 +88,17 @@ class WordbookRepository(
             val isStaleMian = card.hanzi == "面" && !card.definition.contains("face", ignoreCase = true)
             val isStaleBen = card.hanzi == "本" && !card.definition.contains("root", ignoreCase = true)
             val isStaleMei = card.hanzi == "没" && card.pinyin.trim().equals("mò", ignoreCase = true)
+            val isStalePinyin = (card.hanzi == "起来" && !card.pinyin.contains('ǐ')) ||
+                card.pinyin.contains("u:", ignoreCase = true) ||
+                card.pinyin.contains('˙')
             val shouldRefreshGloss = isPremadeHsk || hasStaleTag || isStaleHua || isStaleMian || isStaleBen || isStaleMei
+            val shouldRefreshPinyin = shouldRefreshGloss || isStalePinyin
             val hskChanged = card.hskLevel != entry.hskLevel
 
-            if (shouldRefreshGloss || hskChanged) {
+            if (shouldRefreshGloss || shouldRefreshPinyin || hskChanged) {
                 val updated = card.copy(
-                    pinyin = if (shouldRefreshGloss) entry.pinyin else card.pinyin,
-                    pinyinPlain = if (shouldRefreshGloss) entry.pinyinPlain else card.pinyinPlain,
+                    pinyin = if (shouldRefreshPinyin) entry.pinyin else card.pinyin,
+                    pinyinPlain = if (shouldRefreshPinyin) entry.pinyinPlain else card.pinyinPlain,
                     definition = if (shouldRefreshGloss) newPrimaryDef else card.definition,
                     hskLevel = entry.hskLevel
                 )
@@ -476,22 +483,32 @@ class WordbookRepository(
     ): ReviewUndoSnapshot {
         val schedule = FsrsScheduler.schedule(word, rating, config, now, applyFuzz = true)
         val updated = FsrsScheduler.applySchedule(word, schedule, now)
-        savedWordDao.upsert(updated)
-        val logId = reviewLogDao.insert(
-            ReviewLogEntity(
-                hanzi = word.hanzi,
-                deckId = word.deckId,
-                rating = rating.value,
-                previousState = word.cardState,
-                newState = schedule.newState,
-                elapsedDays = schedule.elapsedDays,
-                scheduledDays = schedule.scheduledDays,
-                stabilityAfter = schedule.stability,
-                difficultyAfter = schedule.difficulty,
-                reviewedAt = now
-            )
+        val logEntry = ReviewLogEntity(
+            hanzi = word.hanzi,
+            deckId = word.deckId,
+            rating = rating.value,
+            previousState = word.cardState,
+            newState = schedule.newState,
+            elapsedDays = schedule.elapsedDays,
+            scheduledDays = schedule.scheduledDays,
+            stabilityAfter = schedule.stability,
+            difficultyAfter = schedule.difficulty,
+            reviewedAt = now
         )
-        statsTracker.incrementToday(reviewsCompleted = 1)
+        val db = database
+        val logId = if (db != null) {
+            db.withTransaction {
+                savedWordDao.upsert(updated)
+                val insertedId = reviewLogDao.insert(logEntry)
+                statsTracker.incrementToday(reviewsCompleted = 1)
+                insertedId
+            }
+        } else {
+            savedWordDao.upsert(updated)
+            val insertedId = reviewLogDao.insert(logEntry)
+            statsTracker.incrementToday(reviewsCompleted = 1)
+            insertedId
+        }
         return ReviewUndoSnapshot(
             previousCard = word,
             reviewLogId = logId,
@@ -500,8 +517,16 @@ class WordbookRepository(
     }
 
     suspend fun undoReview(snapshot: ReviewUndoSnapshot) {
-        savedWordDao.upsert(snapshot.previousCard)
-        reviewLogDao.deleteById(snapshot.reviewLogId)
+        val db = database
+        if (db != null) {
+            db.withTransaction {
+                savedWordDao.upsert(snapshot.previousCard)
+                reviewLogDao.deleteById(snapshot.reviewLogId)
+            }
+        } else {
+            savedWordDao.upsert(snapshot.previousCard)
+            reviewLogDao.deleteById(snapshot.reviewLogId)
+        }
     }
 
     fun formatWordsForExport(words: List<SavedWordEntity>): String {

@@ -2,6 +2,7 @@ package com.hanzhi
 
 import com.hanzhi.data.dictionary.CcCedictStore
 import com.hanzhi.data.dictionary.ClauseDiscourseSplitter
+import com.hanzhi.data.dictionary.PinyinUtils
 import com.hanzhi.data.local.CardState
 import com.hanzhi.data.local.DeckIds
 import com.hanzhi.data.local.FlashcardDeckEntity
@@ -199,6 +200,30 @@ class HanzhiUpgradeFeaturesTest {
         val meiyou = CcCedictStore.lookup("没有")
         assertNotNull(meiyou)
         assertEquals("没有 must be HSK 1 in official 2025/2026 HSK 3.0", 1, meiyou!!.hskLevel)
+
+        val qilai = CcCedictStore.lookup("起来")
+        assertNotNull(qilai)
+        assertEquals("起来 must have tone-marked pinyin qǐ lái", "qǐ lái", qilai!!.pinyin)
+        assertEquals(
+            listOf(3, 2),
+            PinyinUtils.splitSyllables(qilai.pinyin).map { PinyinUtils.toneOfSyllable(it) }
+        )
+
+        val en = CcCedictStore.lookup("嗯")
+        assertNotNull(en)
+        assertEquals("嗯 (ǹg) must resolve to tone 4", 4, PinyinUtils.toneOfSyllable(en!!.pinyin))
+
+        val hulue = CcCedictStore.lookup("忽略")
+        assertNotNull(hulue)
+        assertEquals("忽略 must use ü rather than u:", "hū lüè", hulue!!.pinyin)
+        assertEquals(
+            listOf(1, 4),
+            PinyinUtils.splitSyllables(hulue.pinyin).map { PinyinUtils.toneOfSyllable(it) }
+        )
+
+        val guinu = CcCedictStore.lookup("闺女")
+        assertNotNull(guinu)
+        assertEquals("闺女 must not contain raw ˙ or u:", "guī nü", guinu!!.pinyin)
 
         // Ensure zero corrupted parenthetical tags remain in the entire lexicon
         var badCount = 0

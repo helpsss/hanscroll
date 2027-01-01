@@ -31,9 +31,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.Normalizer
 import java.util.Calendar
 
@@ -755,14 +757,48 @@ class WordbookViewModel(
         )
 
         viewModelScope.launch {
+            var writeSucceeded = false
             try {
                 val snapshot = wordbookRepository.gradeFlashcardFsrs(word, rating, fsrsConfig, now)
+                writeSucceeded = true
                 undoStack.addLast(snapshot)
                 if (undoStack.size > 20) undoStack.removeFirst()
                 if (snapshot.triggeredLeech) {
                     _statusBanner.value = "Suspended \"${word.hanzi}\" (reached leech limit)."
                 }
-            } finally {
+            } catch (err: Throwable) {
+                // Roll back optimistic state if the database write failed
+                val latest = _session.value
+                _session.value = latest.copy(
+                    isGrading = false,
+                    reviewedThisSession = (latest.reviewedThisSession - 1).coerceAtLeast(0),
+                    pendingOverrides = if (latest.pendingOverrides[word.hanzi]?.lastReviewedAt == now) {
+                        latest.pendingOverrides - word.hanzi
+                    } else {
+                        latest.pendingOverrides
+                    },
+                    pendingLogs = latest.pendingLogs.filterNot { it.hanzi == word.hanzi && it.reviewedAt == now }
+                )
+                throw err
+            }
+
+            if (writeSucceeded) {
+                // Release grading lock right away so rapid reviews feel instantaneous,
+                // while keeping the optimistic override/log until Room's Flow delivers the committed row
+                // so the queue can never briefly flash a stale pre-grade card.
+                _session.value = _session.value.copy(
+                    canUndo = undoStack.isNotEmpty(),
+                    isGrading = false
+                )
+                withTimeoutOrNull(3_000L) {
+                    wordbookRepository.savedWords.first { dbWords ->
+                        val committed = dbWords.firstOrNull { it.hanzi == word.hanzi }
+                        committed == null || committed.lastReviewedAt >= now
+                    }
+                    wordbookRepository.recentReviewLogs.first { dbLogs ->
+                        dbLogs.any { it.hanzi == word.hanzi && it.reviewedAt == now }
+                    }
+                }
                 val latest = _session.value
                 val remainingOverrides = if (latest.pendingOverrides[word.hanzi]?.lastReviewedAt == now) {
                     latest.pendingOverrides - word.hanzi
@@ -770,12 +806,12 @@ class WordbookViewModel(
                     latest.pendingOverrides
                 }
                 val remainingLogs = latest.pendingLogs.filterNot { it.hanzi == word.hanzi && it.reviewedAt == now }
-                _session.value = latest.copy(
-                    canUndo = undoStack.isNotEmpty(),
-                    isGrading = false,
-                    pendingOverrides = remainingOverrides,
-                    pendingLogs = remainingLogs
-                )
+                if (remainingOverrides !== latest.pendingOverrides || remainingLogs.size != latest.pendingLogs.size) {
+                    _session.value = latest.copy(
+                        pendingOverrides = remainingOverrides,
+                        pendingLogs = remainingLogs
+                    )
+                }
             }
         }
     }
